@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const zhTW = {
+  sessionTree: {
+    title: "會話樹",
+    open: "檢視會話樹",
+    close: "關閉會話樹",
+    refresh: "重新整理",
+    loading: "正在載入會話樹…",
+    empty: "此會話尚無訊息。",
+    error: "無法載入會話樹。",
+    running: "有回合正在執行，暫不能切換分支。",
+    truncated: "較舊的列已隱藏。",
+    switchBranch: "切換到此分支",
+    switching: "正在切換…",
+    continueHere: "從這裡繼續",
+    forkHere: "從此處派生會話",
+    detail: "選取節點",
+    selectNode: "選取一個節點查看詳情。",
+    none: "無文字",
+  },
   worktree: {
     newIsolatedSession: "新增隔離工作階段",
     uncommittedNotIncluded: "專案中未提交的變更不會帶入隔離工作階段。",

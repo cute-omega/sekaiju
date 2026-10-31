@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const de = {
+  sessionTree: {
+    title: "Sitzungsbaum",
+    open: "Sitzungsbaum anzeigen",
+    close: "Sitzungsbaum schließen",
+    refresh: "Aktualisieren",
+    loading: "Sitzungsbaum wird geladen…",
+    empty: "Diese Sitzung hat noch keine Nachrichten.",
+    error: "Der Sitzungsbaum konnte nicht geladen werden.",
+    running: "Ein Durchlauf läuft; Zweigwechsel ist nicht verfügbar.",
+    truncated: "Ältere Zeilen sind ausgeblendet.",
+    switchBranch: "Zu diesem Zweig wechseln",
+    switching: "Wechsle…",
+    continueHere: "Von hier fortsetzen",
+    forkHere: "Sitzung von hier abzweigen",
+    detail: "Ausgewählter Knoten",
+    selectNode: "Knoten auswählen, um ihn zu prüfen.",
+    none: "Kein Text",
+  },
   "worktree": {
     "newIsolatedSession": "Neue isolierte Sitzung",
     "uncommittedNotIncluded": "Nicht committete Änderungen im Projekt werden nicht in die isolierte Sitzung übernommen.",

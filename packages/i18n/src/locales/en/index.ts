@@ -1,4 +1,22 @@
 export const en = {
+  sessionTree: {
+    title: "Session tree",
+    open: "Show session tree",
+    close: "Close session tree",
+    refresh: "Refresh",
+    loading: "Loading the session tree…",
+    empty: "This session has no messages yet.",
+    error: "The session tree could not be loaded.",
+    running: "A turn is running; branch switching is unavailable.",
+    truncated: "Older rows are hidden.",
+    switchBranch: "Switch to this branch",
+    switching: "Switching…",
+    continueHere: "Continue from here",
+    forkHere: "Fork session from here",
+    detail: "Selected node",
+    selectNode: "Select a node to inspect it.",
+    none: "No text",
+  },
   worktree: {
     newIsolatedSession: "New isolated session",
     uncommittedNotIncluded: "Uncommitted changes in the project are not included in the isolated session.",

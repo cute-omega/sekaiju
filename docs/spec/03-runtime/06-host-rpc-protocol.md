@@ -417,6 +417,14 @@ to later refresh and inference; the vendor picker does not collect them.
   An already-archived active variant is refreshed, not skipped.
   Turn-completion callers use this instead of
   `session.get` + `session.replaceMessages`
+- `session.tree` — read model for the session tree: `{ sessionId, leafId,
+  running, messages, compactions, branches, truncated }`. `messages` is the
+  linear transcript in preview form (`id`, `role`, `createdAt`, `text`,
+  optional `toolName`/`isError`/revision stamps), `compactions` carries the
+  checkpoint chain, and `branches` groups every `message_revisions` family by
+  `rootUserId`, materializing each variant's payload (stored variants from the
+  revisions file, `revision_live` variants from the live suffix). Read-only
+  and additive: no transcript, index, or revision state changes.
 - `session.listRevisions` — list linear variants for a root user family
 - `session.activateRevision` — replace live transcript with `prefix + branch`
   and stamp root pager metadata. Before the switch it re-archives the live

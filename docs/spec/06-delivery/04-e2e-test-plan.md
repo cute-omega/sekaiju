@@ -17845,3 +17845,33 @@ host-created files. The full app's file-preview viewer is covered separately.
   `apps/desktop/test/app-store-sidebar.test.mjs` and
   `apps/desktop/test/project-create-dialog.test.mjs`; full UI scenario remains
   Draft and is run only when explicitly requested in a capable environment.
+
+#### E2E-SESSION-tree-branch-switch: The session tree shows archived branches and switches the live one
+
+- **Goal**: A session with one regenerated user turn is shown as a tree in
+  which the transcript is the vertical chain and the archived variants are
+  parallel columns under their user turn; switching a variant rewrites the
+  live transcript and leaves the user in the composer.
+- **Steps**:
+  1. Create a session, prompt once, and regenerate the reply so the turn owns
+     at least two variants.
+  2. Open the branch icon in the conversation topbar.
+  3. Assert the chain column contains the user turn followed by the live
+     assistant reply, and that a `revision #1` column hangs under the user
+     turn with the archived variant's text.
+  4. Select the archived variant and choose `Switch to this branch`.
+  5. Assert the transcript now shows the archived reply, the tree marks that
+     variant active, and the leaf moved.
+  6. Choose `Continue from here` on the active variant and assert the dialog
+     closes with the session still open and the composer focused.
+  7. Send one more prompt and assert it appends under the switched branch
+     rather than restoring the previous one.
+- **Expected**: branch payloads match the durable revisions file; switching
+  never loses the variant it replaced (the other variant remains selectable);
+  a running turn disables switching; reopening the session shows the switched
+  variant as the live branch.
+- **Specs linked**: `03-runtime/06-host-rpc-protocol.md` (`session.tree`),
+  `04-ux/08-component-spec.md` §20C.
+- **Status**: Unit coverage in `apps/desktop/test/session-tree-layout.test.mjs`
+  and the host-core `session_tree` tests; the UI walkthrough stays Draft and
+  runs only when explicitly requested in a capable environment.

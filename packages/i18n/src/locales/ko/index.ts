@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const ko = {
+  sessionTree: {
+    title: "세션 트리",
+    open: "세션 트리 보기",
+    close: "세션 트리 닫기",
+    refresh: "새로 고침",
+    loading: "세션 트리를 불러오는 중…",
+    empty: "이 세션에는 아직 메시지가 없습니다.",
+    error: "세션 트리를 불러오지 못했습니다.",
+    running: "턴이 실행 중이라 분기를 전환할 수 없습니다.",
+    truncated: "이전 행은 숨겨졌습니다.",
+    switchBranch: "이 분기로 전환",
+    switching: "전환 중…",
+    continueHere: "여기서 계속",
+    forkHere: "여기서 세션 분기",
+    detail: "선택한 노드",
+    selectNode: "노드를 선택해 살펴보세요.",
+    none: "텍스트 없음",
+  },
   worktree: {
     newIsolatedSession: "새 격리 세션",
     uncommittedNotIncluded: "프로젝트의 커밋되지 않은 변경 사항은 격리 세션에 포함되지 않습니다.",

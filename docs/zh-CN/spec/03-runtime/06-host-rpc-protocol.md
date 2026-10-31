@@ -295,6 +295,13 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
   已归档的活动变体会被刷新，而不是跳过。
   回合完成调用者使用它而不是
   `session.get` + `session.replaceMessages`
+- `session.tree` — 会话树的读模型：`{ sessionId, leafId, running,
+  messages, compactions, branches, truncated }`。`messages` 是线性转录的预览形态
+  （`id`、`role`、`createdAt`、`text`，可选 `toolName`/`isError`/变体标记），
+  `compactions` 是检查点链，`branches` 按 `rootUserId` 聚合每个
+  `message_revisions` 系列，并为每个变体物化内容（已归档变体来自 revisions
+  文件，`revision_live` 变体来自实时后缀）。只读且纯追加：不改变转录、索引或
+  变体状态。
 - `session.listRevisions` — 列出根用户系列的线性变体
 - `session.activateRevision` — 用 `prefix + branch` 替换实时转录
   并标记根寻呼机元数据。切换前它先从持久转录本重新归档该系列的实时

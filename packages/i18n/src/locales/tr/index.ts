@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const tr = {
+  sessionTree: {
+    title: "Oturum ağacı",
+    open: "Oturum ağacını göster",
+    close: "Oturum ağacını kapat",
+    refresh: "Yenile",
+    loading: "Oturum ağacı yükleniyor…",
+    empty: "Bu oturumda henüz mesaj yok.",
+    error: "Oturum ağacı yüklenemedi.",
+    running: "Bir tur çalışıyor; dal değiştirme kullanılamaz.",
+    truncated: "Daha eski satırlar gizli.",
+    switchBranch: "Bu dala geç",
+    switching: "Geçiliyor…",
+    continueHere: "Buradan devam et",
+    forkHere: "Oturumu buradan çatalla",
+    detail: "Seçili düğüm",
+    selectNode: "İncelemek için bir düğüm seçin.",
+    none: "Metin yok",
+  },
   worktree: {
     newIsolatedSession: "Yeni yalıtılmış oturum",
     uncommittedNotIncluded: "Projedeki commit edilmemiş değişiklikler yalıtılmış oturuma dahil edilmez.",

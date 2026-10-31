@@ -88,6 +88,7 @@ import type {
   SessionSearchContext,
   SessionSearchContextRequest,
   SessionSummary,
+  SessionTree,
   CreatedSessionWorktree,
   WorktreeMergeOutcome,
   WorktreeMergePreview,
@@ -663,6 +664,8 @@ export const api = {
       ...result,
       session: normalizeSessionDetail(result.session),
     })),
+  getSessionTree: (sessionId: string) =>
+    invoke<SessionTree>(IPC.invoke.sessionTree, { sessionId }),
   getSessionCollaboration: (sessionId: string) =>
     invoke<SessionCollaborationSummary>(IPC.invoke.sessionCollaboration, { sessionId }),
   deleteSession: (id: string) => invoke(IPC.invoke.sessionDelete, id),

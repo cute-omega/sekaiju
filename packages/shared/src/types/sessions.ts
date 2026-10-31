@@ -257,3 +257,58 @@ export type SessionSearchContextRequest = {
   query: string;
   direction?: "around" | "before" | "after";
 };
+
+/** One row of a session tree: a transcript message in preview form. */
+export type SessionTreeNode = {
+  id: string;
+  role: string;
+  createdAt: string;
+  text?: string;
+  toolName?: string;
+  isError?: boolean;
+  /** Regenerate family this user turn owns, when it owns one. */
+  revisionRootId?: string;
+  revisionCount?: number;
+  activeRevision?: number;
+};
+
+export type SessionTreeCompaction = {
+  id: string;
+  createdAt: string;
+  summary: string;
+  throughMessageId: string;
+};
+
+/** One archived (or live) variant of a user turn's regenerate family. */
+export type SessionTreeRevision = {
+  index: number;
+  isActive: boolean;
+  createdAt: string;
+  messageCount: number;
+  /** The payload is the live transcript suffix, not an archived copy. */
+  live: boolean;
+  messages: SessionTreeNode[];
+};
+
+export type SessionTreeBranch = {
+  rootUserId: string;
+  revisions: SessionTreeRevision[];
+};
+
+/**
+ * Read model for the session tree: the linear transcript plus every
+ * regenerate family, so the surface never races `session.get` against
+ * per-turn revision reads.
+ */
+export type SessionTree = {
+  sessionId: string;
+  /** Last transcript row: where the session continues today. */
+  leafId: string | null;
+  /** A running turn owns the session; branch switching must stay disabled. */
+  running: boolean;
+  messages: SessionTreeNode[];
+  compactions: SessionTreeCompaction[];
+  branches: SessionTreeBranch[];
+  /** A cap dropped rows; the surface should say so. */
+  truncated: boolean;
+};

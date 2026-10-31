@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const fr = {
+  sessionTree: {
+    title: "Arborescence de session",
+    open: "Afficher l'arborescence",
+    close: "Fermer l'arborescence",
+    refresh: "Actualiser",
+    loading: "Chargement de l'arborescence…",
+    empty: "Cette session n'a pas encore de messages.",
+    error: "L'arborescence n'a pas pu être chargée.",
+    running: "Un tour est en cours ; le changement de branche est indisponible.",
+    truncated: "Les lignes plus anciennes sont masquées.",
+    switchBranch: "Basculer vers cette branche",
+    switching: "Bascule…",
+    continueHere: "Continuer d'ici",
+    forkHere: "Dériver la session d'ici",
+    detail: "Nœud sélectionné",
+    selectNode: "Sélectionnez un nœud pour l'inspecter.",
+    none: "Aucun texte",
+  },
   "worktree": {
     "newIsolatedSession": "Nouvelle session isolée",
     "uncommittedNotIncluded": "Les modifications non validées du projet ne sont pas incluses dans la session isolée.",

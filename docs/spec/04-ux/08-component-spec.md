@@ -4340,6 +4340,33 @@ Conversation overflow                    Composer draft (unsent)
 - `pi-desktop://` is not yet an operating-system protocol handler; opening a
   link from outside the app is a separate change (issue #1324, option A). This
   section covers the in-app reference.
+## 20C. SessionTreeDialog
+
+A modal overlay that reads one session as a tree and acts on a node. The
+transcript is the vertical chain in the left column; every regenerate family
+of a user turn becomes a parallel column under that turn, and checkpoints
+(compactions) hang under the row they summarized.
+
+- **Open**: branch icon in the conversation topbar, only when a session is
+  active. Escape or the backdrop closes it.
+- **Data**: one `session.tree` read; the dialog never reconstructs branches
+  from `session.get` plus per-turn calls.
+- **Node actions**: `Switch to this branch` re-archives the live branch, then
+  replaces the transcript with `prefix + variant` through
+  `session.activateRevision`; `Continue from here` performs the same switch
+  and closes the dialog so the user keeps typing in the composer; `Fork
+  session from here` calls `session.fork` with the node as
+  `throughMessageId` and opens the new session. The dialog itself never
+  appends messages.
+- **Guards**: while a turn is running (`running: true`) switching is disabled
+  and the header carries a warning badge; branch-variant rows are read-only
+  and cannot be forked, because they are not part of the live transcript.
+- **Degradations**: an unknown session shows the error state with Refresh; a
+  truncated read shows the "older rows are hidden" badge.
+- **Accessibility**: `role="dialog"`, `aria-modal`, a labelled heading, focus
+  moved into the dialog, node chips as buttons with `aria-pressed`, and the
+  leaf marked with `aria-current`.
+
 ## 21. Acceptance criteria (all components)
 
 1. All components use semantic color tokens from [07-ui-design-system.md](07-ui-design-system.md) — no raw hex

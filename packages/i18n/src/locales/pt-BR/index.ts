@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const ptBR = {
+  sessionTree: {
+    title: "Árvore da sessão",
+    open: "Mostrar árvore da sessão",
+    close: "Fechar árvore da sessão",
+    refresh: "Atualizar",
+    loading: "Carregando a árvore da sessão…",
+    empty: "Esta sessão ainda não tem mensagens.",
+    error: "Não foi possível carregar a árvore da sessão.",
+    running: "Um turno está em execução; a troca de ramo não está disponível.",
+    truncated: "As linhas mais antigas estão ocultas.",
+    switchBranch: "Mudar para este ramo",
+    switching: "Mudando…",
+    continueHere: "Continuar daqui",
+    forkHere: "Bifurcar sessão daqui",
+    detail: "Nó selecionado",
+    selectNode: "Selecione um nó para inspecioná-lo.",
+    none: "Sem texto",
+  },
   worktree: {
     newIsolatedSession: "Nova sessão isolada",
     uncommittedNotIncluded: "Alterações não confirmadas do projeto não são incluídas na sessão isolada.",

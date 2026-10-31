@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const zhCN = {
+  sessionTree: {
+    title: "会话树",
+    open: "查看会话树",
+    close: "关闭会话树",
+    refresh: "刷新",
+    loading: "正在加载会话树…",
+    empty: "该会话还没有消息。",
+    error: "无法加载会话树。",
+    running: "有回合正在运行，暂不能切换分支。",
+    truncated: "较早的行已隐藏。",
+    switchBranch: "切换到此分支",
+    switching: "正在切换…",
+    continueHere: "从这里继续",
+    forkHere: "从此处派生会话",
+    detail: "选中节点",
+    selectNode: "选择一个节点查看详情。",
+    none: "无文本",
+  },
   worktree: {
     newIsolatedSession: "新建隔离会话",
     uncommittedNotIncluded: "项目中未提交的改动不会带入隔离会话。",

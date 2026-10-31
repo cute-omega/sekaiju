@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { isRemoteSession } from "../lib/remote-session-safety";
 import {
   KEYBOARD_SHORTCUTS,
@@ -12,12 +13,14 @@ import {
   scheduledReturnUsesHistory,
 } from "../features/scheduled/scheduled-return";
 import {
+  IconBranch,
   IconChevronLeft,
   IconSidebar,
   IconNewSession,
   IconSearch,
 } from "./icons";
 import { TooltipButton } from "./ui";
+import { SessionTreeDialog } from "./SessionTreeDialog";
 
 function projectName(path?: string | null, name?: string | null) {
   if (name) return name;
@@ -46,6 +49,7 @@ export function ConversationTopbar({
   onOpenSearch: () => void;
 }) {
   const { t } = useTranslation();
+  const [sessionTreeOpen, setSessionTreeOpen] = useState(false);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const sessions = useAppStore((s) => s.sessions);
   const workspace = useAppStore((s) => s.workspace);
@@ -182,6 +186,23 @@ export function ConversationTopbar({
           >
             <IconSearch size={15} />
           </TooltipButton>
+          {activeSessionId ? (
+            <TooltipButton
+              type="button"
+              className="ct-icon-btn"
+              tooltip={t("sessionTree.open")}
+              ariaLabel={t("sessionTree.open")}
+              onClick={() => setSessionTreeOpen(true)}
+            >
+              <IconBranch size={15} />
+            </TooltipButton>
+          ) : null}
+          {sessionTreeOpen && activeSessionId ? (
+            <SessionTreeDialog
+              sessionId={activeSessionId}
+              onClose={() => setSessionTreeOpen(false)}
+            />
+          ) : null}
         </div>
       </div>
     </div>

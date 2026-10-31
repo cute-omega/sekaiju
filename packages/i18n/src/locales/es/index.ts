@@ -1,6 +1,24 @@
 import { en, type EnglishCatalog } from "../en/index.js";
 
 export const es = {
+  sessionTree: {
+    title: "Árbol de sesión",
+    open: "Mostrar árbol de sesión",
+    close: "Cerrar árbol de sesión",
+    refresh: "Actualizar",
+    loading: "Cargando el árbol de sesión…",
+    empty: "Esta sesión aún no tiene mensajes.",
+    error: "No se pudo cargar el árbol de sesión.",
+    running: "Hay un turno en ejecución; no se puede cambiar de rama.",
+    truncated: "Las filas anteriores están ocultas.",
+    switchBranch: "Cambiar a esta rama",
+    switching: "Cambiando…",
+    continueHere: "Continuar desde aquí",
+    forkHere: "Bifurcar sesión desde aquí",
+    detail: "Nodo seleccionado",
+    selectNode: "Selecciona un nodo para inspeccionarlo.",
+    none: "Sin texto",
+  },
   "worktree": {
     "newIsolatedSession": "Nueva sesión aislada",
     "uncommittedNotIncluded": "Los cambios sin confirmar del proyecto no se incluyen en la sesión aislada.",

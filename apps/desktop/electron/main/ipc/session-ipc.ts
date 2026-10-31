@@ -512,6 +512,12 @@ export function registerSessionIpc({
       });
     },
   );
+  handle(IPC.invoke.sessionTree, async (input: { sessionId: string }) => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("session.tree", {
+      sessionId: String(input?.sessionId || ""),
+    });
+  });
   handle(IPC.invoke.sessionGetScratchPath, async (input: { sessionId: string }) => {
     rejectNativeMutation(input?.sessionId, "scratch access");
     if (!host) throw new Error("host unavailable");
