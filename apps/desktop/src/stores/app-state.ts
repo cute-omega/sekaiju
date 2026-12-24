@@ -262,7 +262,7 @@ export type AppState = {
   retryLastPrompt: () => Promise<void>;
   clearError: () => void;
   dismissAssistantErrorMessage: (messageId: string) => void;
-  activateMessageRevision: (rootUserId: string, revisionIndex: number) => Promise<void>;
+  activateMessageRevision: (rootUserId: string, revisionIndex: number) => Promise<boolean>;
   deleteMessage: (messageId: string) => Promise<void>;
   rollbackWorkspaceChange: (
     messageId: string,

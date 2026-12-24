@@ -6,6 +6,11 @@ import { api } from "../lib/api";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { useAppStore } from "../stores/app-store";
 import {
+  focusComposerInput,
+  sessionTreeForkAnchor,
+  sessionTreeMutationAccess,
+} from "../features/session-tree/actions";
+import {
   TREE_COLUMN_WIDTH,
   TREE_ROW_HEIGHT,
   buildSessionTreeLayout,
@@ -36,18 +41,25 @@ export function SessionTreeDialog({
   const { t } = useTranslation();
   const [tree, setTree] = useState<SessionTree | null>(null);
   const [failed, setFailed] = useState(false);
+  const [actionError, setActionError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const session = useAppStore((state) =>
+    state.sessions.find((entry) => entry.id === sessionId),
+  );
 
   const load = useCallback(async () => {
     try {
       setFailed(false);
+      setActionError(false);
       const next = await api.getSessionTree(sessionId);
       setTree(next);
       setSelectedId((current) => current ?? next.leafId);
+      return true;
     } catch {
       setFailed(true);
+      return false;
     }
   }, [sessionId]);
 
@@ -67,20 +79,36 @@ export function SessionTreeDialog({
     dialogRef.current?.focus();
   }, []);
 
-  const layout = useMemo(() => (tree ? buildSessionTreeLayout(tree) : null), [tree]);
+  const layout = useMemo(
+    () => (tree ? buildSessionTreeLayout(tree, t) : null),
+    [t, tree],
+  );
   const selected = layout?.nodes.find((node) => node.id === selectedId) ?? null;
-  const canSwitch = Boolean(tree && !tree.running);
+  const forkAnchor = sessionTreeForkAnchor(selected);
+  const { canSwitch, canFork } = sessionTreeMutationAccess(sessionId, session, tree);
+
+  const closeWithComposerFocus = useCallback(() => {
+    onClose();
+    focusComposerInput();
+  }, [onClose]);
 
   const switchTo = useCallback(
     async (node: SessionTreeLayoutNode) => {
       if (!node.branch || !canSwitch || busy) return false;
       setBusy(true);
+      setActionError(false);
       try {
-        await useAppStore
+        const switched = await useAppStore
           .getState()
           .activateMessageRevision(node.branch.rootUserId, node.branch.index);
-        await load();
-        return true;
+        if (!switched) {
+          setActionError(true);
+          return false;
+        }
+        return await load();
+      } catch {
+        setActionError(true);
+        return false;
       } finally {
         setBusy(false);
       }
@@ -91,20 +119,21 @@ export function SessionTreeDialog({
   const continueHere = useCallback(
     async (node: SessionTreeLayoutNode) => {
       if (node.branch) {
-        if (await switchTo(node)) onClose();
+        if (await switchTo(node)) closeWithComposerFocus();
         return;
       }
-      if (node.id === tree?.leafId) onClose();
+      if (node.id === tree?.leafId) closeWithComposerFocus();
     },
-    [onClose, switchTo, tree],
+    [closeWithComposerFocus, switchTo, tree],
   );
 
   const forkHere = useCallback(
     async (node: SessionTreeLayoutNode) => {
-      if (busy || node.messageId) return;
+      const anchor = sessionTreeForkAnchor(node);
+      if (busy || !canFork || !anchor) return;
       setBusy(true);
       try {
-        const result = await api.forkSession(sessionId, undefined, node.id);
+        const result = await api.forkSession(sessionId, undefined, anchor);
         await useAppStore.getState().refreshSessions();
         await useAppStore.getState().selectSession(result.session.id);
         onClose();
@@ -114,7 +143,7 @@ export function SessionTreeDialog({
         setBusy(false);
       }
     },
-    [busy, onClose, sessionId],
+    [busy, canFork, onClose, sessionId],
   );
 
   const dialog = (
@@ -167,6 +196,18 @@ export function SessionTreeDialog({
           </TooltipButton>
         </header>
 
+        {actionError ? (
+          <div
+            role="alert"
+            style={{
+              padding: "8px 14px",
+              borderBottom: "1px solid var(--border, rgba(128,128,128,0.25))",
+            }}
+          >
+            {t("sessionTree.switchFailed")}
+          </div>
+        ) : null}
+
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
           <div style={{ flex: 1, overflow: "auto", position: "relative" }}>
             {failed ? (
@@ -212,7 +253,10 @@ export function SessionTreeDialog({
                       variant={isSelected ? "primary" : "secondary"}
                       aria-pressed={isSelected}
                       aria-current={isLeaf ? "true" : undefined}
-                      onClick={() => setSelectedId(node.id)}
+                      onClick={() => {
+                        setSelectedId(node.id);
+                        setActionError(false);
+                      }}
                       style={{
                         position: "absolute",
                         left: node.x * TREE_COLUMN_WIDTH + 20,
@@ -289,7 +333,7 @@ export function SessionTreeDialog({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={busy || Boolean(selected.messageId) || selected.kind === "compaction"}
+                    disabled={busy || !canFork || !forkAnchor}
                     onClick={() => void forkHere(selected)}
                   >
                     {t("sessionTree.forkHere")}

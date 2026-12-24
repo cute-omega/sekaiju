@@ -4353,14 +4353,17 @@ of a user turn becomes a parallel column under that turn, and checkpoints
   from `session.get` plus per-turn calls.
 - **Node actions**: `Switch to this branch` re-archives the live branch, then
   replaces the transcript with `prefix + variant` through
-  `session.activateRevision`; `Continue from here` performs the same switch
-  and closes the dialog so the user keeps typing in the composer; `Fork
-  session from here` calls `session.fork` with the node as
+  `session.activateRevision`; `Continue from here` performs the same switch,
+  closes the dialog and returns focus to the composer; `Fork session from
+  here` calls `session.fork` with a live transcript message as
   `throughMessageId` and opens the new session. The dialog itself never
   appends messages.
 - **Guards**: while a turn is running (`running: true`) switching is disabled
-  and the header carries a warning badge; branch-variant rows are read-only
-  and cannot be forked, because they are not part of the live transcript.
+  and the header carries a warning badge; branch heads and branch-variant rows
+  are read-only and cannot be forked, because they are not part of the live
+  transcript; remote sessions and sessions without edit permission keep
+  switching and forking disabled. A failed switch stays in the dialog with an
+  error message and does not close it.
 - **Degradations**: an unknown session shows the error state with Refresh; a
   truncated read shows the "older rows are hidden" badge.
 - **Accessibility**: `role="dialog"`, `aria-modal`, a labelled heading, focus

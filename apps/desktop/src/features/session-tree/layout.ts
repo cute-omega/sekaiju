@@ -1,5 +1,15 @@
 import type { SessionTree, SessionTreeNode } from "@pi-desktop/shared";
 
+/** Translator used for the node labels and details the layout writes. */
+export type SessionTreeLayoutTranslate = (
+  key:
+    | "sessionTree.revision"
+    | "sessionTree.revisionLive"
+    | "sessionTree.liveDetail"
+    | "sessionTree.archivedDetail",
+  options?: Record<string, unknown>,
+) => string;
+
 /** One tree row in pixels; nodes are placed on this grid. */
 export const TREE_ROW_HEIGHT = 56;
 /** One branch column in pixels. The main transcript owns column 0. */
@@ -41,7 +51,10 @@ export type SessionTreeLayout = {
  * every regenerate family gets its own column to the right, stacked under the
  * user turn it forked from. Pure function: no host calls, no React state.
  */
-export function buildSessionTreeLayout(tree: SessionTree): SessionTreeLayout {
+export function buildSessionTreeLayout(
+  tree: SessionTree,
+  t: SessionTreeLayoutTranslate,
+): SessionTreeLayout {
   const nodes: SessionTreeLayoutNode[] = [];
   const edges: SessionTreeLayoutEdge[] = [];
   const rowOf = new Map<string, number>();
@@ -103,10 +116,6 @@ export function buildSessionTreeLayout(tree: SessionTree): SessionTreeLayout {
         {
           id: headId,
           kind: "branch",
-          label: revision.live ? `revision #${revision.index} (live)` : `revision #${revision.index}`,
-          detail: revision.live
-            ? "This variant is the transcript currently on screen."
-            : `${revision.messageCount} message(s), archived ${revision.createdAt}`,
           x: column,
           y: row,
           branch: {
@@ -115,6 +124,15 @@ export function buildSessionTreeLayout(tree: SessionTree): SessionTreeLayout {
             isActive: revision.isActive,
             live: revision.live,
           },
+          label: revision.live
+            ? t("sessionTree.revisionLive", { index: revision.index })
+            : t("sessionTree.revision", { index: revision.index }),
+          detail: revision.live
+            ? t("sessionTree.liveDetail")
+            : t("sessionTree.archivedDetail", {
+                messages: revision.messageCount,
+                createdAt: revision.createdAt,
+              }),
         },
         row,
         column,

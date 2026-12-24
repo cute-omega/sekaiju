@@ -17868,10 +17868,12 @@ host-created files. The full app's file-preview viewer is covered separately.
      rather than restoring the previous one.
 - **Expected**: branch payloads match the durable revisions file; switching
   never loses the variant it replaced (the other variant remains selectable);
-  a running turn disables switching; reopening the session shows the switched
-  variant as the live branch.
+  a running turn disables switching; branch heads and archived variant rows
+  cannot be forked; remote sessions keep switching disabled; reopening the
+  session shows the switched variant as the live branch.
 - **Specs linked**: `03-runtime/06-host-rpc-protocol.md` (`session.tree`),
   `04-ux/08-component-spec.md` §20C.
-- **Status**: Unit coverage in `apps/desktop/test/session-tree-layout.test.mjs`
-  and the host-core `session_tree` tests; the UI walkthrough stays Draft and
-  runs only when explicitly requested in a capable environment.
+- **Status**: Unit coverage in `apps/desktop/test/session-tree-layout.test.mjs`,
+  `apps/desktop/test/session-tree-actions.test.mjs` and the host-core
+  `session_tree` tests; the UI walkthrough stays Draft and runs only when
+  explicitly requested in a capable environment.

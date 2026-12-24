@@ -18,6 +18,11 @@ export const zhTW = {
     detail: "選取節點",
     selectNode: "選取一個節點查看詳情。",
     none: "無文字",
+    revision: "版本 #{{index}}",
+    revisionLive: "版本 #{{index}}（目前）",
+    liveDetail: "此版本就是目前畫面上的轉錄。",
+    archivedDetail: "訊息數：{{messages}} · 封存於 {{createdAt}}",
+    switchFailed: "無法切換分支，請重新整理後重試。",
   },
   worktree: {
     newIsolatedSession: "新增隔離工作階段",

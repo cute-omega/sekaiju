@@ -18,6 +18,11 @@ export const de = {
     detail: "Ausgewählter Knoten",
     selectNode: "Knoten auswählen, um ihn zu prüfen.",
     none: "Kein Text",
+    revision: "Version #{{index}}",
+    revisionLive: "Version #{{index}} (live)",
+    liveDetail: "Diese Variante ist das aktuell angezeigte Transkript.",
+    archivedDetail: "Nachrichten: {{messages}} · archiviert {{createdAt}}",
+    switchFailed: "Der Zweig konnte nicht gewechselt werden. Aktualisieren und erneut versuchen.",
   },
   "worktree": {
     "newIsolatedSession": "Neue isolierte Sitzung",

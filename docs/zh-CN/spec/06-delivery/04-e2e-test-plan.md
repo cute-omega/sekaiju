@@ -9671,6 +9671,6 @@ host-created files. The full app's file-preview viewer is covered separately.
   5. 断言转录显示归档回复，树把该变体标记为活跃，叶子位置前移。
   6. 在活跃变体上点“从这里继续”，断言对话框关闭、会话仍打开且输入框获得焦点。
   7. 再发送一条提示，断言它追加在切换后的分支下，而不是恢复旧分支。
-- **预期**：分支内容与持久 revisions 文件一致；切换不会丢失被替换的变体（另一变体仍可选）；运行中的回合禁用切换；重新打开会话时切换后的变体是实时分支。
+- **预期**：分支内容与持久 revisions 文件一致；切换不会丢失被替换的变体（另一变体仍可选）；运行中的回合禁用切换；分支头和归档变体行不能派生；远程会话禁用切换；重新打开会话时切换后的变体是实时分支。
 - **关联规格**：`03-runtime/06-host-rpc-protocol.md`（`session.tree`）、`04-ux/08-component-spec.md` §20C。
-- **状态**：`apps/desktop/test/session-tree-layout.test.mjs` 与 host-core 的 `session_tree` 测试提供单元覆盖；UI 走查仍为草稿，仅在明确请求且环境可用时运行。
+- **状态**：`apps/desktop/test/session-tree-layout.test.mjs`、`apps/desktop/test/session-tree-actions.test.mjs` 与 host-core 的 `session_tree` 测试提供单元覆盖；UI 走查仍为草稿，仅在明确请求且环境可用时运行。

@@ -18,6 +18,11 @@ export const tr = {
     detail: "Seçili düğüm",
     selectNode: "İncelemek için bir düğüm seçin.",
     none: "Metin yok",
+    revision: "sürüm #{{index}}",
+    revisionLive: "sürüm #{{index}} (canlı)",
+    liveDetail: "Bu varyant şu anda ekranda olan döküm.",
+    archivedDetail: "Mesajlar: {{messages}} · arşivlendi {{createdAt}}",
+    switchFailed: "Dal değiştirilemedi. Yenileyip tekrar deneyin.",
   },
   worktree: {
     newIsolatedSession: "Yeni yalıtılmış oturum",

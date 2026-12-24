@@ -18,6 +18,11 @@ export const ptBR = {
     detail: "Nó selecionado",
     selectNode: "Selecione um nó para inspecioná-lo.",
     none: "Sem texto",
+    revision: "versão #{{index}}",
+    revisionLive: "versão #{{index}} (ativa)",
+    liveDetail: "Esta variante é a transcrição exibida na tela.",
+    archivedDetail: "Mensagens: {{messages}} · arquivado em {{createdAt}}",
+    switchFailed: "Não foi possível mudar de ramo. Atualize e tente novamente.",
   },
   worktree: {
     newIsolatedSession: "Nova sessão isolada",

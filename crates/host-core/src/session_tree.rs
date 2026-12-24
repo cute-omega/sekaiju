@@ -126,7 +126,11 @@ pub fn build(db: &Database, session_id: &str) -> Result<Option<SessionTree>> {
             break;
         }
         let mut revisions = Vec::new();
-        for summary in summaries.into_iter().take(MAX_REVISIONS_PER_ROOT) {
+        for (position, summary) in summaries.into_iter().enumerate() {
+            if position >= MAX_REVISIONS_PER_ROOT {
+                truncated = true;
+                break;
+            }
             let (live, mut messages) = match transcripts::read_revision(
                 db.data_dir(),
                 session_id,
@@ -409,6 +413,34 @@ mod tests {
         assert_eq!(
             revision.messages[0].text.as_deref(),
             Some("Alternative answer")
+        );
+    }
+
+    #[test]
+    fn revision_cap_marks_the_tree_truncated() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        append_message(
+            &db,
+            &session.id,
+            &ui_message("u1", "user", "Build me a REST API", "2026-10-19T10:00:01Z"),
+            None,
+        )
+        .unwrap();
+        for index in 0..=MAX_REVISIONS_PER_ROOT {
+            let id = format!("a{index}");
+            let content = format!("Alternative answer {index}");
+            let archived = ui_message(&id, "assistant", &content, "2026-10-19T10:00:03Z");
+            save_message_revision(&db, &session.id, "u1", &[archived], false).unwrap();
+        }
+
+        let tree = build(&db, &session.id).unwrap().unwrap();
+        assert!(tree.truncated);
+        assert_eq!(tree.branches.len(), 1);
+        assert_eq!(
+            tree.branches[0].revisions.len(),
+            MAX_REVISIONS_PER_ROOT,
+            "the response keeps at most MAX_REVISIONS_PER_ROOT variants"
         );
     }
 

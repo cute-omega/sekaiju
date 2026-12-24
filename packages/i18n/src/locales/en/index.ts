@@ -16,6 +16,11 @@ export const en = {
     detail: "Selected node",
     selectNode: "Select a node to inspect it.",
     none: "No text",
+    revision: "revision #{{index}}",
+    revisionLive: "revision #{{index}} (live)",
+    liveDetail: "This variant is the transcript currently on screen.",
+    archivedDetail: "Messages: {{messages}} · archived {{createdAt}}",
+    switchFailed: "The branch could not be switched. Refresh and try again.",
   },
   worktree: {
     newIsolatedSession: "New isolated session",

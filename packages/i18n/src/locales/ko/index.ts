@@ -18,6 +18,11 @@ export const ko = {
     detail: "선택한 노드",
     selectNode: "노드를 선택해 살펴보세요.",
     none: "텍스트 없음",
+    revision: "버전 #{{index}}",
+    revisionLive: "버전 #{{index}} (현재)",
+    liveDetail: "이 변형은 현재 화면에 표시된 대화록입니다.",
+    archivedDetail: "메시지: {{messages}} · 보관됨 {{createdAt}}",
+    switchFailed: "분기를 전환하지 못했습니다. 새로 고친 후 다시 시도하세요.",
   },
   worktree: {
     newIsolatedSession: "새 격리 세션",

@@ -638,7 +638,11 @@ test("regenerate history pager and stable revision family are wired", async () =
   );
   assert.match(
     transcriptSource,
-    /activateMessageRevision\(message\.id, Math\.max\(1, activeRevision - 1\)\)/,
+    /runActivateRevision\(message\.id, Math\.max\(1, activeRevision - 1\)\)/,
+  );
+  assert.match(
+    transcriptSource,
+    /activateMessageRevision\(rootUserId, revisionIndex\)/,
   );
   assert.doesNotMatch(transcriptSource, /showRevisionPagerHere|revisionOwner/);
   assert.match(stylesSource, /\.message-revision-pager/);

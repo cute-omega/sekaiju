@@ -301,14 +301,14 @@ export function createTranscriptSlice({
     clearError: () => set({ error: null, errorCode: null, errorRetriable: null }),
 
     activateMessageRevision: async (rootUserId, revisionIndex) => {
-      if (!canEdit()) return;
+      if (!canEdit()) return false;
       let state = get();
-      if (state.isRunning) return;
+      if (state.isRunning) return false;
       const sessionId = state.activeSessionId;
-      if (!sessionId) return;
+      if (!sessionId) return false;
       if (state.sessionHistory[sessionId]?.hasMoreBefore) {
         const fullMessages = await runtime.loadFullSessionMessages(sessionId);
-        if (!fullMessages || get().activeSessionId !== sessionId) return;
+        if (!fullMessages || get().activeSessionId !== sessionId) return false;
         set((current) =>
           current.activeSessionId === sessionId
             ? {
@@ -323,7 +323,7 @@ export function createTranscriptSlice({
         state = get();
       }
       const rootIndex = state.messages.findIndex((message) => message.id === rootUserId);
-      if (rootIndex < 0) return;
+      if (rootIndex < 0) return false;
       const root = state.messages[rootIndex];
       const revisionFamilyId = root.revisionRootId || root.id;
       const prefix = state.messages.slice(0, rootIndex);
@@ -334,6 +334,7 @@ export function createTranscriptSlice({
           revisionIndex,
           prefix,
         });
+        if (get().activeSessionId !== sessionId) return false;
         set((current) => ({
           messages:
             current.activeSessionId === sessionId
@@ -349,11 +350,13 @@ export function createTranscriptSlice({
           error: null,
           errorCode: null,
         }));
+        return true;
       } catch (error) {
         set({
           error: error instanceof Error ? error.message : String(error),
           errorCode: (error as { code?: string })?.code ?? null,
         });
+        throw error;
       }
     },
 

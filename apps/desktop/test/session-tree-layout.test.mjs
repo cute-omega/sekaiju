@@ -7,6 +7,10 @@ import {
   TREE_ROW_HEIGHT,
 } from "../src/features/session-tree/layout.ts";
 
+const translate = (key, options = {}) =>
+  Object.keys(options).length === 0 ? key : `${key}:${JSON.stringify(options)}`;
+const layoutOf = (tree, t = translate) => buildSessionTreeLayout(tree, t);
+
 function node(id, role, text) {
   return { id, role, createdAt: "2026-10-19T10:00:00Z", text };
 }
@@ -25,7 +29,7 @@ function tree(overrides = {}) {
 }
 
 test("a plain transcript is one downward chain", () => {
-  const layout = buildSessionTreeLayout(
+  const layout = layoutOf(
     tree({
       messages: [node("u1", "user", "Build a REST API"), node("a1", "assistant", "Creating routes")],
     }),
@@ -44,7 +48,7 @@ test("a plain transcript is one downward chain", () => {
 });
 
 test("a compaction hangs under the row it summarized", () => {
-  const layout = buildSessionTreeLayout(
+  const layout = layoutOf(
     tree({
       messages: [node("u1", "user", "one"), node("a1", "assistant", "two")],
       compactions: [
@@ -69,7 +73,7 @@ test("a compaction hangs under the row it summarized", () => {
 });
 
 test("a regenerate family becomes a parallel column under its user turn", () => {
-  const layout = buildSessionTreeLayout(
+  const layout = layoutOf(
     tree({
       messages: [node("u1", "user", "question"), node("a1", "assistant", "answer")],
       branches: [
@@ -123,7 +127,7 @@ test("a regenerate family becomes a parallel column under its user turn", () => 
 });
 
 test("a long label is shortened for the canvas", () => {
-  const layout = buildSessionTreeLayout(
+  const layout = layoutOf(
     tree({ messages: [node("u1", "user", "x".repeat(200))] }),
   );
   const label = layout.nodes[0].label;
@@ -133,7 +137,7 @@ test("a long label is shortened for the canvas", () => {
 });
 
 test("a branch whose root is missing is skipped, not drawn at the top", () => {
-  const layout = buildSessionTreeLayout(
+  const layout = layoutOf(
     tree({
       messages: [node("u1", "user", "question")],
       branches: [
@@ -154,4 +158,64 @@ test("a branch whose root is missing is skipped, not drawn at the top", () => {
     }),
   );
   assert.equal(layout.nodes.filter((entry) => entry.kind === "branch").length, 0);
+});
+
+test("revision labels and details come from the translator", () => {
+  const calls = [];
+  const t = (key, options) => {
+    calls.push([key, options]);
+    return `${key}:${options?.index ?? options?.messages ?? ""}`;
+  };
+  const layout = layoutOf(
+    tree({
+      messages: [node("u1", "user", "question")],
+      branches: [
+        {
+          rootUserId: "u1",
+          revisions: [
+            {
+              index: 1,
+              isActive: false,
+              createdAt: "2026-10-19T10:00:03Z",
+              messageCount: 2,
+              live: false,
+              messages: [node("v1", "assistant", "alternative")],
+            },
+            {
+              index: 2,
+              isActive: true,
+              createdAt: "2026-10-19T10:00:04Z",
+              messageCount: 1,
+              live: true,
+              messages: [node("a1", "assistant", "answer")],
+            },
+          ],
+        },
+      ],
+    }),
+    t,
+  );
+
+  const archived = layout.nodes.find(
+    (entry) => entry.kind === "branch" && entry.branch?.index === 1,
+  );
+  const live = layout.nodes.find(
+    (entry) => entry.kind === "branch" && entry.branch?.index === 2,
+  );
+  assert.equal(archived?.label, "sessionTree.revision:1");
+  assert.equal(archived?.detail, "sessionTree.archivedDetail:2");
+  assert.equal(live?.label, "sessionTree.revisionLive:2");
+  assert.equal(live?.detail, "sessionTree.liveDetail:");
+  assert.deepEqual(
+    calls.filter(([key]) => key === "sessionTree.revision" || key === "sessionTree.revisionLive"),
+    [
+      ["sessionTree.revision", { index: 1 }],
+      ["sessionTree.revisionLive", { index: 2 }],
+    ],
+  );
+  assert.deepEqual(
+    calls.find(([key]) => key === "sessionTree.archivedDetail")?.[1],
+    { messages: 2, createdAt: "2026-10-19T10:00:03Z" },
+  );
+  assert.ok(calls.some(([key]) => key === "sessionTree.liveDetail"));
 });

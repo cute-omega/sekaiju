@@ -18,6 +18,11 @@ export const fr = {
     detail: "Nœud sélectionné",
     selectNode: "Sélectionnez un nœud pour l'inspecter.",
     none: "Aucun texte",
+    revision: "version #{{index}}",
+    revisionLive: "version #{{index}} (active)",
+    liveDetail: "Cette variante est la transcription actuellement affichée.",
+    archivedDetail: "Messages : {{messages}} · archivé {{createdAt}}",
+    switchFailed: "Impossible de changer de branche. Actualisez et réessayez.",
   },
   "worktree": {
     "newIsolatedSession": "Nouvelle session isolée",

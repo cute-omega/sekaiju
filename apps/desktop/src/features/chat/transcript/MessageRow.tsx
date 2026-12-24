@@ -83,6 +83,10 @@ export const MessageRow = memo(function MessageRow({
   const prepareUserMessageEdit = useAppStore((s) => s.prepareUserMessageEdit);
   const editUserMessage = useAppStore((s) => s.editUserMessage);
   const activateMessageRevision = useAppStore((s) => s.activateMessageRevision);
+  const runActivateRevision = (rootUserId: string, revisionIndex: number) => {
+    // The store records the failure for the transcript error surface.
+    void Promise.resolve(activateMessageRevision(rootUserId, revisionIndex)).catch(() => {});
+  };
   const deleteMessage = useAppStore((s) => s.deleteMessage);
   const paneSessionId = useSlotSessionId();
   const session = useAppStore((s) => s.sessions.find((item) => item.id === paneSessionId));
@@ -241,8 +245,7 @@ export const MessageRow = memo(function MessageRow({
         actions: { copyText, selectText },
         onEdit: () => void beginEdit(),
         onDelete: () => void deleteMessage(message.id),
-        onActivateRevision: (index) =>
-          void activateMessageRevision(message.id, index),
+        onActivateRevision: (index) => runActivateRevision(message.id, index),
       }),
     });
   };
@@ -359,7 +362,7 @@ export const MessageRow = memo(function MessageRow({
                   ariaLabel={t("chat.revisionPrev")}
                   disabled={isRunning || activeRevision <= 1}
                   onClick={() =>
-                    void activateMessageRevision(message.id, Math.max(1, activeRevision - 1))
+                    runActivateRevision(message.id, Math.max(1, activeRevision - 1))
                   }
                 >
                   <IconChevronLeft size={13} />
@@ -376,7 +379,7 @@ export const MessageRow = memo(function MessageRow({
                   ariaLabel={t("chat.revisionNext")}
                   disabled={isRunning || activeRevision >= revisionCount}
                   onClick={() =>
-                    void activateMessageRevision(
+                    runActivateRevision(
                       message.id,
                       Math.min(revisionCount, activeRevision + 1),
                     )

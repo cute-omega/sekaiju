@@ -18,6 +18,11 @@ export const es = {
     detail: "Nodo seleccionado",
     selectNode: "Selecciona un nodo para inspeccionarlo.",
     none: "Sin texto",
+    revision: "versión #{{index}}",
+    revisionLive: "versión #{{index}} (activa)",
+    liveDetail: "Esta variante es la transcripción que se muestra en pantalla.",
+    archivedDetail: "Mensajes: {{messages}} · archivado {{createdAt}}",
+    switchFailed: "No se pudo cambiar de rama. Actualiza e inténtalo de nuevo.",
   },
   "worktree": {
     "newIsolatedSession": "Nueva sesión aislada",

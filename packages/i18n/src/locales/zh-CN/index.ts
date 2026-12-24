@@ -18,6 +18,11 @@ export const zhCN = {
     detail: "选中节点",
     selectNode: "选择一个节点查看详情。",
     none: "无文本",
+    revision: "版本 #{{index}}",
+    revisionLive: "版本 #{{index}}（当前）",
+    liveDetail: "此版本就是当前屏幕上的转录。",
+    archivedDetail: "消息数：{{messages}} · 归档于 {{createdAt}}",
+    switchFailed: "无法切换分支，请刷新后重试。",
   },
   worktree: {
     newIsolatedSession: "新建隔离会话",
