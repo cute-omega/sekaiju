@@ -89,6 +89,7 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, "electron/preload/index.ts"),
           "plugin-panel": resolve(__dirname, "electron/preload/plugin-panel.ts"),
+          "state-tree": resolve(__dirname, "electron/preload/state-tree.ts"),
         },
         output: {
           format: "cjs",
@@ -109,6 +110,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, "index.html"),
+          "state-tree": resolve(__dirname, "state-tree.html"),
         },
       },
     },

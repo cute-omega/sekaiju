@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { register } from "node:module";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
+
+const {
+  isAllowedStateTreeNavigation,
+  normalizeStateTreeSessionId,
+  stateTreeWindowUrl,
+} = await import("../electron/shared/state-tree-window-policy.ts");
+
+const read = (relative) => readFile(new URL(relative, import.meta.url), "utf8");
+const [
+  main,
+  registerSource,
+  sessionIpc,
+  windowManager,
+  stateTreeIpc,
+  preload,
+  viteConfig,
+  stateTreeHtml,
+  stateTreeEntry,
+  stateTreeWindow,
+  topbar,
+  appRuntime,
+  appMenu,
+  protocol,
+  apiSource,
+] = await Promise.all([
+  read("../electron/main/index.ts"),
+  read("../electron/main/ipc/register.ts"),
+  read("../electron/main/ipc/session-ipc.ts"),
+  read("../electron/main/state-tree-window.ts"),
+  read("../electron/main/ipc/state-tree-ipc.ts"),
+  read("../electron/preload/state-tree.ts"),
+  read("../electron.vite.config.ts"),
+  read("../state-tree.html"),
+  read("../src/state-tree.tsx"),
+  read("../src/features/state-tree/StateTreeWindow.tsx"),
+  read("../src/components/ConversationTopbar.tsx"),
+  read("../src/features/app/useAppShellRuntime.tsx"),
+  read("../electron/main/application-menu.ts"),
+  read("../../../packages/shared/src/protocol.ts"),
+  read("../src/lib/api.ts"),
+]);
+
+test("state tree session ids and navigation targets are validated", () => {
+  assert.equal(normalizeStateTreeSessionId(" session-1 "), "session-1");
+  assert.equal(normalizeStateTreeSessionId(""), null);
+  assert.equal(normalizeStateTreeSessionId("a\nb"), null);
+  assert.equal(normalizeStateTreeSessionId("x".repeat(513)), null);
+  assert.equal(normalizeStateTreeSessionId(12), null);
+
+  const dev = { devOrigin: "http://localhost:5173" };
+  assert.equal(
+    isAllowedStateTreeNavigation("http://localhost:5173/state-tree.html", dev),
+    true,
+  );
+  assert.equal(
+    isAllowedStateTreeNavigation("https://evil.example/state-tree.html", dev),
+    false,
+  );
+  const file = {
+    rendererFileUrl: "file:///app/out/renderer/state-tree.html",
+  };
+  assert.equal(
+    isAllowedStateTreeNavigation(
+      "file:///app/out/renderer/state-tree.html?sessionId=s1",
+      file,
+    ),
+    true,
+  );
+  assert.equal(
+    isAllowedStateTreeNavigation("file:///app/out/renderer/index.html", file),
+    false,
+  );
+  assert.equal(isAllowedStateTreeNavigation("javascript:alert(1)", file), false);
+
+  const route = new URL(
+    stateTreeWindowUrl("http://localhost:5173/", "session-1"),
+  );
+  assert.equal(route.pathname, "/state-tree.html");
+  assert.equal(route.searchParams.get("sessionId"), "session-1");
+  assert.equal(route.searchParams.get("surface"), "state-tree");
+});
+
+test("state tree is a separate sandboxed window with navigation denied", () => {
+  assert.match(windowManager, /new BrowserWindow\(\{/);
+  assert.match(windowManager, /preload:[\s\S]*state-tree\.cjs/);
+  assert.match(windowManager, /contextIsolation:\s*true/);
+  assert.match(windowManager, /nodeIntegration:\s*false/);
+  assert.match(windowManager, /sandbox:\s*true/);
+  assert.match(windowManager, /webviewTag:\s*false/);
+  assert.match(windowManager, /setWindowOpenHandler\(\(\) => \(\{ action: "deny" \}\)\)/);
+  assert.match(windowManager, /will-navigate/);
+  assert.match(windowManager, /isAllowedStateTreeNavigation/);
+  assert.match(windowManager, /window\.on\("closed"/);
+  assert.match(windowManager, /this\.windows\.delete\(sessionId\)/);
+  assert.match(windowManager, /this\.sessionBySender\.delete\(senderId\)/);
+  assert.match(windowManager, /closeSession\(/);
+  assert.match(windowManager, /closeAll\(/);
+  assert.match(windowManager, /stateTreeWindowUrl/);
+  assert.match(windowManager, /loadFile\(rendererFile/);
+  assert.match(windowManager, /title: "归元千树"/);
+
+  assert.match(viteConfig, /"state-tree": resolve\(__dirname, "electron\/preload\/state-tree\.ts"\)/);
+  assert.match(viteConfig, /"state-tree": resolve\(__dirname, "state-tree\.html"\)/);
+  assert.match(stateTreeHtml, /\/src\/state-tree\.tsx/);
+  assert.match(stateTreeHtml, /default-src 'self'/);
+  assert.match(stateTreeEntry, /new URLSearchParams\(window\.location\.search\)/);
+  assert.match(stateTreeEntry, /sessionId/);
+});
+
+test("state tree IPC is restricted to the main opener and the bound state-tree window", () => {
+  assert.match(stateTreeIpc, /IPC\.invoke\.stateTreeOpen/);
+  assert.match(stateTreeIpc, /registrar\.assertMainWindowSender\(event\)/);
+  assert.match(stateTreeIpc, /windows\.sessionForSender\(event\.sender\.id\)/);
+  assert.match(stateTreeIpc, /normalized !== bound/);
+  assert.match(stateTreeIpc, /state tree window cannot read another session/);
+  assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesList/);
+  assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesPreview/);
+  assert.match(stateTreeIpc, /stateTreeWindows\.closeSession\(sessionId\)/);
+
+  assert.match(preload, /contextBridge\.exposeInMainWorld\("piStateTree"/);
+  assert.doesNotMatch(preload, /exposeInMainWorld\("piDesktop"/);
+  assert.doesNotMatch(preload, /contextBridge\.exposeInMainWorld\([^)]*invoke/);
+  assert.doesNotMatch(preload, /IPC\.invoke\.sessionDelete|IPC\.invoke\.settingsSet/);
+  assert.match(preload, /IPC\.invoke\.sessionStatesList/);
+  assert.match(preload, /IPC\.invoke\.sessionStatesPreview/);
+  assert.doesNotMatch(preload, /channels:\s*IPC/);
+});
+
+test("window lifecycle closes on session deletion, project switch, and quit", () => {
+  assert.match(main, /new StateTreeWindowManager/);
+  assert.match(main, /stateTreeWindows\?\.closeAll\(\)/);
+  assert.match(main, /stateTreeWindows\?\.broadcastSessionsChanged\(payload\)/);
+  assert.match(main, /will-quit[\s\S]*stateTreeWindows\?\.closeAll\(\)/);
+  assert.match(registerSource, /registerStateTreeIpc\(/);
+  assert.match(registerSource, /stateTreeWindows/);
+  assert.match(sessionIpc, /onSessionDeleted\?:/);
+  assert.match(sessionIpc, /onSessionDeleted\?\.\(id\)/);
+});
+
+test("main window topbar and app menu open the separate state tree window", () => {
+  assert.match(protocol, /stateTreeOpen: "pi-desktop\/state-tree\/open"/);
+  assert.match(protocol, /sessionStatesList: "pi-desktop\/session\/states\/list"/);
+  assert.match(protocol, /sessionStatesPreview: "pi-desktop\/session\/states\/preview"/);
+  assert.match(protocol, /"openStateTree"/);
+  assert.match(apiSource, /openStateTree:[\s\S]*IPC\.invoke\.stateTreeOpen/);
+  assert.match(topbar, /t\("stateTree\.openWindow"\)/);
+  assert.match(topbar, /api\.openStateTree\(activeSessionId\)/);
+  assert.match(topbar, /<SessionTreeDialog/);
+  assert.match(appMenu, /labels\.menu\.openStateTree[\s\S]*"openStateTree"/);
+  assert.match(appRuntime, /case "openStateTree":/);
+  assert.match(appRuntime, /api\.openStateTree\(store\.activeSessionId\)/);
+});
+
+test("state tree UI previews on hover/focus and keeps switching disabled", () => {
+  assert.match(stateTreeWindow, /onMouseEnter=/);
+  assert.match(stateTreeWindow, /onFocus=/);
+  assert.match(stateTreeWindow, /role="tooltip"/);
+  assert.match(stateTreeWindow, /aria-describedby=/);
+  assert.match(stateTreeWindow, /cache\.ensure\(activePreviewId\)/);
+  assert.match(stateTreeWindow, /cache\.retry\(id\)/);
+  assert.match(stateTreeWindow, /data-can-switch="false"/);
+  assert.doesNotMatch(stateTreeWindow, /session\.states\.switch|\.review|\.switch\(/);
+  assert.doesNotMatch(stateTreeWindow, /onDoubleClick=/);
+  assert.match(stateTreeWindow, /zoomStateTreeViewport/);
+  assert.match(stateTreeWindow, /panStateTreeViewport/);
+  assert.match(stateTreeWindow, /buildStateTreeLayout/);
+  assert.match(stateTreeWindow, /t\("stateTree\.openWindow"\)|t\("stateTree\.title"\)/);
+});

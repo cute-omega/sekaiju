@@ -4375,6 +4375,33 @@ of a user turn becomes a parallel column under that turn, and checkpoints
   moved into the dialog, node chips as buttons with `aria-pressed`, and the
   leaf marked with `aria-current`.
 
+## 20D. StateTreeWindow (归元千树)
+
+A separate read-only Electron `BrowserWindow` showing the immutable state
+tree. Its renderer is served from the `state-tree.html?sessionId=...` route
+with a dedicated isolated preload exposing only list/preview/language and the
+session-change subscription; it has no Node, filesystem, SQLite, or generic
+IPC bridge.
+
+- **Open / close**: opened from a conversation topbar button or the app File
+  menu. One window per session; opening the same session focuses it. Session
+  deletion, a project switch, and app quit close the window cleanly. The
+  existing `SessionTreeDialog` remains the legacy regenerate-history view.
+- **Layout**: `y = resourceDepth`; root at the top. Context-only transitions
+  draw parallel edges inside the same layer; resource transitions draw
+  downward edges. Every node in a layer owns its column so siblings never
+  overlap. The canvas supports drag panning, wheel zooming, zoom buttons, and
+  a reset-view action.
+- **Hover / focus preview**: hovering or focusing a node lazily calls
+  `session.states.preview`, caches the result per immutable state id, shows
+  loading/error states with retry, and discards stale responses after cache
+  invalidation. The preview is anchored as a `role="tooltip"` referenced by the
+  node's `aria-describedby`.
+- **Guards**: a read-only banner states switching is not enabled yet;
+  double-click switching is intentionally not wired in Phase 2 and no switch
+  IPC exists. Incomplete captures show warning styling and their `captureError`
+  in the preview; empty, loading, error, and truncated states are rendered.
+
 ## 21. Acceptance criteria (all components)
 
 1. All components use semantic color tokens from [07-ui-design-system.md](07-ui-design-system.md) — no raw hex

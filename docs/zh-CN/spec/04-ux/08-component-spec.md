@@ -2982,6 +2982,26 @@ Sidebar footer                                        Popover (360px max)
 - **可访问性**：`role="dialog"`、`aria-modal`、带标签的标题、焦点移入对话框、
   节点为按钮并使用 `aria-pressed`，叶子节点用 `aria-current` 标记。
 
+## 20D. StateTreeWindow（归元千树）
+
+独立的 Electron `BrowserWindow`，只读显示不可变状态树。渲染器由
+`state-tree.html?sessionId=...` 路由加载，使用专用隔离 preload，只暴露
+列表/预览/语言与会话变更订阅，不提供 Node、文件系统、SQLite 或通用 IPC 桥。
+
+- **打开 / 关闭**：从会话顶栏按钮或应用「文件」菜单打开；每个会话一个
+  窗口，重复打开聚焦已有窗口。会话删除、项目切换与应用退出时干净关闭。
+  现有 `SessionTreeDialog` 仍作为旧重生成历史视图保留。
+- **布局**：`y = resourceDepth`，树根在顶端；仅上下文增加的迁移在同一层内
+  画平行边，资源变化迁移向下画边。同层每个节点独占一列，兄弟节点不重叠。
+  画布支持拖动平移、滚轮缩放、缩放按钮与重置视图。
+- **悬浮 / 聚焦预览**：鼠标悬浮或键盘聚焦节点时懒调用
+  `session.states.preview`，按不可变状态 ID 缓存；显示加载/错误态与重试，
+  缓存失效后丢弃过期响应。预览以 `role="tooltip"` 锚定呈现，并通过节点的
+  `aria-describedby` 关联。
+- **守卫**：只读横幅说明切换尚未启用；阶段 2 不接入双击切换，也不存在
+  切换 IPC。不完整捕获显示警告样式并在预览中展示 `captureError`；空态、
+  加载态、错误态和截断态均有呈现。
+
 ## 21. 验收标准（所有组件）
 
 1. 所有组件均使用 [07-ui-design-system.md](/zh-CN/spec/04-ux/07-ui-design-system) 中的语义颜色标记 — 无原始十六进制

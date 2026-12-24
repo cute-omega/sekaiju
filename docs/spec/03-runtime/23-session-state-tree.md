@@ -1,6 +1,6 @@
 # 23. 归元千树 — Session State Tree (Design Capture and Gap Analysis)
 
-- Status: **Phase 1 implemented; Phases 2–4 not implemented**
+- Status: **Phases 1–2 implemented; Phases 3–4 not implemented**
 - Date: 2026-12-25
 - Product name: **归元千树** (Guiyuan Qianshu; English/technical identifiers
   keep using `state tree`, `session_states`, `session.tree`, etc.)
@@ -17,8 +17,9 @@ top). Context, directory snapshot, and the immutable state node that ties them
 together form one indivisible unit (“三位一体”); branches growing from the same
 node are parallel worlds the user can switch between and explore.
 
-Phase 1 adds the storage and read RPC described below; Phases 2–4 (window,
-hover, switch/restore, expanded UX) remain unimplemented.
+Phases 1–2 add the storage/read RPC and the separate read-only state-tree window
+described below; Phases 3–4 (switch/restore and expanded UX) remain
+unimplemented.
 
 ## 0. User's original design (verbatim, Chinese)
 

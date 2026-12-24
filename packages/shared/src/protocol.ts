@@ -7,6 +7,7 @@ export const APP_VERSION = "0.20.1";
 export const APP_MENU_COMMANDS = [
   "newTask",
   "openProject",
+  "openStateTree",
   "openSettings",
   "openSearch",
   "openCommandPalette",
@@ -164,6 +165,10 @@ export const IPC = {
     sessionListRevisions: "pi-desktop/session/listRevisions",
     sessionActivateRevision: "pi-desktop/session/activateRevision",
     sessionTree: "pi-desktop/session/tree",
+    sessionStatesList: "pi-desktop/session/states/list",
+    sessionStatesPreview: "pi-desktop/session/states/preview",
+    stateTreeOpen: "pi-desktop/state-tree/open",
+    stateTreeGetLanguage: "pi-desktop/state-tree/getLanguage",
     sessionGetScratchPath: "pi-desktop/session/getScratchPath",
     sessionOpenScratchPath: "pi-desktop/session/openScratchPath",
     projectOpenFolder: "pi-desktop/project/openFolder",

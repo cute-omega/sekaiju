@@ -108,6 +108,7 @@ export function buildApplicationMenuTemplate({
           dispatch,
           accelerator("openProject"),
         ),
+        appCommand(labels.menu.openStateTree, "openStateTree", dispatch),
         ...(!isMac
           ? ([
               { type: "separator" },

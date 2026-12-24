@@ -1,0 +1,338 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./base.css";
+@import "./ui-kit.css";
+
+html[data-surface="state-tree"],
+html[data-surface="state-tree"] body,
+html[data-surface="state-tree"] #root {
+  height: 100%;
+  background: var(--ds-bg-primary);
+  color: var(--ds-text-primary);
+}
+
+.state-tree-window {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ds-bg-primary);
+  color: var(--ds-text-primary);
+}
+
+.state-tree-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-secondary);
+}
+
+.state-tree-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.state-tree-brand-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-chip);
+  color: var(--ds-text-secondary);
+  flex: none;
+}
+
+.state-tree-brand h1 {
+  margin: 0;
+  font-size: var(--text-base-plus);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.state-tree-brand p {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+}
+
+.state-tree-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.state-tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-primary);
+}
+
+.state-tree-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.state-tree-zoom-label {
+  min-width: 42px;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.state-tree-pan-hint {
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+}
+
+.state-tree-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  background-color: var(--ds-bg-primary);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--ds-border-default) 70%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 24px 24px;
+}
+
+.state-tree-viewport:active {
+  cursor: grabbing;
+}
+
+.state-tree-plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+
+.state-tree-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  color: var(--ds-text-muted);
+}
+
+.state-tree-edge {
+  fill: none;
+  stroke: currentColor;
+}
+
+.state-tree-edge-context {
+  stroke-opacity: 0.5;
+  stroke-width: 1.4;
+}
+
+.state-tree-edge-resources {
+  stroke-opacity: 0.85;
+  stroke-width: 1.8;
+}
+
+.state-tree-node-wrap {
+  position: absolute;
+  z-index: 1;
+}
+
+.state-tree-node-wrap:hover,
+.state-tree-node-wrap:focus-within {
+  z-index: 20;
+}
+
+.state-tree-node {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  text-align: left;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-bg-elevated-opaque);
+  color: var(--ds-text-primary);
+  overflow: hidden;
+}
+
+.state-tree-node-resources {
+  border-color: var(--ds-border-strong);
+}
+
+.state-tree-node.is-current {
+  box-shadow: 0 0 0 2px var(--ds-accent) inset;
+}
+
+.state-tree-node.is-incomplete {
+  border-style: dashed;
+}
+
+.state-tree-node-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--ds-text-muted);
+  flex: none;
+}
+
+.state-tree-node-context .state-tree-node-dot {
+  background: transparent;
+  border: 1.5px solid var(--ds-text-secondary);
+}
+
+.state-tree-node-resources .state-tree-node-dot {
+  background: var(--ds-accent);
+}
+
+.state-tree-node-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.state-tree-node-title {
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.state-tree-node-sub {
+  font-size: var(--text-2xs);
+  color: var(--ds-text-muted);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.state-tree-node-depth {
+  font-size: var(--text-2xs);
+  color: var(--ds-text-faint);
+  white-space: nowrap;
+  flex: none;
+}
+
+.state-tree-node-warning {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--ds-warning-bg, var(--ds-bg-chip));
+  color: var(--ds-warning, var(--ds-text-primary));
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-semibold);
+  flex: none;
+}
+
+.state-tree-preview {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 30;
+  width: 320px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-elevated-opaque);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-raised-shadow);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.state-tree-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--text-xs);
+}
+
+.state-tree-preview-head span {
+  color: var(--ds-text-muted);
+}
+
+.state-tree-preview-section h3 {
+  margin: 0 0 4px;
+  font-size: var(--text-xs);
+  color: var(--ds-text-secondary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.state-tree-preview-muted,
+.state-tree-preview-paths,
+.state-tree-preview-line {
+  margin: 2px 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  color: var(--ds-text-muted);
+  word-break: break-word;
+}
+
+.state-tree-preview-paths {
+  color: var(--ds-text-secondary);
+  white-space: pre-wrap;
+}
+
+.state-tree-preview-line span {
+  color: var(--ds-text-secondary);
+}
+
+.state-tree-preview-error {
+  margin: 2px 0;
+  font-size: var(--text-xs);
+  color: var(--ds-error);
+  word-break: break-word;
+}
+
+.state-tree-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--ds-text-muted);
+}
+
+.state-tree-empty p {
+  margin: 0;
+}
+
+.state-tree-empty-detail {
+  max-width: 520px;
+  font-size: var(--text-xs);
+  color: var(--ds-text-faint);
+  word-break: break-word;
+}

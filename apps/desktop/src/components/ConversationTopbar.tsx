@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { isRemoteSession } from "../lib/remote-session-safety";
+import { api } from "../lib/api";
 import {
   KEYBOARD_SHORTCUTS,
   keybindingDisplayParts,
@@ -18,6 +19,7 @@ import {
   IconSidebar,
   IconNewSession,
   IconSearch,
+  IconWorkflow,
 } from "./icons";
 import { TooltipButton } from "./ui";
 import { SessionTreeDialog } from "./SessionTreeDialog";
@@ -186,6 +188,17 @@ export function ConversationTopbar({
           >
             <IconSearch size={15} />
           </TooltipButton>
+          {activeSessionId && !isRemoteSession(activeSession) ? (
+            <TooltipButton
+              type="button"
+              className="ct-icon-btn"
+              tooltip={t("stateTree.openWindow")}
+              ariaLabel={t("stateTree.openWindow")}
+              onClick={() => void api.openStateTree(activeSessionId).catch(() => undefined)}
+            >
+              <IconWorkflow size={15} />
+            </TooltipButton>
+          ) : null}
           {activeSessionId ? (
             <TooltipButton
               type="button"

@@ -312,3 +312,83 @@ export type SessionTree = {
   /** A cap dropped rows; the surface should say so. */
   truncated: boolean;
 };
+
+/** 归元千树 immutable state tree read model (Phase 1). */
+export type SessionStateEdgeKind = "root" | "context" | "resources";
+
+export type SessionStateContextSummary = {
+  messageCount: number;
+  compactionCount: number;
+  messageDelta: number;
+  compactionDelta: number;
+  lastUserPreview?: string;
+  lastAssistantPreview?: string;
+  providerId?: string;
+  modelId?: string;
+  thinkingLevel?: string;
+  mode?: string;
+};
+
+export type SessionStateResourceDelta = {
+  added: string[];
+  modified: string[];
+  deleted: string[];
+  addedCount: number;
+  modifiedCount: number;
+  deletedCount: number;
+  truncated: boolean;
+};
+
+export type SessionStateUnmanagedReport = {
+  ignored: string[];
+  ignoredCount: number;
+  ignoredTruncated: boolean;
+  submodules: string[];
+  lfsPointers: string[];
+  gitMetadata: boolean;
+  note?: string;
+};
+
+export type SessionStateResourceSummary = {
+  changed: boolean;
+  delta: SessionStateResourceDelta;
+  unmanaged: SessionStateUnmanagedReport;
+};
+
+export type SessionStateSummary = {
+  transitionKind: string;
+  context: SessionStateContextSummary;
+  resource: SessionStateResourceSummary;
+  captureError?: string;
+};
+
+export type SessionStateNode = {
+  id: string;
+  parentId: string | null;
+  edgeKind: SessionStateEdgeKind;
+  resourceDepth: number;
+  captureStatus: "complete" | "incomplete";
+  createdAt: string;
+  summary: SessionStateSummary;
+};
+
+export type SessionStateList = {
+  sessionId: string;
+  currentStateId: string | null;
+  states: SessionStateNode[];
+  truncated: boolean;
+};
+
+export type SessionStatePreview = {
+  sessionId: string;
+  stateId: string;
+  parentId: string | null;
+  edgeKind: SessionStateEdgeKind;
+  resourceDepth: number;
+  captureStatus: "complete" | "incomplete";
+  createdAt: string;
+  transitionKind: string;
+  context: SessionStateContextSummary;
+  resource: SessionStateResourceSummary;
+  captureError?: string;
+};

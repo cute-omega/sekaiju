@@ -30,6 +30,8 @@ import { registerRemoteHostIpc } from "./remote-host-ipc";
 import { fetchSkillMarketDocument, searchSkillMarket } from "../skill-market-catalog";
 import { registerWindowIpc } from "./window-ipc";
 import { registerWorktreeIpc } from "./worktree-ipc";
+import { registerStateTreeIpc } from "./state-tree-ipc";
+import type { StateTreeWindowManager } from "../state-tree-window";
 import { createComposerTemplateLoader, registerWorkspaceIpc } from "./workspace-ipc";
 import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
@@ -48,6 +50,7 @@ export type RegisterIpcDependencies = {
   getHost: () => HostProcess | null;
   traySessions: ReturnType<typeof createTraySessions>;
   taskbarUnreadBadge: ReturnType<typeof createTaskbarUnreadBadge>;
+  stateTreeWindows: StateTreeWindowManager;
   getSidecar: () => AgentSidecar | null;
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
@@ -165,6 +168,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     pluginScopes,
     rememberPluginScopes,
     pluginPanels,
+    stateTreeWindows,
     getUpdaterLocale,
     getPluginPanelTheme,
     isDeveloperMode,
@@ -252,6 +256,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     setViewingSessionId: setNotificationViewingSessionId,
     sendToRenderer,
   });
+  registerStateTreeIpc({
+    registrar,
+    getHost,
+    stateTreeWindows,
+  });
   registerSessionIpc({
     registrar,
     getHost,
@@ -266,6 +275,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     enrichSession,
     acquireSessionOperation,
     stripWinLongPrefix,
+    onSessionDeleted: (id) => stateTreeWindows.closeSession(id),
   });
   registerSettingsIpc({
     registrar,

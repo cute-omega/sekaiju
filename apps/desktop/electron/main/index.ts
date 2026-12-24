@@ -58,6 +58,7 @@ import { createLiveVoiceWidget } from "./live-voice/widget-window";
 import { getActiveRemoteHostsBoot } from "./bootstrap/remote-hosts";
 import { installLiveMicrophonePermissionHandlers } from "./live-voice/microphone-permissions";
 import { MainProcessState } from "./bootstrap/main-state";
+import { StateTreeWindowManager } from "./state-tree-window";
 import { registerApplicationActivation } from "./bootstrap/app-activation";
 import { createHostRuntime } from "./runtime/host";
 import { createSidecarRuntime } from "./runtime/sidecar";
@@ -109,6 +110,7 @@ const getMainWindow = () => mainState.mainWindow;
 const getSidecar = () => mainState.sidecar;
 
 let applicationLifecycle: ReturnType<typeof createApplicationLifecycle> | null = null;
+let stateTreeWindows: StateTreeWindowManager | null = null;
 let launcherRuntime: ReturnType<typeof createLauncher> | null = null;
 let closeBehaviorRuntime: ReturnType<typeof createCloseBehaviorRuntime> | null = null;
 const showPluginLauncherForLifecycle = (): Promise<void> => {
@@ -208,6 +210,7 @@ installMainProcessErrorHandlers({
     });
   },
 });
+stateTreeWindows = new StateTreeWindowManager({ logger });
 
 const persistenceOutbox = new PersistenceOutbox(dataDir, (level, message, data) => {
   logger.app("persistence", level, message, { data });
@@ -439,6 +442,9 @@ function setCurrentWorkspacePath(path: string | null): void {
   const previous = currentWorkspacePath();
   (globalThis as { __piWorkspacePath?: string | null }).__piWorkspacePath = path;
   if (previous === path) return;
+  // State-tree windows belong to one project's session; a project switch closes
+  // them before the new workspace broadcasts.
+  stateTreeWindows?.closeAll();
   const payload = pluginWorkspaceInfo(path);
   broadcastPluginPanelEvent("workspace:changed", payload);
   plugins.broadcastEvent("workspace:changed", [payload]);
@@ -466,6 +472,9 @@ function sendToRenderer(channel: string, payload: unknown) {
     });
   }
   if (!IPC_WHITELIST.has(channel)) return;
+  if (channel === IPC.event.sessionsChanged) {
+    stateTreeWindows?.broadcastSessionsChanged(payload);
+  }
   const window = mainState.mainWindow;
   if (
     !window ||
@@ -937,6 +946,7 @@ function registerIpc() {
     pluginScopes,
     rememberPluginScopes,
     pluginPanels,
+    stateTreeWindows: stateTreeWindows!,
     getUpdaterLocale: () => mainState.updaterLocale,
     getPluginPanelTheme: () => mainState.pluginPanelTheme,
     isDeveloperMode: () => mainState.developerMode,
@@ -989,7 +999,10 @@ void app.whenReady().then(() => {
 });
 
 // The widget is chrome for a call this window owns; it must never outlive the app.
-app.once("will-quit", () => liveVoiceWidget.close());
+app.once("will-quit", () => {
+  stateTreeWindows?.closeAll();
+  liveVoiceWidget.close();
+});
 
 registerApplicationStartup({
   hasSingleInstanceLock,

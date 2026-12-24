@@ -100,6 +100,7 @@ export type SessionIpcDependencies = {
   enrichSession: (session: any, providers: any, defaults: any) => any;
   acquireSessionOperation: (sessionId: string) => Promise<() => void>;
   stripWinLongPrefix: (path: string) => string;
+  onSessionDeleted?: (id: string) => void;
 };
 
 export function registerSessionIpc({
@@ -116,6 +117,7 @@ export function registerSessionIpc({
   enrichSession,
   acquireSessionOperation,
   stripWinLongPrefix,
+  onSessionDeleted,
 }: SessionIpcDependencies): void {
   let host: HostProcess | null = null;
   let sidecar: AgentSidecar | null = null;
@@ -346,6 +348,7 @@ export function registerSessionIpc({
         .catch(() => undefined);
     }
     sessionProjects.delete(id);
+    onSessionDeleted?.(id);
     logger.app("session", "info", "session deleted", { sessionId: id });
     return res;
   });

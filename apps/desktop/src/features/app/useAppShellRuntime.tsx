@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { installRendererApi } from "../../capture/renderer-api";
 import { StartupSplash } from "../../components/StartupSplash";
 import { api } from "../../lib/api";
+import { isRemoteSession } from "../../lib/remote-session-safety";
 import { subscribeRemoteInteractions } from "../../lib/remote-interactions";
 import { playNotificationChime } from "../../lib/notification-sound";
 import {
@@ -366,6 +367,17 @@ export function useAppShellRuntime() {
           case "openProject":
             await store.openProject();
             break;
+          case "openStateTree": {
+            const session = store.sessions.find(
+              (entry) => entry.id === store.activeSessionId,
+            );
+            if (!store.activeSessionId || isRemoteSession(session)) {
+              showToast(t("stateTree.noActiveSession"), { variant: "error" });
+              break;
+            }
+            await api.openStateTree(store.activeSessionId);
+            break;
+          }
           case "openSettings":
             store.setSettingsTab("general");
             break;
