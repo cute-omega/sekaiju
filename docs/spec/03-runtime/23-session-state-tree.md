@@ -1,20 +1,21 @@
-# 23. 千世 — Session State Tree (Design Capture and Gap Analysis)
+# 23. 归元千树 — Session State Tree (Design Capture and Gap Analysis)
 
 - Status: **Proposed design / gap analysis only; not implemented**
 - Date: 2026-12-25
-- Product name: **千世** (English/technical identifiers keep using
-  `state tree`, `session_states`, `session.tree`, etc.)
+- Product name: **归元千树** (Guiyuan Qianshu; English/technical identifiers
+  keep using `state tree`, `session_states`, `session.tree`, etc.)
 - Scope: compare the user's original state-machine design with the current
   `feat/session-tree` implementation and record a staged implementation plan.
 - Related: [10-session-state-machine.md](10-session-state-machine.md),
   [04-ux/08-component-spec.md](../04-ux/08-component-spec.md) §20C,
   [06-host-rpc-protocol.md](06-host-rpc-protocol.md), ADR 0043, ADR 0329.
 
-千世 treats an agent session as a state machine of immutable states: one state
-is the agent context plus its external resource state. Context, directory
-snapshot, and the immutable state node that ties them together form one
-indivisible unit (“三位一体”); branches growing from the same node are parallel
-worlds the user can switch between and explore.
+归元千树 treats an agent session as a state machine of immutable states: one state
+is the agent context plus its external resource state. The name combines “归元”
+(returning to an immutable snapshot) with “千树” (a state tree rooted at the
+top). Context, directory snapshot, and the immutable state node that ties them
+together form one indivisible unit (“三位一体”); branches growing from the same
+node are parallel worlds the user can switch between and explore.
 
 This document captures the original design and its current scope decision; it
 does not change the shipped runtime, IPC, or persistence contract yet.
@@ -35,7 +36,7 @@ Working translation and scoped interpretation:
 6. Hovering a node previews its state summary.
 7. Double-clicking a node switches the live session to that state, so the user
    can try many possible continuations.
-8. The product name is now decided: **千世**.
+8. The product name is now decided: **归元千树**.
 
 **Current external-resource scope decision (2026-12-25):** for now external
 resources mean **the state of one managed directory, captured and restored with
@@ -82,7 +83,7 @@ immutable context-plus-resource state machine described above.
 | Hover preview of state summary | No hover/focus preview; click selects a node and fills the right detail pane | Need lazy preview API plus hover/focus popover |
 | Double-click to switch to any state | Click selects, then a button calls `session.activateRevision`; only archived regenerate variants can switch; messages and checkpoints cannot be selected as switch targets | No arbitrary state switch, no double-click path, no directory restoration |
 | Try many possible continuations | Regenerate variants and session fork; switching rewrites the live transcript only | No branch-from-any-state model, no directory resource restore, no safe exploration loop |
-| Product name 千世 emphasizing the state tree | UI copy is generic "Session tree" / "会话树" | Only the design name is decided in this capture; runtime copy is unchanged until implementation |
+| Product name 归元千树 emphasizing the state tree | UI copy is generic "Session tree" / "会话树" | Only the design name is decided in this capture; runtime copy is unchanged until implementation |
 
 ### 1.3 What can be reused
 
@@ -113,7 +114,7 @@ immutable context-plus-resource state machine described above.
   network services) have no provider contract yet; they are explicitly deferred
   to plugins and are not part of this cycle.
 
-## 2. Proposed target model (千世)
+## 2. Proposed target model (归元千树)
 
 ### 2.1 Definitions and invariants
 
@@ -442,5 +443,5 @@ switch.
    explicitly confirmed.
 4. Whether switching a remote session is ever supported (current remote safety
    requires local-only mutation) or remains read-only.
-5. Whether the product name 千世 also becomes the visible UI label in the
+5. Whether the product name 归元千树 also becomes the visible UI label in the
    initial implementation or stays an internal design name at first.

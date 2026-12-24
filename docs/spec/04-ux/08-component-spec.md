@@ -4343,7 +4343,7 @@ Conversation overflow                    Composer draft (unsent)
 ## 20C. SessionTreeDialog
 
 > **Scope note:** this dialog is the current regenerate-history tree. It does
-> not implement the original 千世 immutable context-plus-external-resource
+> not implement the original 归元千树 immutable context-plus-external-resource
 > state machine captured in
 > [23-session-state-tree.md](../03-runtime/23-session-state-tree.md).
 
