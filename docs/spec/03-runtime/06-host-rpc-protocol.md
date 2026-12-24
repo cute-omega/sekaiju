@@ -171,7 +171,7 @@ Rules:
    advertises `"a2a"`. A v10 host or client is rejected before the UI becomes
    interactive, so a mixed pair cannot call a missing domain.
 
-Protocol v11 is paired with host-core storage schema v23. Schema v12 had added
+Protocol v11 is paired with host-core storage schema v25. Schema v12 had added
 the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
 `a2a_push_configs`) via `migrate_v11_to_v12`; `migrate_v12_to_v13` drops those
 tables, and v14 adds the plugin-session ownership sidecar and soft-delete
@@ -425,6 +425,22 @@ to later refresh and inference; the vendor picker does not collect them.
   `rootUserId`, materializing each variant's payload (stored variants from the
   revisions file, `revision_live` variants from the live suffix). Read-only
   and additive: no transcript, index, or revision state changes.
+- `session.states.list({sessionId})` — read-only state tree index for
+  归元千树 Phase 1: `{ sessionId, currentStateId, states: [{ id, parentId,
+  edgeKind, resourceDepth, captureStatus, createdAt, summary }], truncated }`.
+  `edgeKind` is `root | context | resources`; `context` edges are parallel
+  edges and `resources` edges increase `resourceDepth`. Capture happens after
+  durable `session.appendMessage` commits (user, completed assistant, tool)
+  and after `session.appendCompaction`; a remote session is read-only and any
+  incomplete capture carries `summary.captureError` with `captureStatus:
+  "incomplete"`.
+- `session.states.preview({sessionId, stateId})` — read-only bounded preview
+  for one state: `{ sessionId, stateId, parentId, edgeKind, resourceDepth,
+  captureStatus, createdAt, transitionKind, context, resource, captureError? }`.
+  `context` is the message/compaction preview summary; `resource` carries
+  `changed`, bounded git tree delta counts/paths, and `unmanaged` reports
+  (ignored entries, submodule gitlinks, LFS pointers). No payload bytes are
+  returned; switching is not part of Phase 1.
 - `session.listRevisions` — list linear variants for a root user family
 - `session.activateRevision` — replace live transcript with `prefix + branch`
   and stamp root pager metadata. Before the switch it re-archives the live

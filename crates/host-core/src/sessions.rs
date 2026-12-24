@@ -1914,6 +1914,7 @@ pub fn configure_session_with_thinking(
 }
 
 pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
+    let context_ids = crate::session_states::session_context_ids(db, id).unwrap_or_default();
     let n = db
         .conn()
         .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
@@ -1922,6 +1923,7 @@ pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
         // Here rather than in the RPC handler so every deletion path (UI,
         // failed scheduled-run cleanup) also drops the transcript files.
         transcripts::remove_session_files(db.data_dir(), id);
+        crate::session_states::remove_session_files(db.data_dir(), id, &context_ids);
     }
     Ok(n > 0)
 }

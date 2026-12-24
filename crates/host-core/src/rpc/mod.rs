@@ -2830,9 +2830,33 @@ async fn handle_request(
                 .get("turnId")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
-            let st = state.lock().await;
-            sessions::append_message(&st.db, session_id, &message, turn_id.as_deref())
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let durable_kind =
+                if message.role == "assistant" && message.status.as_deref() == Some("streaming") {
+                    None
+                } else {
+                    Some(match message.role.as_str() {
+                        "user" => "user",
+                        "assistant" => "assistant",
+                        "tool" => "tool",
+                        _ => "message",
+                    })
+                };
+            let _state_transition = match durable_kind {
+                Some(_) => Some(crate::session_states::begin_transition(&state, session_id).await),
+                None => None,
+            };
+            {
+                let st = state.lock().await;
+                sessions::append_message(&st.db, session_id, &message, turn_id.as_deref())
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            }
+            if let Some(kind) = durable_kind {
+                if let Err(error) =
+                    crate::session_states::finish_transition(&state, session_id, kind).await
+                {
+                    tracing::warn!(%session_id, %error, "state tree capture failed after message");
+                }
+            }
             Ok(json!({ "ok": true }))
         }
         "session.saveInflightMessage" => {
@@ -2875,9 +2899,18 @@ async fn handle_request(
                     .ok_or_else(|| rpc_err(1002, "compaction required", "INVALID_PARAMS"))?,
             )
             .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
-            let st = state.lock().await;
-            sessions::append_compaction(&st.db, session_id, &compaction)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let _state_transition =
+                Some(crate::session_states::begin_transition(&state, session_id).await);
+            {
+                let st = state.lock().await;
+                sessions::append_compaction(&st.db, session_id, &compaction)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            }
+            if let Err(error) =
+                crate::session_states::finish_transition(&state, session_id, "compaction").await
+            {
+                tracing::warn!(%session_id, %error, "state tree capture failed after compaction");
+            }
             Ok(json!({ "ok": true }))
         }
         "session.replaceMessages" => {
@@ -3027,6 +3060,32 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
             Ok(json!(tree))
+        }
+        "session.states.list" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let states = crate::session_states::list(&st.db, session_id)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
+            serde_json::to_value(states).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+        }
+        "session.states.preview" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let state_id = params
+                .get("stateId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "stateId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let preview = crate::session_states::preview(&st.db, session_id, state_id)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .ok_or_else(|| rpc_err(1007, "state not found", "NOT_FOUND"))?;
+            serde_json::to_value(preview).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
         }
         "session.getScratchPath" => {
             let session_id = params
@@ -10251,6 +10310,9 @@ mod image_generation_settings_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod state_tree_tests;
 
 #[cfg(test)]
 mod update_settings_tests {

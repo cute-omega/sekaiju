@@ -1,4 +1,4 @@
-# 04. Data Storage (Schema v23)
+# 04. Data Storage (Schema v25)
 
 ## 0. Ownership decision
 
@@ -147,6 +147,11 @@ to an absolute path before it reaches host-core as a child-process variable.
  ├── review-changes/<sessionId>/<snapshotId>/
  │    ├── before          # bounded pre-tool bytes, when reversible
  │    └── meta.json       # path, hashes, diff state, and ownership
+ ├── state-snapshots/     # 归元千树 Phase 1 (host-core only)
+ │    ├── objects/sha256/ # canonical context record blobs
+ │    ├── contexts/       # immutable context manifests
+ │    ├── git/<sessionId>.git/ # host-owned directory snapshot repo
+ │    └── tmp/            # transient index/exclude files, cleaned at boot
  └── scratch/<sessionId>/ # per-session agent temp files (D114), including
                           # composer pasted files under pasted/ and replayed/
                           # image fallbacks — deleted
@@ -184,6 +189,18 @@ bytes and hashes live outside the workspace in
 snapshot directory with `session.delete` and sweeps directories whose session
 no longer exists at startup. A snapshot is never inferred from Git, so a later
 commit does not remove historical review evidence.
+
+### 2.0a 归元千树 state snapshots (schema v25)
+
+Schema v25 adds `session_states`, `session_state_resources`, and
+`session_state_heads` for immutable state nodes. Context snapshots store
+content-addressed canonical record blobs under `state-snapshots/objects/sha256/`
+and ordered manifests under `state-snapshots/contexts/`; directory snapshots
+are host-owned git trees/commits under `state-snapshots/git/<sessionId>.git/`
+with a throwaway index in `state-snapshots/tmp/`. User project git refs, index,
+HEAD, and hooks are never modified. Phase 1 only cleans orphan temp files at
+startup and removes a session's own snapshot repo/context manifests with
+`session.delete`; it does not run retention GC or restore/switch states.
 
 ### 2.1 Transcript files (D119)
 

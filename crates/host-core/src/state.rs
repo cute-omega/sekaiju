@@ -75,6 +75,8 @@ pub struct AppState {
     /// Session-scoped Read/Edit snapshot store (ADR 0087). Interior mutex so
     /// tool execution does not hold the AppState lock.
     pub hashline: crate::tools::HashlineStore,
+    /// Per-session locks serializing state-tree capture around durable steps.
+    pub state_tree_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 impl AppState {
@@ -102,6 +104,7 @@ impl AppState {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "in-flight reply sweep failed"),
         }
+        crate::session_states::reconcile(data_dir);
         let secrets = SecretStore::open(data_dir)?;
         // The marketplace channel is read before the manager builds its first
         // catalog, so a source configured for networks without GitHub access
@@ -152,6 +155,7 @@ impl AppState {
             pending_permissions: HashMap::new(),
             pending_bash_aborts: HashMap::new(),
             hashline: crate::tools::HashlineStore::new(),
+            state_tree_locks: HashMap::new(),
         })
     }
 

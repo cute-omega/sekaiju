@@ -153,6 +153,32 @@ impl GitRunner {
         self.spawn(command, args, Some(input)).await
     }
 
+    /// Run git against a host-owned snapshot repository with an explicit
+    /// `GIT_WORK_TREE` and `GIT_INDEX_FILE`.
+    ///
+    /// Unlike `run_git_dir`, snapshot commands need these two variables to
+    /// point at the managed directory and a throwaway index; the base command
+    /// removes them first so an inherited value can never redirect the
+    /// snapshot. Author/committer identity is fixed so `commit-tree` never
+    /// depends on (or prompts for) the user's config.
+    pub async fn run_snapshot(
+        &self,
+        git_dir: &Path,
+        work_tree: &Path,
+        index_file: &Path,
+        args: &[&str],
+    ) -> Result<GitOutput, GitError> {
+        let mut command = self.command(Location::GitDir(git_dir), args);
+        command
+            .env("GIT_WORK_TREE", work_tree)
+            .env("GIT_INDEX_FILE", index_file)
+            .env("GIT_AUTHOR_NAME", "PI Desktop")
+            .env("GIT_AUTHOR_EMAIL", "host@pi-desktop.local")
+            .env("GIT_COMMITTER_NAME", "PI Desktop")
+            .env("GIT_COMMITTER_EMAIL", "host@pi-desktop.local");
+        self.spawn(command, args, None).await
+    }
+
     async fn spawn(
         &self,
         mut command: Command,

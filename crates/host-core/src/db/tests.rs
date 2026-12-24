@@ -229,6 +229,31 @@ fn v23_database_gains_worktree_registry_without_losing_projects() {
     assert_eq!(worktrees, 0);
 }
 
+/// v25 adds the immutable session state tree index. A v24 database keeps its
+/// sessions and gains the state/resource/head tables with a backup.
+#[test]
+fn v24_database_gains_session_state_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pi.sqlite");
+    {
+        let db = Database::open(&path).unwrap();
+        db.conn()
+            .execute_batch(
+                "DROP TABLE session_state_heads;
+                 DROP TABLE session_state_resources;
+                 DROP TABLE session_states;
+                 PRAGMA user_version = 24;",
+            )
+            .unwrap();
+    }
+    let db = Database::open(&path).unwrap();
+    assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
+    assert!(table_exists(db.conn(), "session_states"));
+    assert!(table_exists(db.conn(), "session_state_resources"));
+    assert!(table_exists(db.conn(), "session_state_heads"));
+    assert!(migration_backup_path(&path, 24).exists());
+}
+
 /// Deleting a session through any path must keep the worktree row, with its
 /// session cleared, so the orphan cleanup can still remove the directory and
 /// branch that exist on disk.

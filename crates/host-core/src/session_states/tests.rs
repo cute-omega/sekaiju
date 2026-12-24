@@ -1,0 +1,644 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::json;
+use tokio::sync::Mutex;
+
+use super::context::{self, ContextConfig};
+use super::directory::{self, SnapshotBudget};
+use super::*;
+use crate::session_worktrees::git::GitRunner;
+use crate::sessions::{self, SessionCreateOptions, UiMessage};
+use crate::state::AppState;
+use crate::transcripts::CompactionRecord;
+
+fn message(id: &str, role: &str, content: &str, status: Option<&str>) -> UiMessage {
+    let mut value = json!({
+        "id": id,
+        "role": role,
+        "content": content,
+        "createdAt": "2026-12-25T00:00:00.000Z",
+    });
+    if let Some(status) = status {
+        value["status"] = json!(status);
+    }
+    serde_json::from_value(value).unwrap()
+}
+
+async fn setup_local() -> (tempfile::TempDir, Arc<Mutex<AppState>>, String, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let project = dir.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("README.md"), "hello\n").unwrap();
+    let mut app = AppState::open(&data_dir).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let session_id = {
+        let st = state.lock().await;
+        sessions::create_session_with_options(
+            &st.db,
+            SessionCreateOptions {
+                title: Some("State tree test".into()),
+                project_path: Some(project.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    (dir, state, session_id, project)
+}
+
+async fn append_message(
+    state: &Arc<Mutex<AppState>>,
+    session_id: &str,
+    msg: UiMessage,
+    kind: &str,
+) {
+    let _guard = begin_transition(state, session_id).await;
+    {
+        let st = state.lock().await;
+        sessions::append_message(&st.db, session_id, &msg, None).unwrap();
+    }
+    finish_transition(state, session_id, kind).await.unwrap();
+}
+
+async fn append_compaction(state: &Arc<Mutex<AppState>>, session_id: &str) {
+    let _guard = begin_transition(state, session_id).await;
+    {
+        let st = state.lock().await;
+        let compaction = CompactionRecord {
+            id: "cp1".into(),
+            summary: "compacted".into(),
+            first_kept_message_id: None,
+            through_message_id: "u1".into(),
+            tokens_before: 10,
+            usage: None,
+            retained_tail: None,
+            details: None,
+            provider_id: None,
+            model_id: None,
+            created_at: "2026-12-25T00:00:05.000Z".into(),
+        };
+        sessions::append_compaction(&st.db, session_id, &compaction).unwrap();
+    }
+    finish_transition(state, session_id, "compaction")
+        .await
+        .unwrap();
+}
+
+async fn list(state: &Arc<Mutex<AppState>>, session_id: &str) -> StateList {
+    let st = state.lock().await;
+    list_states(&st.db, session_id).unwrap().unwrap()
+}
+
+fn list_states(db: &Database, session_id: &str) -> Result<Option<StateList>> {
+    super::list(db, session_id)
+}
+
+#[test]
+fn context_snapshots_are_deterministic_and_share_blobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let msg = |id: &str, role: &str, text: &str| {
+        let record: MessageRecord = {
+            let ui = message(id, role, text, Some("complete"));
+            let (record, _) = sessions::ui_to_record(&ui);
+            record
+        };
+        record
+    };
+    let compaction = CompactionRecord {
+        id: "cp1".into(),
+        summary: "summary".into(),
+        first_kept_message_id: None,
+        through_message_id: "u1".into(),
+        tokens_before: 12,
+        usage: None,
+        retained_tail: None,
+        details: None,
+        provider_id: None,
+        model_id: None,
+        created_at: "2026-12-25T00:00:01.000Z".into(),
+    };
+    let config = ContextConfig {
+        provider_id: Some("provider".into()),
+        model_id: Some("model".into()),
+        thinking_level: Some("off".into()),
+        mode: Some("agent".into()),
+    };
+    let records = vec![
+        msg("u1", "user", "hello"),
+        msg("a1", "assistant", "hi there"),
+    ];
+    let compactions = std::slice::from_ref(&compaction);
+    let first =
+        context::capture_context(&data_dir, "s1", &records, compactions, &config, None).unwrap();
+    let again =
+        context::capture_context(&data_dir, "s1", &records, compactions, &config, None).unwrap();
+    assert_eq!(first.snapshot_id, again.snapshot_id);
+    assert_eq!(first.summary.message_count, 2);
+    assert_eq!(first.summary.compaction_count, 1);
+    assert_eq!(first.summary.last_user_preview.as_deref(), Some("hello"));
+    assert_eq!(
+        first.summary.last_assistant_preview.as_deref(),
+        Some("hi there")
+    );
+    let objects_before = fs::read_dir(context::objects_dir(&data_dir))
+        .unwrap()
+        .flatten()
+        .count();
+    assert_eq!(objects_before, 3);
+
+    let mut more = records.clone();
+    more.push(msg("u2", "user", "next"));
+    let second = context::capture_context(
+        &data_dir,
+        "s1",
+        &more,
+        compactions,
+        &config,
+        Some(&first.summary),
+    )
+    .unwrap();
+    assert_ne!(first.snapshot_id, second.snapshot_id);
+    assert_eq!(second.summary.message_delta, 1);
+    assert_eq!(second.summary.compaction_delta, 0);
+    let objects_after = fs::read_dir(context::objects_dir(&data_dir))
+        .unwrap()
+        .flatten()
+        .count();
+    assert_eq!(objects_after, 4, "only the new message blob is added");
+    let manifest_path =
+        context::contexts_dir(&data_dir).join(format!("{}.json", second.snapshot_id));
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    assert_eq!(manifest["entries"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn directory_snapshot_captures_worktree_without_touching_user_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let repo = crate::session_worktrees::test_support::init_repo(&dir.path().join("repo"));
+    let git_cmd = crate::session_worktrees::test_support::git_cmd;
+    fs::write(repo.join("deleted.txt"), "gone\n").unwrap();
+    git_cmd(&repo, &["add", "deleted.txt"]);
+    git_cmd(&repo, &["commit", "-q", "-m", "add deleted"]);
+    fs::write(
+        repo.join(".gitignore"),
+        "ignored.txt\nnode_modules/\n.env\n",
+    )
+    .unwrap();
+    git_cmd(&repo, &["add", ".gitignore"]);
+    git_cmd(&repo, &["commit", "-q", "-m", "ignore rules"]);
+    fs::write(repo.join("README.md"), "changed\n").unwrap();
+    fs::write(repo.join("new.txt"), "new\n").unwrap();
+    fs::remove_file(repo.join("deleted.txt")).unwrap();
+    fs::write(repo.join("binary.bin"), [0u8, 1, 2, 255, 10]).unwrap();
+    fs::write(repo.join("ignored.txt"), "ignored\n").unwrap();
+    fs::create_dir_all(repo.join("node_modules/pkg")).unwrap();
+    fs::write(repo.join("node_modules/pkg/index.js"), "x").unwrap();
+    fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+    fs::write(repo.join(".pi-desktopignore"), "workspace-ignored.txt\n").unwrap();
+    fs::write(repo.join("workspace-ignored.txt"), "hidden\n").unwrap();
+    fs::write(
+        repo.join("large.bin"),
+        "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 3\n",
+    )
+    .unwrap();
+    let nested = crate::session_worktrees::test_support::init_repo(&repo.join("sub"));
+    fs::write(nested.join("nested.txt"), "nested\n").unwrap();
+    let symlinked = crate::session_worktrees::test_support::try_link_file(
+        &repo.join("README.md"),
+        &repo.join("link.txt"),
+    );
+
+    let before_head = git_cmd(&repo, &["rev-parse", "HEAD"]);
+    let before_branch = git_cmd(&repo, &["symbolic-ref", "--quiet", "HEAD"]);
+    let before_status = git_cmd(&repo, &["status", "--porcelain=v1"]);
+    let before_index = git_cmd(&repo, &["diff", "--cached", "--name-status"]);
+    let before_refs = git_cmd(
+        &repo,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+
+    let git = GitRunner::default();
+    let snap = directory::snapshot_directory(
+        &git,
+        &data_dir,
+        "session-1",
+        &repo,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(snap.tree_hash.len(), 40);
+    assert!(
+        git.run_git_dir(&repo_dir_for_assert(&data_dir), &["show-ref"])
+            .await
+            .unwrap()
+            .contains("refs/pi-desktop/snapshots/"),
+        "host snapshot commits are anchored against git gc"
+    );
+    assert!(snap.unmanaged.git_metadata);
+    assert!(snap.unmanaged.submodules.contains(&"sub".to_string()));
+    assert!(snap
+        .unmanaged
+        .lfs_pointers
+        .contains(&"large.bin".to_string()));
+    assert!(snap
+        .unmanaged
+        .ignored
+        .iter()
+        .any(|path| path == "ignored.txt" || path == "node_modules/"));
+    assert!(snap.unmanaged.ignored.contains(&".env".to_string()));
+    assert!(snap
+        .unmanaged
+        .ignored
+        .contains(&"workspace-ignored.txt".to_string()));
+
+    let repo_dir = directory::snapshot_repo_dir(&data_dir, "session-1").unwrap();
+    let listed = git
+        .run_git_dir(
+            &repo_dir,
+            &["ls-tree", "-r", "--name-only", "-z", &snap.commit_hash],
+        )
+        .await
+        .unwrap();
+    let names: Vec<&str> = listed.split('\0').filter(|name| !name.is_empty()).collect();
+    assert!(names.contains(&"README.md"));
+    assert!(names.contains(&"new.txt"));
+    assert!(names.contains(&"binary.bin"));
+    assert!(!names.contains(&"deleted.txt"));
+    assert!(!names.contains(&"ignored.txt"));
+    assert!(!names.contains(&"node_modules/pkg/index.js"));
+    assert!(!names.contains(&".env"));
+    assert!(!names.contains(&"workspace-ignored.txt"));
+    assert!(!names.contains(&"large.bin"));
+    assert!(!names.contains(&"sub"));
+    assert!(!names.contains(&".git"));
+    if symlinked {
+        assert!(names.contains(&"link.txt"));
+    }
+
+    let after_head = git_cmd(&repo, &["rev-parse", "HEAD"]);
+    let after_branch = git_cmd(&repo, &["symbolic-ref", "--quiet", "HEAD"]);
+    let after_status = git_cmd(&repo, &["status", "--porcelain=v1"]);
+    let after_index = git_cmd(&repo, &["diff", "--cached", "--name-status"]);
+    let after_refs = git_cmd(
+        &repo,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    assert_eq!(before_head, after_head);
+    assert_eq!(before_branch, after_branch);
+    assert_eq!(before_status, after_status);
+    assert_eq!(before_index, after_index);
+    assert_eq!(before_refs, after_refs);
+
+    let again = directory::snapshot_directory(
+        &git,
+        &data_dir,
+        "session-1",
+        &repo,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(snap.tree_hash, again.tree_hash);
+}
+
+#[tokio::test]
+async fn durable_boundaries_classify_context_and_resource_edges() {
+    let (_dir, state, session_id, project) = setup_local().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "question", Some("complete")),
+        "user",
+    )
+    .await;
+    let first = list(&state, &session_id).await;
+    assert_eq!(first.states.len(), 2, "root plus user message");
+    assert_eq!(first.states[0].edge_kind, "root");
+    assert_eq!(first.states[0].summary.context.message_count, 0);
+    assert_eq!(
+        first.states[1].edge_kind, "context",
+        "{:#?}",
+        first.states[1]
+    );
+    assert_eq!(first.states[1].resource_depth, 0);
+    assert_eq!(first.states[1].summary.context.message_count, 1);
+    assert_eq!(
+        first.current_state_id.as_deref(),
+        Some(first.states[1].id.as_str())
+    );
+
+    // Write/Edit/Bash/unknown tools all commit through session.appendMessage;
+    // the directory diff after each boundary classifies any of their changes.
+    fs::write(project.join("README.md"), "edited by tool\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("t1", "tool", "Write result", Some("complete")),
+        "tool",
+    )
+    .await;
+    let second = list(&state, &session_id).await;
+    let tool_state = second.states.last().unwrap();
+    assert_eq!(tool_state.edge_kind, "resources");
+    assert_eq!(tool_state.resource_depth, 1);
+    assert!(tool_state.summary.resource.changed);
+    assert_eq!(
+        tool_state.summary.resource.delta.modified,
+        vec!["README.md"]
+    );
+    assert_eq!(tool_state.summary.transition_kind, "tool");
+
+    fs::write(project.join("added.txt"), "from bash\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("t2", "tool", "Bash result", Some("complete")),
+        "tool",
+    )
+    .await;
+    let third = list(&state, &session_id).await;
+    let bash_state = third.states.last().unwrap();
+    assert_eq!(bash_state.edge_kind, "resources");
+    assert_eq!(bash_state.resource_depth, 2);
+    assert_eq!(bash_state.summary.resource.delta.added, vec!["added.txt"]);
+
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let fourth = list(&state, &session_id).await;
+    let assistant_state = fourth.states.last().unwrap();
+    assert_eq!(assistant_state.edge_kind, "context");
+    assert_eq!(assistant_state.resource_depth, 2);
+    assert!(!assistant_state.summary.resource.changed);
+    assert!(assistant_state.summary.resource.delta.added.is_empty());
+
+    fs::remove_file(project.join("added.txt")).unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("t3", "tool", "delete result", Some("complete")),
+        "tool",
+    )
+    .await;
+    let fifth = list(&state, &session_id).await;
+    let delete_state = fifth.states.last().unwrap();
+    assert_eq!(delete_state.edge_kind, "resources");
+    assert_eq!(delete_state.resource_depth, 3);
+    assert_eq!(
+        delete_state.summary.resource.delta.deleted,
+        vec!["added.txt"]
+    );
+
+    append_compaction(&state, &session_id).await;
+    let sixth = list(&state, &session_id).await;
+    let compaction_state = sixth.states.last().unwrap();
+    assert_eq!(compaction_state.edge_kind, "context");
+    assert_eq!(compaction_state.resource_depth, 3);
+    assert_eq!(compaction_state.summary.context.compaction_count, 1);
+    assert_eq!(compaction_state.summary.context.compaction_delta, 1);
+
+    // Replaying the same message id is not a new durable transition.
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let after_replay = list(&state, &session_id).await;
+    assert_eq!(after_replay.states.len(), sixth.states.len());
+
+    // Preview carries the stored context/resource summary and rejects unknown ids.
+    let st = state.lock().await;
+    let preview = preview_state(&st.db, &session_id, &compaction_state.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(preview.transition_kind, "compaction");
+    assert_eq!(preview.capture_status, "complete");
+    assert!(preview.capture_error.is_none());
+    assert!(preview_state(&st.db, &session_id, "missing")
+        .unwrap()
+        .is_none());
+    assert!(list_states(&st.db, "missing-session").unwrap().is_none());
+    let resource_rows: i64 = st
+        .db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM session_state_resources WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        resource_rows, 4,
+        "root + edited + added + deleted snapshots share every unchanged state"
+    );
+}
+
+#[tokio::test]
+async fn missing_git_returns_a_capture_error_instead_of_silently_skipping() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let project = dir.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("README.md"), "hello\n").unwrap();
+    let git = GitRunner::with_program(dir.path().join("missing-git"));
+    let error = directory::snapshot_directory(
+        &git,
+        &data_dir,
+        "session-missing-git",
+        &project,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("git executable was not found"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn oversized_directory_and_remote_session_are_incomplete() {
+    let (_dir, state, session_id, project) = setup_local().await;
+    fs::write(project.join("second.txt"), "two\n").unwrap();
+    let budget = SnapshotBudget {
+        max_files: 1,
+        max_bytes: u64::MAX,
+    };
+    {
+        let (_guard, root_result) = begin_transition_with_budget(&state, &session_id, budget).await;
+        root_result.unwrap();
+        let st = state.lock().await;
+        sessions::append_message(
+            &st.db,
+            &session_id,
+            &message("u1", "user", "q", Some("complete")),
+            None,
+        )
+        .unwrap();
+        drop(st);
+        finish_transition_with_budget(&state, &session_id, "user", budget)
+            .await
+            .unwrap();
+    }
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.states.len(), 2);
+    for state_node in &listed.states {
+        assert_eq!(state_node.capture_status, "incomplete");
+        let error = state_node.summary.capture_error.as_deref().unwrap_or("");
+        assert!(error.contains("exceeds budget"), "{error}");
+    }
+
+    let remote_dir = tempfile::tempdir().unwrap();
+    let remote_data = remote_dir.path().join("data");
+    fs::create_dir_all(&remote_data).unwrap();
+    let mut app = AppState::open(&remote_data).unwrap();
+    app.handshook = true;
+    let remote_state = Arc::new(Mutex::new(app));
+    let remote_path = format!("{}test", crate::db::REMOTE_PROJECT_PREFIX);
+    let remote_session_id = {
+        let st = remote_state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "INSERT INTO projects (path, name, created_at, last_opened_at)
+                 VALUES (?1, 'Remote', 0, 0)",
+                params![remote_path],
+            )
+            .unwrap();
+        let created = sessions::create_session_with_options(
+            &st.db,
+            SessionCreateOptions {
+                title: Some("Remote state".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        st.db
+            .conn()
+            .execute(
+                "UPDATE sessions SET project_id = (SELECT id FROM projects WHERE path = ?1)
+                 WHERE id = ?2",
+                params![remote_path, created.id],
+            )
+            .unwrap();
+        created.id
+    };
+    append_message(
+        &remote_state,
+        &remote_session_id,
+        message("u1", "user", "remote", Some("complete")),
+        "user",
+    )
+    .await;
+    let remote_list = list(&remote_state, &remote_session_id).await;
+    assert_eq!(remote_list.states.len(), 2);
+    for node in &remote_list.states {
+        assert_eq!(node.capture_status, "incomplete");
+        assert!(node
+            .summary
+            .capture_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("remote session is read-only"));
+        assert_eq!(
+            node.edge_kind,
+            if node.parent_id.is_none() {
+                "root"
+            } else {
+                "context"
+            }
+        );
+    }
+    assert!(
+        !directory::snapshot_repo_dir(&remote_data, &remote_session_id)
+            .unwrap()
+            .exists(),
+        "remote sessions must not create local directory snapshots"
+    );
+}
+
+#[tokio::test]
+async fn startup_cleans_temp_only_and_session_delete_removes_its_files() {
+    let (_dir, state, session_id, _project) = setup_local().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "hello", Some("complete")),
+        "user",
+    )
+    .await;
+    let data_dir = {
+        let st = state.lock().await;
+        st.data_dir.clone()
+    };
+    let repo_dir = directory::snapshot_repo_dir(&data_dir, &session_id).unwrap();
+    assert!(repo_dir.exists());
+    let listed = list(&state, &session_id).await;
+    let context_id = {
+        let st = state.lock().await;
+        session_context_ids(&st.db, &session_id).unwrap().remove(0)
+    };
+    let manifest = context::contexts_dir(&data_dir).join(format!("{context_id}.json"));
+    assert!(manifest.is_file());
+
+    let tmp = context::tmp_dir(&data_dir);
+    fs::create_dir_all(tmp.join("nested")).unwrap();
+    fs::write(tmp.join("leftover"), "x").unwrap();
+    fs::write(tmp.join("nested/leftover"), "y").unwrap();
+    reconcile(&data_dir);
+    assert!(!tmp.join("leftover").exists());
+    assert!(!tmp.join("nested").exists());
+    assert!(repo_dir.exists(), "published snapshot repo is retained");
+    assert!(manifest.is_file(), "published context is retained");
+    assert_eq!(
+        list(&state, &session_id).await.states.len(),
+        listed.states.len()
+    );
+
+    let deleted = {
+        let st = state.lock().await;
+        sessions::delete_session(&st.db, &session_id).unwrap()
+    };
+    assert!(deleted);
+    assert!(!repo_dir.exists());
+    assert!(!manifest.exists());
+    let st = state.lock().await;
+    let remaining: i64 = st
+        .db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM session_states WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+fn preview_state(db: &Database, session_id: &str, state_id: &str) -> Result<Option<StatePreview>> {
+    super::preview(db, session_id, state_id)
+}
+
+fn repo_dir_for_assert(data_dir: &std::path::Path) -> PathBuf {
+    directory::snapshot_repo_dir(data_dir, "session-1").unwrap()
+}

@@ -1,0 +1,149 @@
+use super::*;
+use std::fs;
+
+fn message(id: &str, role: &str, content: &str) -> Value {
+    json!({
+        "id": id,
+        "role": role,
+        "content": content,
+        "status": "complete",
+        "createdAt": "2026-12-25T00:00:00.000Z"
+    })
+}
+
+#[tokio::test]
+async fn session_state_rpc_captures_boundaries_and_serves_list_and_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let project = dir.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("README.md"), "hello\n").unwrap();
+    let mut app_state = AppState::open(&data_dir).unwrap();
+    app_state.handshook = true;
+    let state = Arc::new(Mutex::new(app_state));
+    let tx = || mpsc::unbounded_channel().0;
+
+    let created = handle_request(
+        state.clone(),
+        "session.create",
+        json!({
+            "title": "State RPC",
+            "projectPath": project.to_string_lossy(),
+        }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let session_id = created["session"]["id"].as_str().unwrap().to_string();
+
+    handle_request(
+        state.clone(),
+        "session.appendMessage",
+        json!({ "sessionId": session_id, "message": message("u1", "user", "question") }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let listed = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed["sessionId"], json!(session_id));
+    assert_eq!(listed["states"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["states"][0]["edgeKind"], json!("root"));
+    assert_eq!(listed["states"][1]["edgeKind"], json!("context"));
+    let state_id = listed["states"][1]["id"].as_str().unwrap().to_string();
+    assert_eq!(listed["currentStateId"], json!(state_id));
+    assert_eq!(
+        listed["states"][1]["summary"]["context"]["messageCount"],
+        json!(1)
+    );
+
+    let preview = handle_request(
+        state.clone(),
+        "session.states.preview",
+        json!({ "sessionId": session_id, "stateId": state_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview["sessionId"], json!(session_id));
+    assert_eq!(preview["stateId"], json!(state_id));
+    assert_eq!(preview["transitionKind"], json!("user"));
+    assert_eq!(preview["captureStatus"], json!("complete"));
+    assert_eq!(preview["context"]["lastUserPreview"], json!("question"));
+
+    fs::write(project.join("README.md"), "changed\n").unwrap();
+    handle_request(
+        state.clone(),
+        "session.appendMessage",
+        json!({ "sessionId": session_id, "message": message("t1", "tool", "Write result") }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let listed = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed["states"].as_array().unwrap().len(), 3);
+    let latest = &listed["states"][2];
+    assert_eq!(latest["edgeKind"], json!("resources"));
+    assert_eq!(latest["resourceDepth"], json!(1));
+    assert_eq!(
+        latest["summary"]["resource"]["delta"]["modified"],
+        json!(["README.md"])
+    );
+    let latest_id = latest["id"].as_str().unwrap().to_string();
+    let preview = handle_request(
+        state.clone(),
+        "session.states.preview",
+        json!({ "sessionId": session_id, "stateId": latest_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview["transitionKind"], json!("tool"));
+    assert_eq!(preview["resource"]["changed"], json!(true));
+    assert_eq!(
+        preview["resource"]["delta"]["modified"],
+        json!(["README.md"])
+    );
+
+    assert!(handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": "missing-session" }),
+        tx(),
+    )
+    .await
+    .is_err());
+    assert!(handle_request(
+        state.clone(),
+        "session.states.preview",
+        json!({ "sessionId": session_id, "stateId": "missing-state" }),
+        tx(),
+    )
+    .await
+    .is_err());
+
+    handle_request(
+        state.clone(),
+        "session.delete",
+        json!({ "id": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let repo = crate::session_states::snapshot_repo_dir(&data_dir, &session_id).unwrap();
+    assert!(!repo.exists());
+}

@@ -154,7 +154,7 @@ type HandshakeResult = {
 9. 版本 11 撤回 A2A 协议栈（ADR 0165 / D326）。`a2a.*` 方法和通知
    已移除，握手不再声明 `a2a`；v10 主机或客户端必须在 UI 交互前拒绝。
 
-协议 v11 与 host-core 存储架构 v23 配对。v14 增加插件会话来源 sidecar
+协议 v11 与 host-core 存储架构 v25 配对。v14 增加插件会话来源 sidecar
 和软删除字段；v23 增加 `sessions.title_source`，持久记录默认、手动和插件生成标题的归属。
 架构版本是内部持久性不变量，而不是额外的 JSON-RPC 字段，
 检查点架构仍然由主机拥有。
@@ -302,6 +302,8 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
   `message_revisions` 系列，并为每个变体物化内容（已归档变体来自 revisions
   文件，`revision_live` 变体来自实时后缀）。只读且纯追加：不改变转录、索引或
   变体状态。
+- `session.states.list({sessionId})` — 归元千树阶段 1 的只读状态树索引：`{ sessionId, currentStateId, states: [{ id, parentId, edgeKind, resourceDepth, captureStatus, createdAt, summary }], truncated }`。`edgeKind` 为 `root | context | resources`；`context` 边是平行边，`resources` 边增加 `resourceDepth`。捕获发生在持久的 `session.appendMessage` 提交（用户消息、完成的助手消息、工具结果）和 `session.appendCompaction` 之后；远程会话只读，捕获失败的 `captureStatus` 为 `"incomplete"` 且 `summary.captureError` 写明原因。
+- `session.states.preview({sessionId, stateId})` — 只读的有界状态预览：`{ sessionId, stateId, parentId, edgeKind, resourceDepth, captureStatus, createdAt, transitionKind, context, resource, captureError? }`。`context` 是消息/压缩预览摘要；`resource` 包含 `changed`、有界的 git tree 差异计数/路径与 `unmanaged` 报告（忽略项、submodule gitlink、LFS 指针）。不返回文件 payload；切换不在阶段 1 范围内。
 - `session.listRevisions` — 列出根用户系列的线性变体
 - `session.activateRevision` — 用 `prefix + branch` 替换实时转录
   并标记根寻呼机元数据。切换前它先从持久转录本重新归档该系列的实时

@@ -1,4 +1,4 @@
-# 04. 数据存储（架构 v23）
+# 04. 数据存储（架构 v25）
 
 > **翻译说明：** 本页是与 [英文源规格](/spec/03-runtime/04-data-storage) 一一对应的机器辅助翻译。代码、协议字段和标识符保持原文；如翻译与英文源事实有歧义，以英文版本为准。
 
@@ -64,6 +64,11 @@ host-core 之前被解析为绝对路径。
  ├── review-changes/<sessionId>/<snapshotId>/
  │    ├── before          # bounded pre-tool bytes, when reversible
  │    └── meta.json       # path, hashes, diff state, and ownership
+ ├── state-snapshots/     # 归元千树阶段 1（仅 host-core）
+ │    ├── objects/sha256/ # 规范上下文记录 blob
+ │    ├── contexts/       # 不可变上下文清单
+ │    ├── git/<sessionId>.git/ # host 管理的目录快照仓库
+ │    └── tmp/            # 临时 index/exclude 文件，启动时清理
  └── scratch/<sessionId>/ # per-session agent temp files (D114), including
                           # composer pasted files under pasted/ — deleted
                           # with the session; startup sweep removes orphans
@@ -88,6 +93,17 @@ host-core 之前被解析为绝对路径。
 带有 `session.delete` 的快照目录并扫描其会话的目录
 启动时不再存在。快照永远不会从 Git 推断出来，所以稍后
 commit 不会删除历史审查证据。
+
+### 2.0a 归元千树状态快照（架构 v25）
+
+架构 v25 增加不可变状态节点表 `session_states`、`session_state_resources` 和
+`session_state_heads`。上下文快照把规范记录 blob 存放在内容寻址的
+`state-snapshots/objects/sha256/`，有序清单存放在 `state-snapshots/contexts/`；
+目录快照是 host 管理的 git tree/commit 仓库
+`state-snapshots/git/<sessionId>.git/`，临时 index 位于 `state-snapshots/tmp/`。
+用户项目的 git refs、index、HEAD 与 hooks 均不被修改。阶段 1 启动时只清理孤立
+临时文件，`session.delete` 只移除该会话自己的快照仓库与上下文清单；不执行保留
+GC 或状态恢复/切换。
 
 ### 2.1 转录文件 (D119)
 
