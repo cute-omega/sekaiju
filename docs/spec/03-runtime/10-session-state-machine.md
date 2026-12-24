@@ -2,7 +2,7 @@
 
 > **Scope note:** this document describes runtime session/turn lifecycle and
 > Plan/Goal operating-mode transitions. It is not the immutable
-> context-plus-external-resource state tree captured in
+> context-plus-external-resource state tree (千世) captured in
 > [23-session-state-tree.md](23-session-state-tree.md).
 
 ## 0. Durable operating mode versus live planning state

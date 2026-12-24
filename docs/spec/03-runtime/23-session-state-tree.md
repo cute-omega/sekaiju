@@ -1,22 +1,29 @@
-# 23. Session State Tree (Design Capture and Gap Analysis)
+# 23. 千世 — Session State Tree (Design Capture and Gap Analysis)
 
 - Status: **Proposed design / gap analysis only; not implemented**
 - Date: 2026-12-25
+- Product name: **千世** (English/technical identifiers keep using
+  `state tree`, `session_states`, `session.tree`, etc.)
 - Scope: compare the user's original state-machine design with the current
   `feat/session-tree` implementation and record a staged implementation plan.
 - Related: [10-session-state-machine.md](10-session-state-machine.md),
   [04-ux/08-component-spec.md](../04-ux/08-component-spec.md) §20C,
   [06-host-rpc-protocol.md](06-host-rpc-protocol.md), ADR 0043, ADR 0329.
 
-This document captures an original product design that is broader than the
-current `SessionTreeDialog` / `session.tree` feature. Nothing in this file
-changes the shipped runtime, IPC, or persistence contract yet.
+千世 treats an agent session as a state machine of immutable states: one state
+is the agent context plus its external resource state. Context, directory
+snapshot, and the immutable state node that ties them together form one
+indivisible unit (“三位一体”); branches growing from the same node are parallel
+worlds the user can switch between and explore.
+
+This document captures the original design and its current scope decision; it
+does not change the shipped runtime, IPC, or persistence contract yet.
 
 ## 0. User's original design (verbatim, Chinese)
 
 > 这个项目的最初设计是把整个agent的会话变成一个由若干不可变状态（既包括上下文，也包括外部资源）构成的状态机，并在单独的窗口里显示状态相关关系。如果从一个节点出发，只有上下文增加而外部资源不变，则构成状态树上的一条平行边；从一个节点出发造成了外部资源变化，则新的节点应该在树向下（树根在最顶端）长出的一层。用户可以通过鼠标悬浮预览节点状态摘要，然后双击切换到任何一个节点状态，尝试无数种可能。这个agent想起一个类似寻道大千的名字，突出状态树的特点
 
-Working translation of the requirements:
+Working translation and scoped interpretation:
 
 1. The whole agent session is a state machine made of immutable states.
 2. A state snapshot contains both the agent context and external resources.
@@ -28,8 +35,12 @@ Working translation of the requirements:
 6. Hovering a node previews its state summary.
 7. Double-clicking a node switches the live session to that state, so the user
    can try many possible continuations.
-8. The product wants a Chinese game-style name reminiscent of 寻道大千 that
-   emphasizes the state tree.
+8. The product name is now decided: **千世**.
+
+**Current external-resource scope decision (2026-12-25):** for now external
+resources mean **the state of one managed directory, captured and restored with
+git**. Databases, APIs, and other external resources are left to plugins through
+a reserved provider extension point; they are not implemented in this cycle.
 
 ## 1. What the repository implements today
 
@@ -64,14 +75,14 @@ immutable context-plus-resource state machine described above.
 | Original design requirement | Current implementation | Gap |
 |---|---|---|
 | Whole agent session = state machine of immutable states | Mutable live transcript JSONL plus SQLite index; `message_revisions` archives only regenerate branches per user turn | No immutable state node or whole-state snapshot; only regenerate variants are retained |
-| State = context + external resources | `session.tree` models transcript messages and compaction checkpoints only | External resources are not part of a state model or snapshot |
+| State = context + external resources (scoped to one directory with git) | `session.tree` models transcript messages and compaction checkpoints only; no directory snapshot per state | Directory resource state is not part of a state model, snapshot, or restore path |
 | Separate window | Modal `SessionTreeDialog` rendered in the main window via a portal | No independent window, route, or window-level session binding |
 | Context-only transition = parallel edge | Layout rows follow transcript position; regenerate families use right-side columns and `branch` edges; resource changes are invisible | Edges are not classified by resource equality; y-position is not resource depth |
 | External-resource change = next layer down, root at top | Message rows go downward; no resource transition or depth calculation | Need a new resource-aware layout; current layout cannot express the rule |
 | Hover preview of state summary | No hover/focus preview; click selects a node and fills the right detail pane | Need lazy preview API plus hover/focus popover |
-| Double-click to switch to any state | Click selects, then a button calls `session.activateRevision`; only archived regenerate variants can switch; messages and checkpoints cannot be selected as switch targets | No arbitrary state switch, no double-click path, no state restoration |
-| Try many possible continuations | Regenerate variants and session fork; switching rewrites the live transcript only | No branch-from-any-state model, no external resource restore, no safe exploration loop |
-| Game-style name emphasizing the state tree | UI copy is generic "Session tree" / "会话树" | Naming is still open; candidates are listed in §6 |
+| Double-click to switch to any state | Click selects, then a button calls `session.activateRevision`; only archived regenerate variants can switch; messages and checkpoints cannot be selected as switch targets | No arbitrary state switch, no double-click path, no directory restoration |
+| Try many possible continuations | Regenerate variants and session fork; switching rewrites the live transcript only | No branch-from-any-state model, no directory resource restore, no safe exploration loop |
+| Product name 千世 emphasizing the state tree | UI copy is generic "Session tree" / "会话树" | Only the design name is decided in this capture; runtime copy is unchanged until implementation |
 
 ### 1.3 What can be reused
 
@@ -79,51 +90,52 @@ immutable context-plus-resource state machine described above.
 |---|---|---|
 | `crates/host-core/src/transcripts.rs` and `sessions.rs` | Canonical `MessageRecord` / `CompactionRecord`, atomic JSONL append, transcript/index locking, message-id stable rewrites | Context snapshots can reference canonical message/compaction blobs instead of copying growing transcripts; reuse persistence and rewrite primitives. `.revisions.jsonl` already showed why copying growing suffixes is quadratic — use content-addressed/delta context manifests |
 | `message_revisions` + `session.tree` + `SessionTreeDialog` | Working read-model RPC, pure layout, i18n keys, guards, tests, dialog shell | Reuse as the **legacy regenerate-history view** and as the starting point for a new read-only state-tree window; do not overload its semantics |
-| `crates/host-core/src/review.rs` and `review-changes/` | Captures pre-tool bytes for `Write`/`Edit`, hashes before/after, stores bounded reversible snapshots (16 MB), blocks rollback on after-hash mismatch, `review.rollback` restores one file/removes a created file | Reuse hash/conflict/atomic-restore ideas and per-file CAS; not enough alone: it is one tool-call file scope, only `Write`/`Edit`, bounded, and does not snapshot a full workspace or Bash changes |
-| `session_worktrees` (ADR 0329) | Opt-in isolated session gets its own git worktree/branch, host-owned git runner, merge/sync, cleanup | Reuse for safe external-resource isolation and later git-aware snapshots; it creates one worktree per session, not one snapshot per state |
-| `attachments/` and `sessions/fork_files.rs` | Content-addressed attachment blobs; fork copies/rewrites referenced pasted inputs in session scratch | Reuse for session-owned resource snapshots and restore of referenced attachments/scratch files |
-| `sessions.rs` replace/activate/fork helpers and host-core lock/RPC model | One host owner for SQLite, transcript files, workspace resolution, session guards, and atomic operations | Use the same host-core ownership and guard style for state switching; switching must restore both transcript and resources under a session-scoped transition lock |
+| `crates/host-core/src/review.rs` and `review-changes/` | Captures pre-tool bytes for `Write`/`Edit`, hashes before/after, stores bounded reversible snapshots (16 MB), blocks rollback on after-hash mismatch, `review.rollback` restores one file/removes a created file | Reuse hash/conflict/atomic-restore ideas; not enough alone: it is one tool-call file scope, only `Write`/`Edit`, bounded, and does not snapshot a full directory or Bash changes |
+| `session_worktrees` (ADR 0329) | Opt-in isolated session gets its own git worktree/branch, host-owned git runner, merge/sync, cleanup | Reuse its host-owned git execution conventions for directory snapshots; it creates one worktree per session, not one snapshot per state |
+| `attachments/` and `sessions/fork_files.rs` | Content-addressed attachment blobs; fork copies/rewrites referenced pasted inputs in session scratch | Reuse for context-owned attachments/scratch references; they are not part of the directory resource snapshot |
+| `sessions.rs` replace/activate/fork helpers and host-core lock/RPC model | One host owner for SQLite, transcript files, workspace resolution, session guards, and atomic operations | Use the same host-core ownership and guard style for state switching; switching must restore both transcript and directory under a session-scoped transition lock |
 | `features/session-tree/layout.ts`, `actions.ts`, shared `SessionTree` types, locale catalogs | Pure layout, pure guard predicates, testable action rules, nine localized catalogs | Reuse layout/edge rendering infrastructure, but replace the layout semantics for resource depth and parallel edges; keep old tests/contracts green |
 
 ### 1.4 Hard gaps not covered by existing pieces
 
 - No `state` entity, immutable snapshot store, state tree edges, or current-state
   cursor.
-- No resource manifest covering a workspace tree, deletion/creation state,
-  session scratch, or changes made by `Bash`/plugin/MCP tools.
 - No capture hook at durable agent steps and no failure/gap semantics when a
   snapshot cannot be captured.
-- No transactional restore of context and external resources, no conflict
-  detection against current workspace drift, and no crash-recovery journal for
-  a switch.
+- No durable per-state directory snapshot, no restore through git, and no
+  classification of "directory unchanged" vs "directory changed".
+- No transactional restore of context and directory resources, no conflict
+  detection against workspace drift, and no crash-recovery journal for a switch.
 - No separate Electron window, hover preview API, or double-click state switch.
 - `review.rollback` is not a state restore: it is one message-scoped file
-  rollback, and it does not restore conversation context or a full workspace.
-- Remote sessions, read-only sessions, running turns, permissions, and
-  out-of-workspace side effects still need explicit guard/limitation rules.
+  rollback, and it does not restore conversation context or a full directory.
+- Non-directory resources (databases, APIs, MCP/browser state, processes,
+  network services) have no provider contract yet; they are explicitly deferred
+  to plugins and are not part of this cycle.
 
-## 2. Proposed target model
+## 2. Proposed target model (千世)
 
 ### 2.1 Definitions and invariants
 
 - **State node**: one immutable snapshot reference plus immutable metadata.
-  Once written, a state's context manifest, resource manifest, and summaries
-  never change.
+  Once written, a state's context manifest, directory snapshot reference, and
+  summaries never change.
 - **Transition edge**: created when a new durable agent step produces a new
   state. Each child has one parent in the tree projection; the root starts at
   the initial session snapshot and sits at the top.
 - **Context-only transition (`context` edge / parallel edge)**: the new state's
-  resource manifest hash equals its parent's resource manifest hash. The child
-  keeps the parent's `resourceDepth` and is drawn as a parallel edge/sibling in
-  the same layer.
-- **Resource change (`resources` edge / downward edge)**: the resource manifest
-  differs from the parent's. The child gets `resourceDepth = parent + 1` and is
-  drawn one layer lower.
+  directory tree hash equals its parent's directory tree hash. The child keeps
+  the parent's `resourceDepth` and is drawn as a parallel edge/sibling in the
+  same layer.
+- **Resource change (`resources` edge / downward edge)**: the managed
+  directory's git tree hash differs from the parent's. The child gets
+  `resourceDepth = parent + 1` and is drawn one layer lower.
 - **Current cursor**: `currentStateId` is a movable pointer, not a mutation of
   any state. Switching to node X sets the cursor to X and makes the live
-  transcript/resources match X; the next agent step creates a new child of X.
+  transcript and managed directory match X; the next agent step creates a new
+  child of X.
 - **Capture completeness**: a state is `complete` only when both context and
-  resource manifests are durable and verified. A failed capture is explicit
+  directory snapshot are durable and verified. A failed capture is explicit
   (`incomplete`/gap), never silently treated as a valid switch target.
 - **Security invariant**: restoring an old state never restores old permission
   grants, secrets, or security policy. Those stay at the current session/app
@@ -132,15 +144,16 @@ immutable context-plus-resource state machine described above.
 
 ### 2.2 Storage model
 
-Keep SQLite as the host-core index and large immutable bytes in a host-owned
-content-addressed store under `data_dir/state-snapshots/` (following the
-existing rule that the DB does not store large payloads).
+Keep SQLite as the host-core index and large immutable bytes outside the DB:
+context record blobs in a host-owned content-addressed store, and directory
+snapshots as git objects in a **host-owned snapshot git repository** (never in
+the user's project `.git` refs/index).
 
 ```text
 <data_dir>/state-snapshots/
-  objects/sha256/<hash>          # canonical message/compaction/resource bytes
+  objects/sha256/<hash>          # canonical context message/compaction bytes
   contexts/<contextSnapshotId>.json
-  resources/<resourceSnapshotId>.json
+  git/<sessionId>.git/           # host-owned git object store for directory snapshots
 ```
 
 SQLite additions (new migration, additive; old databases open without data
@@ -155,6 +168,7 @@ CREATE TABLE session_states (
   resource_depth        INTEGER NOT NULL,
   context_snapshot_id   TEXT NOT NULL,
   resource_snapshot_id  TEXT NOT NULL,
+  resource_tree_hash    TEXT NOT NULL, -- git tree hash; quick equality check
   capture_status        TEXT NOT NULL, -- complete | incomplete
   transition_kind       TEXT,          -- user | assistant | tool | compaction | switch-branch
   summary_json          TEXT NOT NULL,
@@ -162,6 +176,16 @@ CREATE TABLE session_states (
 );
 CREATE INDEX idx_session_states_session_created
   ON session_states(session_id, created_at, id);
+
+CREATE TABLE session_state_resources (
+  id              TEXT PRIMARY KEY,
+  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  provider        TEXT NOT NULL,       -- built-in: directory-git
+  root_key        TEXT NOT NULL,       -- canonical identity of the managed directory
+  commit_hash     TEXT NOT NULL,       -- snapshot commit in the host-owned git repo
+  tree_hash       TEXT NOT NULL,       -- git tree object for the directory state
+  created_at      INTEGER NOT NULL
+);
 
 CREATE TABLE session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -175,40 +199,98 @@ CREATE TABLE session_state_heads (
   (provider/model/thinking/mode where relevant) and summary metadata. New
   states share unchanged message blobs and append delta references; they do not
   copy the whole transcript.
-- `ResourceSnapshot`: a provider-indexed manifest with content-addressed
-  tree/file entries (type, relative path, mode, size, SHA-256, exists) and
-  explicit `unmanaged` entries. Start with providers for the session workspace
-  (project/worktree/scratch root) and session-owned scratch/attachments; later
-  add git-worktree metadata or other explicit providers.
-- Snapshot writes use temp file + fsync + atomic rename; the DB row and head
-  update happen only after manifests/blobs are durable. Startup reconciles
-  orphan temp/objects, and session deletion removes that session's snapshot
-  tree. Retention/GC must never delete blobs referenced by a reachable state or
-  a live session head.
+- `ResourceSnapshot` (`provider = directory-git`): one immutable git tree (and
+  its host snapshot commit) for one managed directory root. The root is the
+  session workspace directory (project directory, isolated session worktree, or
+  scratch directory for a temporary session) identified by `root_key`; one
+  session state references one directory snapshot in this cycle. The SQLite row
+  stores only hashes and metadata; file bytes live in git objects.
+- Snapshot writes use temp file + fsync + atomic rename for context manifests;
+  git object writes and commit/tree publication happen before the SQLite state
+  row/head update. Startup reconciles orphan temp/objects and snapshot repos;
+  session deletion removes that session's snapshot tree/repo. Retention/GC must
+  never delete objects referenced by a reachable state or a live session head.
 
-### 2.3 Capture boundaries and classification
+### 2.3 Directory snapshot and git restore
+
+- **What is captured**: the managed directory's working-tree state as a git
+  tree — tracked files, modified files, deleted files, and untracked
+  non-ignored files. Uncommitted changes are included as-is; no commit is made
+  to the user's branch, and the user's `HEAD`, branch, index, reflog, hooks, and
+  remotes are not changed. Ignored files (for example build output or
+  `node_modules`) and `.git` internals are outside the snapshot and are listed
+  as `unmanaged` in the manifest/summary.
+- **How to snapshot**: host-core uses the existing host-owned git runner
+  conventions (hooks and fsmonitor disabled, bounded timeout) against a
+  host-owned snapshot repository under `data_dir/state-snapshots/git/<sessionId>.git`.
+  A temporary index scans the managed directory (`GIT_DIR` = snapshot repo,
+  `GIT_WORK_TREE` = managed directory), honors the workspace ignore rules,
+  writes a tree with `git write-tree`, and anchors it with a host snapshot
+  commit (`git commit-tree`) stored in that host repo. The resulting
+  `commit_hash` and `tree_hash` are recorded in `session_state_resources` /
+  `session_states`. Shared unchanged blobs are deduplicated by git automatically.
+  Symlinks are stored as git symlinks; submodule gitlinks/LFS pointers are
+  recorded as unmanaged unless explicitly supported later.
+- **What restore does**: host-core computes the difference between the current
+  state's tree and the target state's tree inside the host snapshot repo, then
+  applies only those path operations to the managed directory: write/replace
+  files from target git blobs through temp file + rename, and remove paths that
+  exist in the current state tree but not in the target tree. It never touches
+  `.git`, ignored files, or paths outside the managed directory. A before-image
+  journal and final tree-hash verification make the restore recoverable after
+  a crash; target git objects are never mutated.
+- **Uncommitted changes on switch**: uncommitted/untracked non-ignored changes
+  that were captured as part of a state are restored exactly like committed
+  content. Before switching, host-core captures the current directory's tree
+  hash and compares it with the **current head state's** `resource_tree_hash`.
+  If they differ (the user edited files, another session/process wrote them, or
+  an ignored/out-of-scope change is relevant), this is workspace drift:
+  return `STATE_CONFLICT` with changed paths and do not overwrite anything. An
+  explicit user-confirmed overwrite must first preserve the drifted directory
+  as a new backup state/snapshot, so no uncommitted work is silently lost.
+- **How git metadata is treated**: the snapshot restores the managed directory
+  files, not the user's git branch/HEAD/history. The source branch/HEAD/commit
+  observed at capture may be recorded as informational summary metadata for
+  display/debugging, but switching does not move branches or rewrite history.
+  Directory states created inside an isolated session's own worktree work the
+  same way; cross-worktree restore is out of scope for the initial provider.
+
+### 2.4 Capture boundaries and classification
 
 - Capture at durable agent boundaries, never during streaming tokens: root
   before the first prompt; after a committed user message; after an assistant
   message finalizes; after a compaction; after a tool result commits. Read-only
-  steps may reuse the parent resource manifest/root after a verified no-change
-  check; any tool that can mutate resources (`Write`, `Edit`, `Bash`, unknown or
-  external tools) runs a resource capture/diff before the next step proceeds.
+  steps may reuse the parent directory snapshot after a verified no-change
+  check; any tool that can mutate the managed directory (`Write`, `Edit`,
+  `Bash`, unknown or external tools) runs a directory snapshot/diff before the
+  next step proceeds.
 - Capture is performed by host-core after transcript persistence and tool
   completion, under a session transition lock. If capture fails, the state is
   recorded as incomplete with a reason; switching across an incomplete state is
   refused instead of silently losing state.
-- `resourcesEqual(parent, child)` compares provider manifests (including
-  creation/deletion of files, not only modifications). Equal → `context` edge;
-  different → `resources` edge. A state with neither context nor resource
+- `resourcesEqual(parent, child)` compares the git tree hashes (and verifies the
+  snapshot commit/tree) of the managed directory. Equal → `context` edge;
+  different → `resources` edge. A state with neither context nor directory
   changes is not created.
-- First implementation scope: files inside the session's resolved workspace and
-  session-owned scratch/attachments. Out-of-workspace filesystem writes,
-  processes, network calls, MCP/browser server state, secrets, and OS services
-  are recorded as unmanaged/unsupported for now; a capability-aware provider
-  can be added later. This boundary must be visible in summaries, not hidden.
+- First implementation scope: one managed directory snapshot via `directory-git`
+  plus session context. Other resources (databases, APIs, MCP/browser servers,
+  processes, network services, secrets) are **not** captured in this cycle;
+  they are reserved for plugin-provided resource providers and must be shown as
+  `unmanaged` in summaries until such a plugin exists.
 
-### 2.4 Read model, RPC, and separate window
+### 2.5 Plugin extension point for non-directory resources (not implemented in this cycle)
+
+- The state model keeps `provider` and `root_key` on resource snapshots so a
+  future plugin can register additional resource providers (for example a
+  database or API state provider) without changing state nodes or edges.
+- The reserved contract is capability-based: capture/diff/restore/classify plus
+  explicit `managed`/`unmanaged` reporting; a provider that cannot restore a
+  resource must reject or mark the switch incomplete, never pretend success.
+- No plugin resource API, loading path, or non-directory provider is
+  implemented in this cycle; only the built-in `directory-git` provider is in
+  scope. Database/API/etc. plugins are a future extension point.
+
+### 2.6 Read model, RPC, and separate window
 
 Keep existing `session.tree` unchanged for compatibility. Add a new additive
 surface (names are provisional) implemented in host-core and exposed through
@@ -220,9 +302,9 @@ the existing IPC/preload allowlist:
   compact node/edge metadata for the window without file payloads.
 - `session.states.preview({sessionId, stateId})` → bounded state summary:
   context delta (message count, last user/assistant text preview, model/mode),
-  resource delta (`added/modified/deleted` paths with counts and bounded diff
-  stats), parent/edge/depth, and any unsupported-resource warnings. Hover
-  preview calls this lazily and caches per state id.
+  directory delta (`added/modified/deleted` paths with counts and bounded diff
+  stats), parent/edge/depth, and any `unmanaged`/unsupported-resource warnings.
+  Hover preview calls this lazily and caches per state id.
 - `session.states.switch({sessionId, stateId, expectedCurrentStateId,
   confirmResourceRestore?})` → validated switch/restore result; emits a host
   state-changed event so the main window and tree window refresh.
@@ -238,9 +320,9 @@ state events, and closes cleanly on session deletion or project switch. The
 main renderer's composer remains the place where the user continues after a
 switch.
 
-### 2.5 Tree layout, hover, and double-click
+### 2.7 Tree layout, hover, and double-click
 
-- **Layout**: root at top. `y = resourceDepth` (resource-changing transitions
+- **Layout**: root at top. `y = resourceDepth` (directory-changing transitions
   move down one layer); nodes reached by `context` edges stay in the parent's
   layer and are arranged as parallel siblings/columns with parallel-edge
   styling. Multiple children of the same node cannot overlap; edges are drawn
@@ -251,28 +333,27 @@ switch.
   states); clicking selects, and the popover is accessible (`aria-describedby`
   or an equivalent labeled region).
 - **Double-click switch**: double-clicking a node invokes the guarded switch
-  action; a keyboard equivalent (Enter / explicit Switch button) is required
-  for accessibility. While a turn is running, or for remote/read-only sessions,
+  action; a keyboard equivalent (Enter / explicit Switch button) is required for
+  accessibility. While a turn is running, or for remote/read-only sessions,
   switching is disabled with the existing warning/guard vocabulary. A switch
-  that would overwrite drifted external resources returns a conflict summary
-  and requires explicit confirmation; it never silently overwrites user work.
+  that would overwrite drifted directory files returns a conflict summary and
+  requires explicit confirmation; it never silently overwrites user work.
 - After switching, the tree keeps the selected state as the live cursor, the
   main window transcript reflects the restored context, and normal prompting
   creates a new child state so the user can try another continuation.
 
-### 2.6 Transactional switch and resource restore
+### 2.8 Transactional switch and directory restore
 
 1. Host validates idle session, local permission/capability, target state
    completeness, and `expectedCurrentStateId` (optimistic concurrency).
 2. Host acquires the session transition/tool write lock, invalidates hashline
-   caches, and verifies current workspace against the current state's resource
-   manifest. Drift from the user/another process yields `STATE_CONFLICT` with
-   paths; no partial write occurs.
-3. Host restores resources provider-by-provider from the target manifest:
-   write/replace/delete files from CAS blobs via temp+rename, restore
-   scratch/attachment references as needed, preserve modes/symlinks within the
-   stated scope. A restore journal records the before-images so crash recovery
-   can finish or roll back before serving a new turn.
+   caches, and verifies the current managed directory equals the current
+   state's `resource_tree_hash`. Drift from the user/another process yields
+   `STATE_CONFLICT` with paths; no partial write occurs.
+3. Host restores the managed directory provider-by-provider (initially the
+   single `directory-git` provider): diff the current and target git trees,
+   write/replace/delete only the changed paths through temp file + rename from
+   git blobs, and keep a before-image restore journal for crash recovery.
 4. Host rewrites the live transcript/index to the target context snapshot
    using the same host-owned rewrite primitives, then updates
    `session_state_heads.current_state_id` in the same publication step.
@@ -287,21 +368,24 @@ switch.
 
 - Add this spec and the Chinese mirror; sync navigation/spec cross-references.
 - No implementation code, no runtime/RPC changes, no Electron tests, no E2E.
-- Exit criterion: the original requirement and gap analysis are reviewable in
-  the repository and the implementation phases below are agreed.
+- Exit criterion: the original requirement, gap analysis, and narrowed
+  directory+git scope are reviewable in the repository.
 
 ### Phase 1 — State recorder, immutable store, and read RPC
 
-- Add snapshot stores/providers, schema migration, state capture at durable
-  boundaries, context/resource manifests, edge classification, current-state
-  head, retention/orphan cleanup, and `session.states.list` / `preview`.
+- Add the `directory-git` snapshot repo under `data_dir/state-snapshots/git/`,
+  context snapshot store, schema migration, state capture at durable
+  boundaries, directory tree comparison/classification, current-state head,
+  retention/orphan cleanup, and `session.states.list` / `preview`.
 - Keep all existing session, regenerate, review, and worktree behavior
-  unchanged; state capture is additive.
-- Tests: host-core unit/integration tests for deterministic hashing,
-  context-manifest sharing, file create/modify/delete/binary/symlink/ignored
-  handling, `Bash`/Write/Edit/unknown-tool change detection, equal-manifest
-  classification, incomplete capture failure, crash/orphan recovery, and RPC
-  contract tests. This phase needs no E2E.
+  unchanged; state capture is additive. Other resource providers are not
+  implemented; their absence is reported as `unmanaged`.
+- Tests: host-core unit/integration tests for deterministic hashing, context
+  manifest sharing, dirty/untracked/ignored/deleted/binary/symlink directory
+  capture, no mutation of user branch/HEAD/index/refs, `Bash`/Write/Edit/unknown
+  tool change detection, equal-tree classification, incomplete capture failure,
+  snapshot repo cleanup/orphan recovery, and RPC contract tests. This phase
+  needs no E2E.
 
 ### Phase 2 — Separate state-tree window and hover preview (read-only)
 
@@ -316,50 +400,47 @@ switch.
   stale-request guards, window lifecycle/IPC safety, accessibility and i18n
   catalog tests. No E2E.
 
-### Phase 3 — Double-click switch, resource restore, and branching
+### Phase 3 — Double-click switch, directory restore, and branching
 
 - Add `session.states.switch` with validation, optimistic concurrency,
-  transactional context/index restore, provider restore, conflict reporting,
-  recovery journal, and host event refresh.
+  transactional context/index restore, `directory-git` restore, conflict
+  reporting, recovery journal, and host event refresh.
 - Wire double-click + keyboard equivalent, guards for running/remote/read-only
   sessions, confirmation for drifted resources, and branch creation from the
   restored node. Verify target state immutability after switching.
-- Tests: host-core integration against temporary workspaces and real git
-  repositories (restore exact files/deletions/attachments, drift conflict, crash
-  recovery, switch then continue produces a child with correct edge/depth);
-  renderer interaction tests for double-click, focus, guards, and state refresh.
+- Tests: host-core integration against temporary directories and real git
+  repositories (restore exact files/renames/deletions, uncommitted captured
+  states, drift conflict, ignored/out-of-scope paths untouched, crash recovery,
+  switch then continue produces a child with correct edge/depth); renderer
+  interaction tests for double-click, focus, guards, and state refresh.
 - E2E/UI walkthrough is deferred; run only when the user confirms at least 10
   minutes with no desktop operations, per the current environment constraint.
 
-### Phase 4 — Resource breadth, legacy import, and hardening
+### Phase 4 — Directory/git provider hardening, legacy import, and performance
 
-- Add git-aware/worktree resource provider and any approved external resource
-  providers; define explicit `managed`/`unmanaged` reporting and capability
-  checks for remote sessions.
-- Import existing sessions lazily (current transcript + current workspace as
+- Harden `directory-git` edge cases (large repositories, symlinks, submodules
+  as unmanaged, missing/unavailable git, path length/Windows behavior, nested
+  ignore rules) while keeping non-directory resources out of scope.
+- Import existing sessions lazily (current transcript + current directory as
   root state; optionally map legacy regenerate variants into context-edge
   branches) without rewriting old data destructively.
 - Add retention caps/GC verification, large-session performance benchmarks,
-  migration/upgrade tests, and full regression coverage. E2E only under the
-  same 10-minute idle constraint.
+  migration/upgrade tests, and full regression coverage. The plugin provider
+  interface stays a documented extension point, not an implementation in this
+  cycle. E2E only under the same 10-minute idle constraint.
 
 ## 4. Open decisions for review
 
-1. Which external resources are in the first supported scope beyond workspace
-   files and session scratch/attachments? (git metadata, MCP state, browser,
-   external services are candidates but need explicit provider contracts.)
+1. Directory snapshot scope details: exact workspace-ignore semantics, whether
+   `.gitignore`-ignored files must ever be included explicitly, and how
+   submodules/LFS are reported as unmanaged.
 2. Capture granularity budget: every committed message/tool step is the
-   faithful model; decide the latency/size budget and whether large workspaces
-   use incremental providers or a turn-level fallback marked as such.
-3. Retention policy for old immutable states and blob GC, including whether
-   switching across an incomplete capture is always blocked or can be
+   faithful model; decide the latency/size budget and whether huge directories
+   need incremental capture or a turn-level fallback marked as such.
+3. Retention policy for old immutable states and snapshot repo GC, including
+   whether switching across an incomplete capture is always blocked or can be
    explicitly confirmed.
 4. Whether switching a remote session is ever supported (current remote safety
    requires local-only mutation) or remains read-only.
-5. Product name choice from the candidates below.
-
-## 5. Candidate names
-
-- **溯道千枝** — 谐音“寻道大千”，突出回溯任意状态与枝状状态树。
-- **归元千树** — “归元”对应回到不可变快照，“千树”对应根在顶端的因果状态树。
-- **演道万象** — “演”对应推演和尝试无数种可能，“万象”对应每个状态是一个世界。
+5. Whether the product name 千世 also becomes the visible UI label in the
+   initial implementation or stays an internal design name at first.
