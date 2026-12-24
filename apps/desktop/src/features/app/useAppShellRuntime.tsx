@@ -702,6 +702,12 @@ export function useAppShellRuntime() {
           if (event.selectSessionId) {
             await useAppStore.getState().selectSession(event.selectSessionId);
           }
+          if (event.reason === "session.states.switch" && event.sessionId) {
+            await useAppStore
+              .getState()
+              .refreshSessionTranscript(event.sessionId)
+              .catch(() => undefined);
+          }
         })
         .catch(() => undefined);
     });

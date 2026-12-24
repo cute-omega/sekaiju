@@ -31,6 +31,8 @@ const [
   appMenu,
   protocol,
   apiSource,
+  hostRuntime,
+  transcriptSlice,
 ] = await Promise.all([
   read("../electron/main/index.ts"),
   read("../electron/main/ipc/register.ts"),
@@ -47,6 +49,8 @@ const [
   read("../electron/main/application-menu.ts"),
   read("../../../packages/shared/src/protocol.ts"),
   read("../src/lib/api.ts"),
+  read("../electron/main/runtime/host.ts"),
+  read("../src/stores/slices/transcript-slice.ts"),
 ]);
 
 test("state tree session ids and navigation targets are validated", () => {
@@ -124,6 +128,9 @@ test("state tree IPC is restricted to the main opener and the bound state-tree w
   assert.match(stateTreeIpc, /state tree window cannot read another session/);
   assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesList/);
   assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesPreview/);
+  assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesSwitch/);
+  assert.match(stateTreeIpc, /expectedCurrentStateId/);
+  assert.match(stateTreeIpc, /confirmResourceRestore/);
   assert.match(stateTreeIpc, /stateTreeWindows\.closeSession\(sessionId\)/);
 
   assert.match(preload, /contextBridge\.exposeInMainWorld\("piStateTree"/);
@@ -132,6 +139,8 @@ test("state tree IPC is restricted to the main opener and the bound state-tree w
   assert.doesNotMatch(preload, /IPC\.invoke\.sessionDelete|IPC\.invoke\.settingsSet/);
   assert.match(preload, /IPC\.invoke\.sessionStatesList/);
   assert.match(preload, /IPC\.invoke\.sessionStatesPreview/);
+  assert.match(preload, /IPC\.invoke\.sessionStatesSwitch/);
+  assert.match(preload, /details: error\?\.details/);
   assert.doesNotMatch(preload, /channels:\s*IPC/);
 });
 
@@ -150,6 +159,7 @@ test("main window topbar and app menu open the separate state tree window", () =
   assert.match(protocol, /stateTreeOpen: "pi-desktop\/state-tree\/open"/);
   assert.match(protocol, /sessionStatesList: "pi-desktop\/session\/states\/list"/);
   assert.match(protocol, /sessionStatesPreview: "pi-desktop\/session\/states\/preview"/);
+  assert.match(protocol, /sessionStatesSwitch: "pi-desktop\/session\/states\/switch"/);
   assert.match(protocol, /"openStateTree"/);
   assert.match(apiSource, /openStateTree:[\s\S]*IPC\.invoke\.stateTreeOpen/);
   assert.match(topbar, /t\("stateTree\.openWindow"\)/);
@@ -158,18 +168,34 @@ test("main window topbar and app menu open the separate state tree window", () =
   assert.match(appMenu, /labels\.menu\.openStateTree[\s\S]*"openStateTree"/);
   assert.match(appRuntime, /case "openStateTree":/);
   assert.match(appRuntime, /api\.openStateTree\(store\.activeSessionId\)/);
+  assert.match(hostRuntime, /method === "session\.statesChanged"/);
+  assert.match(hostRuntime, /reason: "session\.states\.switch"/);
+  assert.match(appRuntime, /refreshSessionTranscript\(event\.sessionId\)/);
+  assert.match(transcriptSlice, /refreshSessionTranscript: async/);
 });
 
-test("state tree UI previews on hover/focus and keeps switching disabled", () => {
+test("state tree UI previews on hover/focus and switches with guards and confirmation", () => {
   assert.match(stateTreeWindow, /onMouseEnter=/);
   assert.match(stateTreeWindow, /onFocus=/);
   assert.match(stateTreeWindow, /role="tooltip"/);
   assert.match(stateTreeWindow, /aria-describedby=/);
   assert.match(stateTreeWindow, /cache\.ensure\(activePreviewId\)/);
   assert.match(stateTreeWindow, /cache\.retry\(id\)/);
-  assert.match(stateTreeWindow, /data-can-switch="false"/);
-  assert.doesNotMatch(stateTreeWindow, /session\.states\.switch|\.review|\.switch\(/);
-  assert.doesNotMatch(stateTreeWindow, /onDoubleClick=/);
+  assert.match(stateTreeWindow, /data-can-switch=\{nodeSwitchable \? "true" : "false"\}/);
+  assert.match(stateTreeWindow, /onDoubleClick=/);
+  assert.match(stateTreeWindow, /event\.key === "Enter"/);
+  assert.match(stateTreeWindow, /\.switch\(sid, stateId, expected, confirm\)/);
+  assert.match(stateTreeWindow, /confirmResourceRestore|options\?\.confirm === true/);
+  assert.match(stateTreeWindow, /createStateSwitchRunner/);
+  assert.match(stateTreeWindow, /stateSwitchGuardMessageKey/);
+  assert.match(stateTreeWindow, /data-state-conflict/);
+  assert.match(stateTreeWindow, /conflict\.details\.paths\.map/);
+  assert.match(stateTreeWindow, /t\("stateTree\.confirmRestore"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.cancel"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.incompleteTarget"\)/);
+  assert.match(stateTreeWindow, /data-switch-action="true"/);
+  assert.doesNotMatch(stateTreeWindow, /t\("stateTree\.readOnly"\)/);
+  assert.match(stateTreeWindow, /onSessionsChanged\(\(\) => void refresh\(\)\)/);
   assert.match(stateTreeWindow, /zoomStateTreeViewport/);
   assert.match(stateTreeWindow, /panStateTreeViewport/);
   assert.match(stateTreeWindow, /buildStateTreeLayout/);

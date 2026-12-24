@@ -372,11 +372,38 @@ export type SessionStateNode = {
   summary: SessionStateSummary;
 };
 
+export type SessionStateSwitchGuard = {
+  canSwitch: boolean;
+  running: boolean;
+  remote: boolean;
+  /** `running` or `remote` when switching is disabled. */
+  readOnlyReason?: string;
+};
+
 export type SessionStateList = {
   sessionId: string;
   currentStateId: string | null;
   states: SessionStateNode[];
   truncated: boolean;
+  switchGuard: SessionStateSwitchGuard;
+};
+
+/** Drift reported by `session.states.switch` with the paths that changed. */
+export type SessionStateConflict = {
+  kind: string;
+  paths: string[];
+  changedPaths: SessionStateResourceDelta;
+  treeHash: string;
+  expectedTreeHash: string;
+};
+
+export type SessionStateSwitchResult = {
+  sessionId: string;
+  previousStateId: string | null;
+  currentStateId: string;
+  stateId: string;
+  restoredPaths: SessionStateResourceDelta;
+  backupStateId?: string;
 };
 
 export type SessionStatePreview = {

@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -227,6 +227,78 @@ pub fn capture_context(
     Ok(ContextCapture {
         snapshot_id,
         summary,
+    })
+}
+
+/// Restore-ready projection of one immutable context snapshot: canonical
+/// message and compaction records in manifest order plus its bounded config.
+#[derive(Debug, Clone)]
+pub struct LoadedContext {
+    pub records: Vec<MessageRecord>,
+    pub compactions: Vec<CompactionRecord>,
+    pub config: ContextConfig,
+}
+
+fn valid_snapshot_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+fn valid_object_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+/// Read an immutable context snapshot back into canonical records. Used by
+/// transactional state switching to rewrite the live transcript and index.
+pub fn load_context(data_dir: &Path, snapshot_id: &str) -> Result<LoadedContext> {
+    if !valid_snapshot_id(snapshot_id) {
+        return Err(anyhow!("invalid context snapshot id"));
+    }
+    let path = contexts_dir(data_dir).join(format!("{snapshot_id}.json"));
+    let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+    let manifest: ContextManifest =
+        serde_json::from_slice(&bytes).with_context(|| format!("decode {}", path.display()))?;
+    if manifest.schema != CONTEXT_SCHEMA {
+        return Err(anyhow!(
+            "unsupported context snapshot schema {}",
+            manifest.schema
+        ));
+    }
+    let mut records = Vec::new();
+    let mut compactions = Vec::new();
+    for entry in &manifest.entries {
+        if !valid_object_hash(&entry.hash) {
+            return Err(anyhow!("invalid context object hash"));
+        }
+        let blob_path = objects_dir(data_dir).join(&entry.hash);
+        let blob = fs::read(&blob_path)
+            .with_context(|| format!("read context object {}", blob_path.display()))?;
+        let envelope: serde_json::Value = serde_json::from_slice(&blob)
+            .with_context(|| format!("decode context object {}", blob_path.display()))?;
+        if envelope.get("schema").and_then(|value| value.as_u64()) != Some(CONTEXT_SCHEMA as u64) {
+            return Err(anyhow!("unsupported context object schema"));
+        }
+        if envelope.get("kind").and_then(|value| value.as_str()) != Some(entry.kind.as_str()) {
+            return Err(anyhow!(
+                "context object kind does not match its manifest entry"
+            ));
+        }
+        let record = envelope
+            .get("record")
+            .cloned()
+            .ok_or_else(|| anyhow!("context object has no record"))?;
+        match entry.kind.as_str() {
+            "message" => records.push(serde_json::from_value(record)?),
+            "compaction" => compactions.push(serde_json::from_value(record)?),
+            other => return Err(anyhow!("unknown context object kind {other:?}")),
+        }
+    }
+    Ok(LoadedContext {
+        records,
+        compactions,
+        config: manifest.config,
     })
 }
 

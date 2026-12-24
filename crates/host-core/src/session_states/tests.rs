@@ -642,3 +642,645 @@ fn preview_state(db: &Database, session_id: &str, state_id: &str) -> Result<Opti
 fn repo_dir_for_assert(data_dir: &std::path::Path) -> PathBuf {
     directory::snapshot_repo_dir(data_dir, "session-1").unwrap()
 }
+
+async fn setup_repo_session() -> (tempfile::TempDir, Arc<Mutex<AppState>>, String, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let project = crate::session_worktrees::test_support::init_repo(&dir.path().join("project"));
+    let git_cmd = crate::session_worktrees::test_support::git_cmd;
+    fs::write(project.join("README.md"), "base\n").unwrap();
+    fs::write(project.join("keep.txt"), "keep\n").unwrap();
+    fs::write(project.join("old.txt"), "old\n").unwrap();
+    fs::create_dir_all(project.join("dir")).unwrap();
+    fs::write(project.join("dir/nested.txt"), "nested\n").unwrap();
+    fs::write(project.join(".gitignore"), "ignored.txt\nbuild/\n").unwrap();
+    git_cmd(&project, &["add", "-A"]);
+    git_cmd(&project, &["commit", "-q", "-m", "base files"]);
+    let mut app = AppState::open(&data_dir).unwrap();
+    app.handshook = true;
+    let state = Arc::new(Mutex::new(app));
+    let session_id = {
+        let st = state.lock().await;
+        sessions::create_session_with_options(
+            &st.db,
+            SessionCreateOptions {
+                title: Some("State switch test".into()),
+                project_path: Some(project.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    (dir, state, session_id, project)
+}
+
+async fn current_messages(state: &Arc<Mutex<AppState>>, session_id: &str) -> Vec<UiMessage> {
+    let st = state.lock().await;
+    sessions::get_session(&st.db, session_id)
+        .unwrap()
+        .unwrap()
+        .messages
+}
+
+async fn state_row(state: &Arc<Mutex<AppState>>, session_id: &str, state_id: &str) -> StateRow {
+    let st = state.lock().await;
+    super::state_by_id(&st.db, session_id, state_id)
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn switch_restores_files_renames_deletes_and_continues_from_target() {
+    let (dir, state, session_id, project) = setup_repo_session().await;
+    let git_cmd = crate::session_worktrees::test_support::git_cmd;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.states.len(), 2);
+    let s1_id = listed.states[1].id.clone();
+    let s1 = state_row(&state, &session_id, &s1_id).await;
+    assert_eq!(listed.states[1].edge_kind, "context");
+    assert_eq!(listed.states[1].resource_depth, 0);
+    assert_eq!(listed.states[0].edge_kind, "root");
+
+    // Uncommitted changes captured into state 2: modified, renamed, deleted,
+    // added files and a nested directory change.
+    fs::write(project.join("README.md"), "version two\n").unwrap();
+    fs::rename(project.join("keep.txt"), project.join("renamed.txt")).unwrap();
+    fs::remove_file(project.join("old.txt")).unwrap();
+    fs::write(project.join("new.txt"), "new\n").unwrap();
+    fs::write(project.join("dir/nested.txt"), "nested two\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.states.len(), 3);
+    let s2_id = listed.states[2].id.clone();
+    let s2 = listed.states[2].clone();
+    assert_eq!(s2.parent_id.as_deref(), Some(s1_id.as_str()));
+    assert_eq!(s2.edge_kind, "resources");
+    assert_eq!(s2.resource_depth, 1);
+    assert!(s2.summary.resource.changed);
+    assert_eq!(
+        s2.summary.resource.delta.modified,
+        vec!["README.md", "dir/nested.txt"]
+    );
+    assert_eq!(
+        s2.summary.resource.delta.added,
+        vec!["new.txt", "renamed.txt"]
+    );
+    assert_eq!(
+        s2.summary.resource.delta.deleted,
+        vec!["keep.txt", "old.txt"]
+    );
+
+    // Ignored and out-of-scope files must survive every switch.
+    fs::write(project.join("ignored.txt"), "ignored drift\n").unwrap();
+    fs::create_dir_all(project.join("build")).unwrap();
+    fs::write(project.join("build/out.txt"), "artifact\n").unwrap();
+    let outside = dir.path().join("outside.txt");
+    fs::write(&outside, "outside\n").unwrap();
+    let before_head = git_cmd(&project, &["rev-parse", "HEAD"]);
+    let before_branch = git_cmd(&project, &["symbolic-ref", "--quiet", "HEAD"]);
+    let before_state = {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .query_row(
+                "SELECT summary_json, context_snapshot_id, resource_tree_hash
+                 FROM session_states WHERE id = ?1",
+                params![s1_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+    };
+
+    let result = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.previous_state_id.as_deref(), Some(s2_id.as_str()));
+    assert_eq!(result.current_state_id, s1_id);
+    assert_eq!(result.backup_state_id, None);
+    assert_eq!(
+        result.restored_paths.modified,
+        vec!["README.md", "dir/nested.txt"]
+    );
+    assert_eq!(result.restored_paths.added, vec!["keep.txt", "old.txt"]);
+    assert_eq!(
+        result.restored_paths.deleted,
+        vec!["new.txt", "renamed.txt"]
+    );
+
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("keep.txt")).unwrap(),
+        "keep\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("old.txt")).unwrap(),
+        "old\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("dir/nested.txt")).unwrap(),
+        "nested\n"
+    );
+    assert!(!project.join("renamed.txt").exists());
+    assert!(!project.join("new.txt").exists());
+    assert_eq!(
+        fs::read_to_string(project.join("ignored.txt")).unwrap(),
+        "ignored drift\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("build/out.txt")).unwrap(),
+        "artifact\n"
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+    assert_eq!(git_cmd(&project, &["rev-parse", "HEAD"]), before_head);
+    assert_eq!(
+        git_cmd(&project, &["symbolic-ref", "--quiet", "HEAD"]),
+        before_branch
+    );
+
+    let messages = current_messages(&state, &session_id).await;
+    assert_eq!(
+        messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["u1"]
+    );
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.current_state_id.as_deref(), Some(s1_id.as_str()));
+    let after_state = {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .query_row(
+                "SELECT summary_json, context_snapshot_id, resource_tree_hash
+                 FROM session_states WHERE id = ?1",
+                params![s1_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+    };
+    assert_eq!(before_state, after_state, "target state stays immutable");
+
+    // Continuing from the restored node creates a context child on the same
+    // layer, then a resource child one layer below.
+    append_message(
+        &state,
+        &session_id,
+        message("u2", "user", "after switch", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s3 = listed.states.last().unwrap().clone();
+    assert_eq!(s3.parent_id.as_deref(), Some(s1_id.as_str()));
+    assert_eq!(s3.edge_kind, "context");
+    assert_eq!(s3.resource_depth, s1.resource_depth);
+    assert_eq!(s3.summary.context.message_count, 2);
+
+    fs::write(project.join("README.md"), "after switch edit\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a2", "assistant", "second answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s4 = listed.states.last().unwrap().clone();
+    assert_eq!(s4.parent_id.as_deref(), Some(s3.id.as_str()));
+    assert_eq!(s4.edge_kind, "resources");
+    assert_eq!(s4.resource_depth, s1.resource_depth + 1);
+    assert_eq!(s4.summary.resource.delta.modified, vec!["README.md"]);
+
+    // Switching forward to the old state restores the captured uncommitted
+    // changes exactly, including the renamed and deleted paths.
+    let current_id = listed.current_state_id.clone().unwrap();
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s2_id.clone(),
+            expected_current_state_id: current_id,
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "version two\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("renamed.txt")).unwrap(),
+        "keep\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("new.txt")).unwrap(),
+        "new\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("dir/nested.txt")).unwrap(),
+        "nested two\n"
+    );
+    assert!(!project.join("keep.txt").exists());
+    assert!(!project.join("old.txt").exists());
+    assert_eq!(
+        fs::read_to_string(project.join("ignored.txt")).unwrap(),
+        "ignored drift\n"
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+    let messages = current_messages(&state, &session_id).await;
+    assert_eq!(
+        messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+}
+
+#[tokio::test]
+async fn switch_reports_drift_conflict_and_backs_up_drift_on_confirm() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let root_id = listed.states[0].id.clone();
+    let s1_id = listed.states[1].id.clone();
+    let s1 = state_row(&state, &session_id, &s1_id).await;
+    let root_before = state_row(&state, &session_id, &root_id).await;
+
+    // User edits outside any captured state: states are stale.
+    fs::write(project.join("README.md"), "user drifted\n").unwrap();
+    fs::write(project.join("drift.txt"), "uncommitted drift\n").unwrap();
+    fs::remove_file(project.join("old.txt")).unwrap();
+
+    let mismatch = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: root_id.clone(),
+            expected_current_state_id: "stale-cursor".into(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        mismatch,
+        StateSwitchError::ExpectedMismatch { .. }
+    ));
+
+    let error = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: root_id.clone(),
+            expected_current_state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    let StateSwitchError::ResourceConflict(conflict) = error else {
+        panic!("expected resource conflict, got {error:?}");
+    };
+    assert_eq!(conflict.kind, "resource_drift");
+    assert!(conflict.paths.contains(&"README.md".to_string()));
+    assert!(conflict.paths.contains(&"drift.txt".to_string()));
+    assert!(conflict.paths.contains(&"old.txt".to_string()));
+    assert_eq!(conflict.changed_paths.modified, vec!["README.md"]);
+    assert_eq!(conflict.changed_paths.added, vec!["drift.txt"]);
+    assert_eq!(conflict.changed_paths.deleted, vec!["old.txt"]);
+    assert_ne!(conflict.tree_hash, conflict.expected_tree_hash);
+
+    // Conflict wrote nothing: workspace, head, transcript and journal intact.
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "user drifted\n"
+    );
+    assert!(project.join("drift.txt").exists());
+    assert!(!project.join("old.txt").exists());
+    assert_eq!(
+        list(&state, &session_id).await.current_state_id.as_deref(),
+        Some(s1_id.as_str())
+    );
+    assert_eq!(current_messages(&state, &session_id).await.len(), 1);
+    assert!(
+        !super::restore::journal_file_path(&state.lock().await.data_dir, &session_id)
+            .unwrap()
+            .exists()
+    );
+
+    // Explicit confirmation saves the drift as a backup state, then restores.
+    let result = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: root_id.clone(),
+            expected_current_state_id: s1_id.clone(),
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap();
+    let backup_id = result.backup_state_id.clone().expect("drift backup state");
+    assert_eq!(result.current_state_id, root_id);
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    assert!(!project.join("drift.txt").exists());
+    assert_eq!(
+        fs::read_to_string(project.join("old.txt")).unwrap(),
+        "old\n"
+    );
+    assert!(current_messages(&state, &session_id).await.is_empty());
+
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.current_state_id.as_deref(), Some(root_id.as_str()));
+    let backup = listed
+        .states
+        .iter()
+        .find(|node| node.id == backup_id)
+        .expect("backup node listed");
+    assert_eq!(backup.parent_id.as_deref(), Some(s1_id.as_str()));
+    assert_eq!(backup.edge_kind, "resources");
+    assert_eq!(backup.resource_depth, s1.resource_depth + 1);
+    assert_eq!(backup.capture_status, "complete");
+    assert_eq!(backup.summary.transition_kind, "switch-branch");
+    let backup_row = state_row(&state, &session_id, &backup_id).await;
+    assert_eq!(backup_row.resource_tree_hash, conflict.tree_hash);
+    assert_eq!(backup.summary.resource.delta.modified, vec!["README.md"]);
+    let root_after = state_row(&state, &session_id, &root_id).await;
+    assert_eq!(
+        root_before.resource_tree_hash,
+        root_after.resource_tree_hash
+    );
+    assert_eq!(
+        root_before.context_snapshot_id,
+        root_after.context_snapshot_id
+    );
+    assert_eq!(s1.resource_tree_hash, conflict.expected_tree_hash);
+
+    // The backup state restores the exact drift the user confirmed over.
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: backup_id.clone(),
+            expected_current_state_id: root_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "user drifted\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("drift.txt")).unwrap(),
+        "uncommitted drift\n"
+    );
+    assert!(!project.join("old.txt").exists());
+    let messages = current_messages(&state, &session_id).await;
+    assert_eq!(
+        messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["u1"]
+    );
+}
+
+#[tokio::test]
+async fn running_and_remote_sessions_reject_switch_and_publish_guards() {
+    let (_dir, state, session_id, _project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    assert!(listed.switch_guard.can_switch);
+    assert!(!listed.switch_guard.running);
+    assert!(!listed.switch_guard.remote);
+    let root_id = listed.states[0].id.clone();
+    let s1_id = listed.states[1].id.clone();
+
+    let turn_id = {
+        let st = state.lock().await;
+        sessions::begin_turn(&st.db, &session_id, None, None).unwrap()
+    };
+    let running_list = list(&state, &session_id).await;
+    assert!(running_list.switch_guard.running);
+    assert!(!running_list.switch_guard.can_switch);
+    assert_eq!(
+        running_list.switch_guard.read_only_reason.as_deref(),
+        Some("running")
+    );
+    let error = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: root_id.clone(),
+            expected_current_state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::Busy(_)));
+    {
+        let st = state.lock().await;
+        sessions::end_turn(&st.db, &turn_id, "aborted", None, None, false).unwrap();
+    }
+
+    let remote_path = format!("{}host:project", crate::db::REMOTE_PROJECT_PREFIX);
+    let remote_session_id = {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "INSERT INTO projects (path, name, created_at, last_opened_at)
+                 VALUES (?1, 'Remote', 0, 0)",
+                params![remote_path],
+            )
+            .unwrap();
+        let created = sessions::create_session_with_options(
+            &st.db,
+            SessionCreateOptions {
+                title: Some("Remote state".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        st.db
+            .conn()
+            .execute(
+                "UPDATE sessions SET project_id = (SELECT id FROM projects WHERE path = ?1)
+                 WHERE id = ?2",
+                params![remote_path, created.id],
+            )
+            .unwrap();
+        created.id
+    };
+    append_message(
+        &state,
+        &remote_session_id,
+        message("u1", "user", "remote", Some("complete")),
+        "user",
+    )
+    .await;
+    let remote_list = list(&state, &remote_session_id).await;
+    assert!(remote_list.switch_guard.remote);
+    assert!(!remote_list.switch_guard.can_switch);
+    assert_eq!(
+        remote_list.switch_guard.read_only_reason.as_deref(),
+        Some("remote")
+    );
+    let remote_target = remote_list.states[0].id.clone();
+    let remote_current = remote_list.current_state_id.clone().unwrap();
+    let error = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: remote_session_id,
+            state_id: remote_target,
+            expected_current_state_id: remote_current,
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::PermissionDenied(_)));
+}
+
+#[tokio::test]
+async fn startup_recovery_rolls_an_interrupted_switch_forward() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+
+    fs::write(project.join("README.md"), "state2\n").unwrap();
+    fs::write(project.join("extra.txt"), "only two\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.states[2].id.clone();
+    let s1 = state_row(&state, &session_id, &s1_id).await;
+    let s2 = state_row(&state, &session_id, &s2_id).await;
+    let data_dir = {
+        let st = state.lock().await;
+        st.data_dir.clone()
+    };
+
+    // Interrupted mid-restore: directory partially rewritten toward s1, the
+    // extra file still present, transcript/index and head still at s2, and the
+    // restore journal left on disk.
+    fs::write(project.join("README.md"), "base\n").unwrap();
+    super::restore::write_journal_for_test(
+        &data_dir,
+        &session_id,
+        &s1_id,
+        &s1.resource_tree_hash,
+        &s1.context_snapshot_id,
+        Some(&s2_id),
+        &s2.resource_tree_hash,
+        "directory-restored",
+    )
+    .unwrap();
+    let journal = super::restore::journal_file_path(&data_dir, &session_id).unwrap();
+    assert!(journal.is_file());
+    drop(state);
+
+    let fresh = Arc::new(Mutex::new(AppState::open(&data_dir).unwrap()));
+    super::recover(&fresh).await;
+    assert!(!journal.exists(), "recovered journal is cleaned up");
+
+    let listed = list(&fresh, &session_id).await;
+    assert_eq!(listed.current_state_id.as_deref(), Some(s1_id.as_str()));
+    let messages = current_messages(&fresh, &session_id).await;
+    assert_eq!(
+        messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["u1"]
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    assert!(!project.join("extra.txt").exists());
+    let git = GitRunner::default();
+    let tree = directory::current_tree_hash(
+        &git,
+        &data_dir,
+        &session_id,
+        &project,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(tree, s1.resource_tree_hash);
+
+    // Continuing after recovery creates a proper context child of s1.
+    append_message(
+        &fresh,
+        &session_id,
+        message("u2", "user", "resumed", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&fresh, &session_id).await;
+    let next = listed.states.last().unwrap();
+    assert_eq!(next.parent_id.as_deref(), Some(s1_id.as_str()));
+    assert_eq!(next.edge_kind, "context");
+    assert_eq!(next.resource_depth, listed.states[1].resource_depth);
+}

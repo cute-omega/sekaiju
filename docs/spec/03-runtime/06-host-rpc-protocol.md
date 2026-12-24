@@ -426,21 +426,43 @@ to later refresh and inference; the vendor picker does not collect them.
   revisions file, `revision_live` variants from the live suffix). Read-only
   and additive: no transcript, index, or revision state changes.
 - `session.states.list({sessionId})` — read-only state tree index for
-  归元千树 Phase 1: `{ sessionId, currentStateId, states: [{ id, parentId,
-  edgeKind, resourceDepth, captureStatus, createdAt, summary }], truncated }`.
-  `edgeKind` is `root | context | resources`; `context` edges are parallel
-  edges and `resources` edges increase `resourceDepth`. Capture happens after
-  durable `session.appendMessage` commits (user, completed assistant, tool)
-  and after `session.appendCompaction`; a remote session is read-only and any
-  incomplete capture carries `summary.captureError` with `captureStatus:
-  "incomplete"`.
+  归元千树: `{ sessionId, currentStateId, states: [{ id, parentId,
+  edgeKind, resourceDepth, captureStatus, createdAt, summary }], truncated,
+  switchGuard }`. `edgeKind` is `root | context | resources`; `context` edges
+  are parallel edges and `resources` edges increase `resourceDepth`.
+  `switchGuard` is `{ canSwitch, running, remote, readOnlyReason? }` derived
+  from live session state so the isolated window can disable switching.
+  Capture happens after durable `session.appendMessage` commits (user,
+  completed assistant, tool) and after `session.appendCompaction`; a remote
+  session is read-only and any incomplete capture carries
+  `summary.captureError` with `captureStatus: "incomplete"`.
 - `session.states.preview({sessionId, stateId})` — read-only bounded preview
   for one state: `{ sessionId, stateId, parentId, edgeKind, resourceDepth,
   captureStatus, createdAt, transitionKind, context, resource, captureError? }`.
   `context` is the message/compaction preview summary; `resource` carries
   `changed`, bounded git tree delta counts/paths, and `unmanaged` reports
   (ignored entries, submodule gitlinks, LFS pointers). No payload bytes are
-  returned; switching is not part of Phase 1.
+  returned.
+- `session.states.switch({sessionId, stateId, expectedCurrentStateId,
+  confirmResourceRestore?})` — transactional switch to a complete immutable
+  state. Rejects remote or running sessions, incomplete targets, and a stale
+  `expectedCurrentStateId` (`STATE_CURRENT_CHANGED`). Under the per-session
+  state migration lock it clears the hashline cache, compares the managed
+  directory's current git tree hash with the head state's
+  `resource_tree_hash`, and on drift returns `STATE_CONFLICT` with
+  `data.conflict = { kind, paths, changedPaths, treeHash, expectedTreeHash }`
+  without writing files or state. With `confirmResourceRestore: true` the
+  drifted directory is first saved as a new complete backup child state
+  (`edgeKind: "resources"`), then restored from the host snapshot repository
+  through temp-file + rename writes and deletions limited to the git diff
+  (never `.git`, ignored, or out-of-scope paths). The transcript and index are
+  rewritten from the target context snapshot, the session's model/mode context
+  columns follow the snapshot (permission/security policy is never restored),
+  and `session_state_heads` is updated in the same publish step. A restore
+  journal under `state-snapshots/restore/` is rolled forward at startup if the
+  process dies mid-switch. Returns `{ sessionId, previousStateId,
+  currentStateId, stateId, restoredPaths, backupStateId? }` and emits the
+  `session.statesChanged` host notification with the session and cursor ids.
 - `session.listRevisions` — list linear variants for a root user family
 - `session.activateRevision` — replace live transcript with `prefix + branch`
   and stamp root pager metadata. Before the switch it re-archives the live

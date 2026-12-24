@@ -1,0 +1,874 @@
+//! Phase 3 transactional state switching and directory restore.
+//!
+//! A switch is serialized by the per-session state migration lock, detects
+//! managed-directory drift against the current head state, optionally saves
+//! drift as a new immutable backup state, restores the directory from the
+//! host snapshot git store, restores the live transcript/index from the target
+//! context snapshot, and publishes the new head cursor in one SQLite step.
+//! A restore journal under `state-snapshots/restore/` makes every stage
+//! observable and lets startup finish an interrupted switch.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{anyhow, Context, Result};
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+use super::context;
+use super::directory::{self, DirectorySnapshot, SnapshotBudget};
+use super::{
+    current_state, resolve_root, session_exists, state_by_id, ResourceDelta, ResourceSummary,
+    StateRow, StateSummary,
+};
+use crate::db::{now_ms, Database, REMOTE_PROJECT_PREFIX};
+use crate::session_worktrees::git::GitRunner;
+use crate::sessions;
+use crate::state::AppState;
+
+const JOURNAL_PREPARED: &str = "prepared";
+const JOURNAL_DIRECTORY_RESTORED: &str = "directory-restored";
+const JOURNAL_TRANSCRIPT_RESTORED: &str = "transcript-restored";
+const DEFAULT_TRANSITION_KIND: &str = "switch-branch";
+
+#[derive(Debug, Clone)]
+pub struct StateSwitchRequest {
+    pub session_id: String,
+    pub state_id: String,
+    pub expected_current_state_id: String,
+    pub confirm_resource_restore: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateSwitchResult {
+    pub session_id: String,
+    pub previous_state_id: Option<String>,
+    pub current_state_id: String,
+    pub state_id: String,
+    pub restored_paths: ResourceDelta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_state_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateConflict {
+    pub kind: String,
+    pub paths: Vec<String>,
+    pub changed_paths: ResourceDelta,
+    pub tree_hash: String,
+    pub expected_tree_hash: String,
+}
+
+#[derive(Debug)]
+pub enum StateSwitchError {
+    NotFound(String),
+    Invalid(String),
+    PermissionDenied(String),
+    Busy(String),
+    Incomplete(String),
+    ExpectedMismatch {
+        expected: String,
+        current: Option<String>,
+    },
+    ResourceConflict(Box<StateConflict>),
+    Internal(anyhow::Error),
+}
+
+impl From<anyhow::Error> for StateSwitchError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Internal(error)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreJournal {
+    session_id: String,
+    target_state_id: String,
+    target_tree_hash: String,
+    target_context_snapshot_id: String,
+    previous_state_id: Option<String>,
+    backup_state_id: Option<String>,
+    from_tree_hash: String,
+    phase: String,
+    started_at: i64,
+    updated_at: i64,
+}
+
+fn restore_dir(data_dir: &Path) -> PathBuf {
+    directory::snapshots_root(data_dir).join("restore")
+}
+
+fn journal_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
+    // Reuse the snapshot repository id validation so a session id can never
+    // escape the restore directory.
+    let _ = directory::snapshot_repo_dir(data_dir, session_id)?;
+    Ok(restore_dir(data_dir).join(format!("{session_id}.json")))
+}
+
+fn write_journal(data_dir: &Path, journal: &RestoreJournal) -> Result<()> {
+    let path = journal_path(data_dir, &journal.session_id)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("json.{}.tmp", Uuid::new_v4()));
+    let bytes = serde_json::to_vec_pretty(journal)?;
+    let write_result = (|| -> Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error).with_context(|| format!("publish restore journal {}", path.display()));
+    }
+    Ok(())
+}
+
+fn remove_journal(data_dir: &Path, session_id: &str) -> Result<()> {
+    let path = journal_path(data_dir, session_id)?;
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("remove {}", path.display())),
+    }
+}
+
+fn update_journal(data_dir: &Path, journal: &mut RestoreJournal, phase: &str) -> Result<()> {
+    journal.phase = phase.to_string();
+    journal.updated_at = now_ms();
+    write_journal(data_dir, journal)
+}
+
+fn validate_request_id(value: &str, label: &str) -> Result<(), StateSwitchError> {
+    if value.trim().is_empty()
+        || value.len() > 512
+        || value
+            .chars()
+            .any(|ch| ch == '\0' || ch == '\n' || ch == '\r')
+    {
+        return Err(StateSwitchError::Invalid(format!("{label} is invalid")));
+    }
+    Ok(())
+}
+
+fn drift_conflict(
+    delta: ResourceDelta,
+    actual_tree_hash: String,
+    expected_tree_hash: String,
+) -> StateConflict {
+    let mut paths = Vec::new();
+    for path in delta
+        .added
+        .iter()
+        .chain(delta.modified.iter())
+        .chain(delta.deleted.iter())
+    {
+        if !paths.contains(path) {
+            paths.push(path.clone());
+        }
+    }
+    StateConflict {
+        kind: "resource_drift".to_string(),
+        paths,
+        changed_paths: delta,
+        tree_hash: actual_tree_hash,
+        expected_tree_hash,
+    }
+}
+
+struct TargetRow {
+    state: StateRow,
+    resource_provider: String,
+    resource_root_key: String,
+    resource_commit: String,
+    resource_tree: String,
+    resource_unmanaged: directory::UnmanagedReport,
+}
+
+fn load_target_resource(
+    db: &Database,
+    session_id: &str,
+    state: StateRow,
+) -> Result<TargetRow, StateSwitchError> {
+    if state.capture_status != "complete" {
+        return Err(StateSwitchError::Incomplete(
+            "target state capture is incomplete".to_string(),
+        ));
+    }
+    if state.context_snapshot_id.is_empty() {
+        return Err(StateSwitchError::Incomplete(
+            "target state context snapshot is missing".to_string(),
+        ));
+    }
+    let row = db
+        .conn()
+        .prepare_cached(
+            "SELECT provider, root_key, commit_hash, tree_hash
+             FROM session_state_resources
+             WHERE id = ?1 AND session_id = ?2",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_row(params![state.resource_snapshot_id, session_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .optional()
+        })
+        .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    let Some((provider, root_key, commit_hash, tree_hash)) = row else {
+        return Err(StateSwitchError::Incomplete(
+            "target state resource snapshot is missing".to_string(),
+        ));
+    };
+    if provider != directory::PROVIDER {
+        return Err(StateSwitchError::Incomplete(format!(
+            "unsupported state resource provider {provider}"
+        )));
+    }
+    if tree_hash != state.resource_tree_hash {
+        return Err(StateSwitchError::Incomplete(
+            "target state tree hash does not match its resource snapshot".to_string(),
+        ));
+    }
+    let unmanaged = state.summary.resource.unmanaged.clone();
+    Ok(TargetRow {
+        state,
+        resource_provider: provider,
+        resource_root_key: root_key,
+        resource_commit: commit_hash,
+        resource_tree: tree_hash,
+        resource_unmanaged: unmanaged,
+    })
+}
+
+async fn verify_target_objects(
+    git: &GitRunner,
+    git_dir: &Path,
+    target: &TargetRow,
+) -> Result<(), StateSwitchError> {
+    if !git_dir.join("HEAD").is_file() {
+        return Err(StateSwitchError::Incomplete(
+            "state snapshot repository is missing".to_string(),
+        ));
+    }
+    for (expected_kind, oid) in [
+        ("commit", target.resource_commit.as_str()),
+        ("tree", target.resource_tree.as_str()),
+    ] {
+        let actual = git
+            .run_git_dir(git_dir, &["cat-file", "-t", oid])
+            .await
+            .map_err(|error| {
+                StateSwitchError::Incomplete(format!(
+                    "target snapshot {expected_kind} is unavailable: {error}"
+                ))
+            })?;
+        if actual.trim() != expected_kind {
+            return Err(StateSwitchError::Incomplete(format!(
+                "target snapshot object {oid} is not a {expected_kind}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+async fn create_backup_state(
+    state: &Arc<Mutex<AppState>>,
+    session_id: &str,
+    head: &StateRow,
+    snapshot: DirectorySnapshot,
+    delta: ResourceDelta,
+    actual_tree_hash: &str,
+) -> Result<String, StateSwitchError> {
+    let resource_id = Uuid::new_v4().to_string();
+    let backup_id = Uuid::new_v4().to_string();
+    let now = now_ms();
+    let mut context_summary = head.summary.context.clone();
+    context_summary.message_delta = 0;
+    context_summary.compaction_delta = 0;
+    let summary = StateSummary {
+        transition_kind: DEFAULT_TRANSITION_KIND.to_string(),
+        context: context_summary,
+        resource: ResourceSummary {
+            changed: true,
+            delta,
+            unmanaged: snapshot.unmanaged.clone(),
+        },
+        capture_error: None,
+    };
+    let summary_json = serde_json::to_string(&summary).map_err(|error| {
+        StateSwitchError::Internal(anyhow!("serialize backup state summary: {error}"))
+    })?;
+    let st = state.lock().await;
+    let tx = st
+        .db
+        .conn()
+        .unchecked_transaction()
+        .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    tx.execute(
+        "INSERT INTO session_state_resources
+            (id, session_id, provider, root_key, commit_hash, tree_hash, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            resource_id,
+            session_id,
+            directory::PROVIDER,
+            snapshot.root_key,
+            snapshot.commit_hash,
+            snapshot.tree_hash,
+            now
+        ],
+    )
+    .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    tx.execute(
+        "INSERT INTO session_states
+            (id, session_id, parent_state_id, edge_kind, resource_depth,
+             context_snapshot_id, resource_snapshot_id, resource_tree_hash,
+             capture_status, transition_kind, summary_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            backup_id,
+            session_id,
+            head.id,
+            "resources",
+            head.resource_depth + 1,
+            head.context_snapshot_id,
+            resource_id,
+            actual_tree_hash,
+            "complete",
+            DEFAULT_TRANSITION_KIND,
+            summary_json,
+            now
+        ],
+    )
+    .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    let updated = tx
+        .execute(
+            "UPDATE session_state_heads
+             SET current_state_id = ?2, updated_at = ?3
+             WHERE session_id = ?1 AND current_state_id = ?4",
+            params![session_id, backup_id, now, head.id],
+        )
+        .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    if updated != 1 {
+        return Err(StateSwitchError::Internal(anyhow!(
+            "session state head changed while saving the drift backup"
+        )));
+    }
+    tx.commit()
+        .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    Ok(backup_id)
+}
+
+async fn publish_head(
+    state: &Arc<Mutex<AppState>>,
+    session_id: &str,
+    from_head_id: &str,
+    target_state_id: &str,
+    config: &context::ContextConfig,
+) -> Result<(), StateSwitchError> {
+    let st = state.lock().await;
+    let tx = st
+        .db
+        .conn()
+        .unchecked_transaction()
+        .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    let now = now_ms();
+    let updated = tx
+        .execute(
+            "UPDATE session_state_heads
+             SET current_state_id = ?2, updated_at = ?3
+             WHERE session_id = ?1 AND current_state_id = ?4",
+            params![session_id, target_state_id, now, from_head_id],
+        )
+        .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    if updated != 1 {
+        return Err(StateSwitchError::Internal(anyhow!(
+            "session state head changed before the switch could publish"
+        )));
+    }
+    // Context configuration travels with the state; permission and security
+    // policy deliberately stay at the session's current values.
+    tx.execute(
+        "UPDATE sessions
+         SET mode = COALESCE(?2, mode),
+             provider_id = COALESCE(?3, provider_id),
+             model_id = COALESCE(?4, model_id),
+             thinking_level = COALESCE(?5, thinking_level),
+             updated_at = ?6
+         WHERE id = ?1",
+        params![
+            session_id,
+            config.mode.as_deref(),
+            config.provider_id.as_deref(),
+            config.model_id.as_deref(),
+            config.thinking_level.as_deref(),
+            now
+        ],
+    )
+    .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    tx.commit()
+        .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    Ok(())
+}
+
+fn noop_result(result: StateSwitchResult) -> StateSwitchResult {
+    result
+}
+
+/// Transactional switch: validate, lock, classify drift, journal, restore the
+/// managed directory and transcript, then publish the head cursor.
+pub async fn switch(
+    state: &Arc<Mutex<AppState>>,
+    request: StateSwitchRequest,
+) -> Result<StateSwitchResult, StateSwitchError> {
+    validate_request_id(&request.session_id, "sessionId")?;
+    validate_request_id(&request.state_id, "stateId")?;
+    validate_request_id(&request.expected_current_state_id, "expectedCurrentStateId")?;
+    let session_id = request.session_id.clone();
+    let target_state_id = request.state_id.clone();
+    let expected = request.expected_current_state_id.clone();
+
+    let lock = {
+        let mut st = state.lock().await;
+        st.state_tree_locks
+            .entry(session_id.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _migration_guard = lock.lock().await;
+    {
+        // Snapshot/Read/Edit caches are tied to the pre-switch directory bytes.
+        let st = state.lock().await;
+        st.hashline.drop_session(&session_id);
+    }
+
+    let (data_dir, current, target) = {
+        let st = state.lock().await;
+        let Some(summary) =
+            sessions::session_summary(&st.db, &session_id).map_err(StateSwitchError::Internal)?
+        else {
+            return Err(StateSwitchError::NotFound("session not found".to_string()));
+        };
+        let remote = session_id.starts_with("remote:")
+            || summary
+                .project_path
+                .as_deref()
+                .is_some_and(|path| path.starts_with(REMOTE_PROJECT_PREFIX));
+        if remote {
+            return Err(StateSwitchError::PermissionDenied(
+                "remote session is read-only; state switching is unavailable".to_string(),
+            ));
+        }
+        if sessions::session_has_running_turn(&st.db, &session_id)
+            .map_err(StateSwitchError::Internal)?
+        {
+            return Err(StateSwitchError::Busy(
+                "a turn is running; state switching is unavailable".to_string(),
+            ));
+        }
+        let current = current_state(&st.db, &session_id).map_err(StateSwitchError::Internal)?;
+        let current_id = current.as_ref().map(|row| row.id.clone());
+        if current_id.as_deref() != Some(expected.as_str()) {
+            return Err(StateSwitchError::ExpectedMismatch {
+                expected,
+                current: current_id,
+            });
+        }
+        let Some(current) = current else {
+            return Err(StateSwitchError::NotFound(
+                "session has no current state".to_string(),
+            ));
+        };
+        let Some(target) = state_by_id(&st.db, &session_id, &target_state_id)
+            .map_err(StateSwitchError::Internal)?
+        else {
+            return Err(StateSwitchError::NotFound("state not found".to_string()));
+        };
+        let target = load_target_resource(&st.db, &session_id, target)?;
+        (st.data_dir.clone(), current, target)
+    };
+
+    if target.state.id == current.id && !request.confirm_resource_restore {
+        return Ok(noop_result(StateSwitchResult {
+            session_id,
+            previous_state_id: Some(current.id.clone()),
+            current_state_id: current.id,
+            state_id: target.state.id,
+            restored_paths: ResourceDelta::default(),
+            backup_state_id: None,
+        }));
+    }
+
+    let summary = {
+        let st = state.lock().await;
+        sessions::session_summary(&st.db, &session_id)
+            .map_err(StateSwitchError::Internal)?
+            .ok_or_else(|| StateSwitchError::NotFound("session not found".to_string()))?
+    };
+    let root = {
+        let st = state.lock().await;
+        resolve_root(&st, &session_id, &summary)
+            .map_err(|reason| StateSwitchError::Internal(anyhow!(reason)))?
+    };
+    let canonical = crate::workspace::simple_canonicalize(&root)
+        .with_context(|| format!("resolve managed directory {}", root.display()))
+        .map_err(StateSwitchError::Internal)?;
+    let root_key = canonical.to_string_lossy().replace('\\', "/");
+    if root_key != target.resource_root_key {
+        return Err(StateSwitchError::Invalid(
+            "state snapshot belongs to a different managed directory".to_string(),
+        ));
+    }
+
+    let loaded_context = context::load_context(&data_dir, &target.state.context_snapshot_id)
+        .map_err(|error| {
+            StateSwitchError::Incomplete(format!("target context snapshot unavailable: {error}"))
+        })?;
+    let git = GitRunner::default();
+    let git_dir =
+        directory::snapshot_repo_dir(&data_dir, &session_id).map_err(StateSwitchError::Internal)?;
+    verify_target_objects(&git, &git_dir, &target).await?;
+
+    let actual_tree = directory::current_tree_hash(
+        &git,
+        &data_dir,
+        &session_id,
+        &canonical,
+        SnapshotBudget::default(),
+    )
+    .await
+    .map_err(|error| {
+        StateSwitchError::Internal(anyhow!("scan managed directory failed: {error}"))
+    })?;
+    let expected_head_tree = current.resource_tree_hash.clone();
+    let mut backup_state_id: Option<String> = None;
+    let mut new_head_id = current.id.clone();
+    let mut from_tree = expected_head_tree.clone();
+
+    if actual_tree != expected_head_tree {
+        let delta = if expected_head_tree.is_empty() {
+            ResourceDelta::default()
+        } else {
+            directory::diff_trees(
+                &git,
+                &data_dir,
+                &session_id,
+                &expected_head_tree,
+                &actual_tree,
+            )
+            .await
+            .unwrap_or_default()
+        };
+        if !request.confirm_resource_restore {
+            return Err(StateSwitchError::ResourceConflict(Box::new(
+                drift_conflict(delta, actual_tree, expected_head_tree),
+            )));
+        }
+        let snapshot = directory::snapshot_directory(
+            &git,
+            &data_dir,
+            &session_id,
+            &canonical,
+            SnapshotBudget::default(),
+        )
+        .await
+        .map_err(|error| {
+            StateSwitchError::Internal(anyhow!("capture drift backup failed: {error}"))
+        })?;
+        if snapshot.tree_hash != actual_tree {
+            // The workspace changed between the scan and the backup capture.
+            // Return a fresh conflict instead of overwriting either version.
+            let delta = directory::diff_trees(
+                &git,
+                &data_dir,
+                &session_id,
+                &expected_head_tree,
+                &snapshot.tree_hash,
+            )
+            .await
+            .unwrap_or_default();
+            return Err(StateSwitchError::ResourceConflict(Box::new(
+                drift_conflict(delta, snapshot.tree_hash, expected_head_tree),
+            )));
+        }
+        let backup_id = create_backup_state(
+            state,
+            &session_id,
+            &current,
+            snapshot,
+            delta.clone(),
+            &actual_tree,
+        )
+        .await?;
+        backup_state_id = Some(backup_id.clone());
+        new_head_id = backup_id;
+        from_tree = actual_tree.clone();
+    }
+
+    let now = now_ms();
+    let mut journal = RestoreJournal {
+        session_id: session_id.clone(),
+        target_state_id: target.state.id.clone(),
+        target_tree_hash: target.resource_tree.clone(),
+        target_context_snapshot_id: target.state.context_snapshot_id.clone(),
+        previous_state_id: Some(current.id.clone()),
+        backup_state_id: backup_state_id.clone(),
+        from_tree_hash: from_tree.clone(),
+        phase: JOURNAL_PREPARED.to_string(),
+        started_at: now,
+        updated_at: now,
+    };
+    write_journal(&data_dir, &journal).map_err(StateSwitchError::Internal)?;
+
+    let restored_paths = directory::restore_tree(
+        &git,
+        &data_dir,
+        &session_id,
+        &canonical,
+        &from_tree,
+        &target.resource_tree,
+    )
+    .await
+    .map_err(|error| {
+        StateSwitchError::Internal(anyhow!(
+            "restore managed directory failed (recovery journal retained): {error}"
+        ))
+    })?;
+    update_journal(&data_dir, &mut journal, JOURNAL_DIRECTORY_RESTORED)
+        .map_err(StateSwitchError::Internal)?;
+
+    {
+        let st = state.lock().await;
+        sessions::restore_transcript_from_snapshot(
+            &st.db,
+            &session_id,
+            &loaded_context.records,
+            &loaded_context.compactions,
+        )
+        .map_err(|error| {
+            StateSwitchError::Internal(anyhow!(
+                "restore transcript failed (recovery journal retained): {error}"
+            ))
+        })?;
+    }
+    update_journal(&data_dir, &mut journal, JOURNAL_TRANSCRIPT_RESTORED)
+        .map_err(StateSwitchError::Internal)?;
+
+    publish_head(
+        state,
+        &session_id,
+        &new_head_id,
+        &target.state.id,
+        &loaded_context.config,
+    )
+    .await?;
+    if let Err(error) = remove_journal(&data_dir, &session_id) {
+        tracing::warn!(%session_id, %error, "state restore journal cleanup failed");
+    }
+
+    Ok(StateSwitchResult {
+        session_id,
+        previous_state_id: Some(current.id),
+        current_state_id: target.state.id.clone(),
+        state_id: target.state.id,
+        restored_paths,
+        backup_state_id,
+    })
+}
+
+async fn recover_one(state: &Arc<Mutex<AppState>>, journal: &RestoreJournal) -> Result<()> {
+    let session_id = journal.session_id.clone();
+    let data_dir = {
+        let st = state.lock().await;
+        if !session_exists(&st.db, &session_id)? {
+            return Ok(());
+        }
+        let Some(target) = state_by_id(&st.db, &session_id, &journal.target_state_id)? else {
+            return Ok(());
+        };
+        if target.capture_status != "complete" {
+            return Ok(());
+        }
+        st.data_dir.clone()
+    };
+    let (head, summary, target) = {
+        let st = state.lock().await;
+        let head = current_state(&st.db, &session_id)?;
+        let Some(head) = head else {
+            return Ok(());
+        };
+        let summary = sessions::session_summary(&st.db, &session_id)?
+            .ok_or_else(|| anyhow!("session disappeared during recovery"))?;
+        let Some(target) = state_by_id(&st.db, &session_id, &journal.target_state_id)? else {
+            return Ok(());
+        };
+        let target = load_target_resource(&st.db, &session_id, target)
+            .map_err(|error| anyhow!("load target state: {error:?}"))?;
+        (head, summary, target)
+    };
+
+    // If the journal was written before drift backup committed, nothing in
+    // the session moved yet: abandon it rather than overwrite unbacked drift.
+    if journal.phase == JOURNAL_PREPARED
+        && journal.backup_state_id.is_none()
+        && Some(head.id.as_str()) == journal.previous_state_id.as_deref()
+    {
+        let (data_dir, session_id) = {
+            let st = state.lock().await;
+            (st.data_dir.clone(), session_id.clone())
+        };
+        remove_journal(&data_dir, &session_id)?;
+        return Ok(());
+    }
+
+    let root = {
+        let st = state.lock().await;
+        resolve_root(&st, &session_id, &summary).map_err(|reason| anyhow!(reason))?
+    };
+    let canonical = crate::workspace::simple_canonicalize(&root)?;
+    let loaded_context = context::load_context(&data_dir, &target.state.context_snapshot_id)?;
+    let git = GitRunner::default();
+    let git_dir = directory::snapshot_repo_dir(&data_dir, &session_id)?;
+    verify_target_objects(&git, &git_dir, &target)
+        .await
+        .map_err(|error| anyhow!("verify target snapshot objects: {error:?}"))?;
+    let actual_tree = directory::current_tree_hash(
+        &git,
+        &data_dir,
+        &session_id,
+        &canonical,
+        SnapshotBudget::default(),
+    )
+    .await?;
+    if actual_tree != target.resource_tree {
+        directory::restore_tree(
+            &git,
+            &data_dir,
+            &session_id,
+            &canonical,
+            &actual_tree,
+            &target.resource_tree,
+        )
+        .await?;
+    }
+    {
+        let st = state.lock().await;
+        sessions::restore_transcript_from_snapshot(
+            &st.db,
+            &session_id,
+            &loaded_context.records,
+            &loaded_context.compactions,
+        )?;
+    }
+    if head.id != target.state.id {
+        publish_head(
+            state,
+            &session_id,
+            &head.id,
+            &target.state.id,
+            &loaded_context.config,
+        )
+        .await
+        .map_err(|error| anyhow!("publish recovered head: {error:?}"))?;
+    }
+    let _ = target.resource_unmanaged;
+    let _ = target.resource_provider;
+    remove_journal(&data_dir, &session_id)?;
+    tracing::info!(%session_id, target = %target.state.id, phase = %journal.phase, "rolled forward state restore journal");
+    Ok(())
+}
+
+/// Startup recovery: roll any interrupted state switch forward before the
+/// host serves requests. Individual failures stay journaled for the next boot.
+pub async fn recover(state: &Arc<Mutex<AppState>>) {
+    let data_dir = {
+        let st = state.lock().await;
+        st.data_dir.clone()
+    };
+    let dir = restore_dir(&data_dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    let mut journals: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    journals.sort();
+    for path in journals {
+        let journal: RestoreJournal = match fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        {
+            Some(journal) => journal,
+            None => {
+                tracing::warn!(path = %path.display(), "skipping invalid state restore journal");
+                continue;
+            }
+        };
+        match recover_one(state, &journal).await {
+            Ok(()) => {
+                // A deleted session's journal is also cleaned up by recover_one.
+                let _ = fs::remove_file(&path);
+            }
+            Err(error) => {
+                tracing::warn!(
+                    session_id = %journal.session_id,
+                    %error,
+                    "state restore journal recovery failed; journal retained"
+                );
+            }
+        }
+    }
+}
+
+// Keep the helper exported for tests that simulate a crash between stages.
+#[cfg(test)]
+pub(crate) fn journal_file_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
+    journal_path(data_dir, session_id)
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_journal_for_test(
+    data_dir: &Path,
+    session_id: &str,
+    target_state_id: &str,
+    target_tree_hash: &str,
+    target_context_snapshot_id: &str,
+    previous_state_id: Option<&str>,
+    from_tree_hash: &str,
+    phase: &str,
+) -> Result<()> {
+    let now = now_ms();
+    let journal = RestoreJournal {
+        session_id: session_id.to_string(),
+        target_state_id: target_state_id.to_string(),
+        target_tree_hash: target_tree_hash.to_string(),
+        target_context_snapshot_id: target_context_snapshot_id.to_string(),
+        previous_state_id: previous_state_id.map(str::to_string),
+        backup_state_id: None,
+        from_tree_hash: from_tree_hash.to_string(),
+        phase: phase.to_string(),
+        started_at: now,
+        updated_at: now,
+    };
+    write_journal(data_dir, &journal)
+}

@@ -323,6 +323,15 @@ export function createHostRuntime({
           data: String(error),
         }),
       );
+    } else if (method === "session.statesChanged") {
+      const payload = (params ?? {}) as {
+        sessionId?: string;
+        currentStateId?: string;
+      };
+      sendToRenderer(IPC.event.sessionsChanged, {
+        ...payload,
+        reason: "session.states.switch",
+      });
     } else if (method === "plans.changed") {
       sendToRenderer(IPC.event.plansChanged, params);
     } else if (method === "todos.changed") {

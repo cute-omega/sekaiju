@@ -2984,9 +2984,10 @@ Sidebar footer                                        Popover (360px max)
 
 ## 20D. StateTreeWindow（归元千树）
 
-独立的 Electron `BrowserWindow`，只读显示不可变状态树。渲染器由
-`state-tree.html?sessionId=...` 路由加载，使用专用隔离 preload，只暴露
-列表/预览/语言与会话变更订阅，不提供 Node、文件系统、SQLite 或通用 IPC 桥。
+独立的 Electron `BrowserWindow`，展示不可变状态树；状态模型只读，光标切换
+带守卫。渲染器由 `state-tree.html?sessionId=...` 路由加载，使用专用隔离
+preload，只暴露列表/预览/切换/语言与会话变更订阅，不提供 Node、文件系统、
+SQLite 或通用 IPC 桥。
 
 - **打开 / 关闭**：从会话顶栏按钮或应用「文件」菜单打开；每个会话一个
   窗口，重复打开聚焦已有窗口。会话删除、项目切换与应用退出时干净关闭。
@@ -2998,9 +2999,16 @@ Sidebar footer                                        Popover (360px max)
   `session.states.preview`，按不可变状态 ID 缓存；显示加载/错误态与重试，
   缓存失效后丢弃过期响应。预览以 `role="tooltip"` 锚定呈现，并通过节点的
   `aria-describedby` 关联。
-- **守卫**：只读横幅说明切换尚未启用；阶段 2 不接入双击切换，也不存在
-  切换 IPC。不完整捕获显示警告样式并在预览中展示 `captureError`；空态、
-  加载态、错误态和截断态均有呈现。
+- **切换**：双击节点、在节点上按 Enter，或点击显式的「切换到所选状态」按钮，
+  会携带当前状态作为 `expectedCurrentStateId` 调用 `session.states.switch`。
+  列表的 `switchGuard` 对运行中、远程或只读会话禁用切换并显示对应警告；
+  不完整目标也会在本地拒绝。切换成功后节点保留为选中光标，树根据响应和
+  host 的 `session.statesChanged` 事件刷新，主窗口重新加载会话转录；继续
+  对话会以正确的 `edgeKind` 与 `resourceDepth` 创建子状态。
+- **漂移确认**：`STATE_CONFLICT` 打开确认面板并列出差异路径；取消不会改动
+  工作区，确认则以 `confirmResourceRestore: true` 重试，由 host-core 先把
+  漂移保存为新的备份状态再恢复。不完整捕获显示警告样式并在预览中展示
+  `captureError`；空态、加载态、错误态和截断态均有呈现。
 
 ## 21. 验收标准（所有组件）
 

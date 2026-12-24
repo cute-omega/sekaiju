@@ -49,6 +49,7 @@ export function createTranscriptSlice({
   | "retryLastPrompt"
   | "clearError"
   | "activateMessageRevision"
+  | "refreshSessionTranscript"
   | "deleteMessage"
   | "rollbackWorkspaceChange"
   | "abort"
@@ -358,6 +359,26 @@ export function createTranscriptSlice({
         });
         throw error;
       }
+    },
+
+    refreshSessionTranscript: async (sessionId) => {
+      if (!sessionId || get().runningSessions[sessionId]) return;
+      const messages = await runtime.loadFullSessionMessages(sessionId);
+      if (!messages) return;
+      if (get().activeSessionId !== sessionId) return;
+      set((current) =>
+        current.activeSessionId === sessionId
+          ? {
+              messages,
+              sessionHistory: {
+                ...current.sessionHistory,
+                [sessionId]: { messageStart: 0, hasMoreBefore: false },
+              },
+              error: null,
+              errorCode: null,
+            }
+          : {},
+      );
     },
 
     deleteMessage: async (messageId) => {

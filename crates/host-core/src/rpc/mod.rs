@@ -650,6 +650,49 @@ fn provider_rpc_err(error: impl ToString) -> JsonRpcError {
     rpc_err(1000, message, "INTERNAL")
 }
 
+fn state_switch_rpc_err(error: crate::session_states::StateSwitchError) -> JsonRpcError {
+    use crate::session_states::StateSwitchError;
+    match error {
+        StateSwitchError::NotFound(message) => rpc_err(1007, message, "NOT_FOUND"),
+        StateSwitchError::Invalid(message) => rpc_err(1002, message, "INVALID_PARAMS"),
+        StateSwitchError::PermissionDenied(message) => rpc_err(1003, message, "PERMISSION_DENIED"),
+        StateSwitchError::Busy(message) => rpc_err(1008, message, "AGENT_BUSY"),
+        StateSwitchError::Incomplete(message) => rpc_err(1008, message, "STATE_INCOMPLETE"),
+        StateSwitchError::ExpectedMismatch { expected, current } => JsonRpcError {
+            code: 1008,
+            message: format!(
+                "state cursor changed: expected {expected}, current {}",
+                current.as_deref().unwrap_or("(none)")
+            ),
+            data: Some(json!({
+                "errorCode": "STATE_CURRENT_CHANGED",
+                "expectedCurrentStateId": expected,
+                "currentStateId": current,
+            })),
+        },
+        StateSwitchError::ResourceConflict(conflict) => {
+            let message = if conflict.paths.is_empty() {
+                "managed directory drifted from the current state; confirmResourceRestore is required".to_string()
+            } else {
+                format!(
+                    "managed directory drifted from the current state ({} changed paths: {}); confirmResourceRestore is required",
+                    conflict.paths.len(),
+                    conflict.paths.join(", ")
+                )
+            };
+            JsonRpcError {
+                code: 1008,
+                message,
+                data: Some(json!({
+                    "errorCode": "STATE_CONFLICT",
+                    "conflict": conflict,
+                })),
+            }
+        }
+        StateSwitchError::Internal(error) => rpc_err(1000, error.to_string(), "INTERNAL"),
+    }
+}
+
 fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
@@ -3086,6 +3129,49 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                 .ok_or_else(|| rpc_err(1007, "state not found", "NOT_FOUND"))?;
             serde_json::to_value(preview).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+        }
+        "session.states.switch" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let state_id = params
+                .get("stateId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "stateId required", "INVALID_PARAMS"))?;
+            let expected_current_state_id = params
+                .get("expectedCurrentStateId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    rpc_err(1002, "expectedCurrentStateId required", "INVALID_PARAMS")
+                })?;
+            let confirm_resource_restore = params
+                .get("confirmResourceRestore")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let result = crate::session_states::switch(
+                &state,
+                crate::session_states::StateSwitchRequest {
+                    session_id: session_id.to_string(),
+                    state_id: state_id.to_string(),
+                    expected_current_state_id: expected_current_state_id.to_string(),
+                    confirm_resource_restore,
+                },
+            )
+            .await
+            .map_err(state_switch_rpc_err)?;
+            emit_notification(
+                &tx,
+                "session.statesChanged",
+                json!({
+                    "sessionId": result.session_id,
+                    "previousStateId": result.previous_state_id,
+                    "currentStateId": result.current_state_id,
+                    "backupStateId": result.backup_state_id,
+                }),
+            )
+            .await;
+            serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
         }
         "session.getScratchPath" => {
             let session_id = params

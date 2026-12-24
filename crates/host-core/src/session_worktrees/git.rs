@@ -122,6 +122,41 @@ impl GitRunner {
         )
     }
 
+    /// Run git against an explicit git directory (`--git-dir`) and return raw
+    /// stdout bytes; a non-zero exit is an error. Binary snapshots must not
+    /// pass through the UTF-8 lossy `String` output path.
+    pub async fn run_git_dir_bytes(
+        &self,
+        git_dir: &Path,
+        args: &[&str],
+    ) -> Result<Vec<u8>, GitError> {
+        let mut command = self.command(Location::GitDir(git_dir), args);
+        let child = command.spawn().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                GitError::Missing
+            } else {
+                GitError::Spawn(error)
+            }
+        })?;
+        let output = tokio::time::timeout(self.timeout, child.wait_with_output())
+            .await
+            .map_err(|_| GitError::Timeout {
+                args: args.join(" "),
+                secs: self.timeout.as_secs(),
+            })?
+            .map_err(GitError::Spawn)?;
+        if output.status.success() {
+            Ok(output.stdout)
+        } else {
+            Err(GitError::Failed {
+                args: args.join(" "),
+                status: output.status.code().unwrap_or(-1),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            })
+        }
+    }
+
     fn checked(args: &[&str], output: GitOutput) -> Result<String, GitError> {
         if output.success() {
             Ok(output.stdout)

@@ -4377,11 +4377,11 @@ of a user turn becomes a parallel column under that turn, and checkpoints
 
 ## 20D. StateTreeWindow (归元千树)
 
-A separate read-only Electron `BrowserWindow` showing the immutable state
-tree. Its renderer is served from the `state-tree.html?sessionId=...` route
-with a dedicated isolated preload exposing only list/preview/language and the
-session-change subscription; it has no Node, filesystem, SQLite, or generic
-IPC bridge.
+A separate Electron `BrowserWindow` showing the immutable state tree, with a
+read-only state model and guarded cursor switching. Its renderer is served from
+the `state-tree.html?sessionId=...` route with a dedicated isolated preload
+exposing only list/preview/switch/language and the session-change subscription;
+it has no Node, filesystem, SQLite, or generic IPC bridge.
 
 - **Open / close**: opened from a conversation topbar button or the app File
   menu. One window per session; opening the same session focuses it. Session
@@ -4397,10 +4397,21 @@ IPC bridge.
   loading/error states with retry, and discards stale responses after cache
   invalidation. The preview is anchored as a `role="tooltip"` referenced by the
   node's `aria-describedby`.
-- **Guards**: a read-only banner states switching is not enabled yet;
-  double-click switching is intentionally not wired in Phase 2 and no switch
-  IPC exists. Incomplete captures show warning styling and their `captureError`
-  in the preview; empty, loading, error, and truncated states are rendered.
+- **Switch**: double-clicking a node, pressing Enter on it, or activating the
+  explicit "Switch to selected state" button calls `session.states.switch`
+  with the current state as `expectedCurrentStateId`. The list's `switchGuard`
+  disables switching for running, remote, or read-only sessions and shows the
+  matching warning; incomplete targets are refused locally as well. After a
+  successful switch the node stays selected as the live cursor, the tree
+  refreshes from the response and the host `session.statesChanged` event, and
+  the main window reloads the session transcript. Continuing creates a new
+  child state with the appropriate `edgeKind` and `resourceDepth`.
+- **Drift confirmation**: `STATE_CONFLICT` opens a confirmation panel listing
+  the differing paths; cancelling leaves the workspace untouched, and
+  confirming retries with `confirmResourceRestore: true` so host-core saves the
+  drift as a new backup state before restoring. Incomplete captures show
+  warning styling and their `captureError` in the preview; empty, loading,
+  error, and truncated states are rendered.
 
 ## 21. Acceptance criteria (all components)
 

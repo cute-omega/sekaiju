@@ -263,6 +263,8 @@ export type AppState = {
   clearError: () => void;
   dismissAssistantErrorMessage: (messageId: string) => void;
   activateMessageRevision: (rootUserId: string, revisionIndex: number) => Promise<boolean>;
+  /** Reload a session's transcript after a host-side state switch rewrote it. */
+  refreshSessionTranscript: (sessionId: string) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;
   rollbackWorkspaceChange: (
     messageId: string,

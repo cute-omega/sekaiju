@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC, type Result, type SessionStateList, type SessionStatePreview } from "@pi-desktop/shared";
+import {
+  IPC,
+  type Result,
+  type SessionStateList,
+  type SessionStatePreview,
+  type SessionStateSwitchResult,
+} from "@pi-desktop/shared";
 
 const LOCALE_ARGUMENT_PREFIX = "--pi-desktop-locale=";
 
@@ -12,8 +18,10 @@ function readOsLocale(): string | undefined {
 async function call<T>(channel: string, payload: unknown): Promise<T> {
   const result = (await ipcRenderer.invoke(channel, payload)) as Result<T>;
   if (!result?.ok) {
-    throw Object.assign(new Error(result?.error?.message ?? "state tree request failed"), {
-      code: (result as { error?: { code?: string } } | undefined)?.error?.code,
+    const error = result?.error;
+    throw Object.assign(new Error(error?.message ?? "state tree request failed"), {
+      code: error?.code,
+      details: error?.details,
     });
   }
   return result.data;
@@ -29,6 +37,18 @@ const api = {
     call<SessionStateList>(IPC.invoke.sessionStatesList, { sessionId }),
   preview: (sessionId: string, stateId: string) =>
     call<SessionStatePreview>(IPC.invoke.sessionStatesPreview, { sessionId, stateId }),
+  switch: (
+    sessionId: string,
+    stateId: string,
+    expectedCurrentStateId: string,
+    confirmResourceRestore = false,
+  ) =>
+    call<SessionStateSwitchResult>(IPC.invoke.sessionStatesSwitch, {
+      sessionId,
+      stateId,
+      expectedCurrentStateId,
+      confirmResourceRestore: confirmResourceRestore === true,
+    }),
   getLanguage: async (): Promise<string> => {
     const result = await call<{ language?: string }>(IPC.invoke.stateTreeGetLanguage, {});
     return typeof result?.language === "string" ? result.language : "auto";

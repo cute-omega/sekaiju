@@ -10,8 +10,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type {
+  SessionStateConflict,
   SessionStateList,
-  SessionStateNode,
   SessionStatePreview,
   SessionStateSummary,
 } from "@pi-desktop/shared";
@@ -32,6 +32,10 @@ import {
   createStatePreviewCache,
   type StatePreviewEntry,
 } from "./preview-cache";
+import {
+  createStateSwitchRunner,
+  stateSwitchGuardMessageKey,
+} from "./state-tree-switch";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -119,7 +123,8 @@ function StatePreviewCard({
         ) : null}
         {context.lastAssistantPreview ? (
           <p className="state-tree-preview-line">
-            <span>{t("stateTree.lastAssistant")}:</span> {context.lastAssistantPreview}
+            <span>{t("stateTree.lastAssistant")}:</span>{" "}
+            {context.lastAssistantPreview}
           </p>
         ) : null}
         {context.modelId || context.providerId ? (
@@ -194,7 +199,10 @@ function StateTreeNodeView({
   activePreviewId,
   selectedId,
   previewEntry,
+  canSwitch,
+  switchingId,
   onSelect,
+  onActivate,
   onHover,
   onFocus,
   onBlur,
@@ -205,7 +213,10 @@ function StateTreeNodeView({
   activePreviewId: string | null;
   selectedId: string | null;
   previewEntry: StatePreviewEntry | undefined;
+  canSwitch: boolean;
+  switchingId: string | null;
   onSelect: (id: string) => void;
+  onActivate: (id: string) => void;
   onHover: (id: string | null) => void;
   onFocus: (id: string | null) => void;
   onBlur: (id: string | null) => void;
@@ -217,6 +228,11 @@ function StateTreeNodeView({
   const isCurrent = list.currentStateId === node.id;
   const isSelected = selectedId === node.id;
   const failure = node.state.summary.captureError;
+  const nodeSwitchable =
+    canSwitch &&
+    node.state.captureStatus === "complete" &&
+    !isCurrent &&
+    switchingId === null;
   return (
     <div
       className="state-tree-node-wrap"
@@ -246,8 +262,24 @@ function StateTreeNodeView({
         aria-describedby={open ? previewId : undefined}
         data-edge-kind={node.state.edgeKind}
         data-capture-status={node.state.captureStatus}
-        data-can-switch="false"
+        data-can-switch={nodeSwitchable ? "true" : "false"}
         onClick={() => onSelect(node.id)}
+        onDoubleClick={(event) => {
+          event.preventDefault();
+          onActivate(node.id);
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            !event.repeat &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey
+          ) {
+            event.preventDefault();
+            onActivate(node.id);
+          }
+        }}
       >
         <span className="state-tree-node-dot" aria-hidden="true" />
         <span className="state-tree-node-text">
@@ -297,7 +329,17 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [switchMessage, setSwitchMessage] = useState<
+    { kind: "info" | "error"; text: string } | null
+  >(null);
+  const [conflict, setConflict] = useState<{
+    stateId: string;
+    details: SessionStateConflict;
+  } | null>(null);
   const loadGeneration = useRef(0);
+  const listRef = useRef<SessionStateList | null>(null);
+  listRef.current = listState.status === "ready" ? listState.list : null;
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -338,7 +380,7 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
       if (generation !== loadGeneration.current) return;
       setListState({ status: "error", message: errorMessage(error) });
     }
-  }, [bridge, cache, sessionId]);
+  }, [bridge, sessionId]);
 
   useEffect(() => {
     void refresh();
@@ -362,6 +404,8 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
     setHoveredId(null);
     setFocusedId(null);
     setSelectedId(null);
+    setConflict(null);
+    setSwitchMessage(null);
   }, [cache]);
 
   const layout = useMemo(
@@ -376,6 +420,64 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
     for (const node of layout?.nodes ?? []) map.set(node.id, node);
     return map;
   }, [layout]);
+
+  const switchRunner = useMemo(
+    () =>
+      createStateSwitchRunner({
+        getList: () => listRef.current,
+        perform: (sid, stateId, expected, confirm) =>
+          bridge!.switch(sid, stateId, expected, confirm),
+        onRefresh: refresh,
+      }),
+    [bridge, refresh],
+  );
+
+  const attemptSwitch = useCallback(
+    async (stateId: string, options?: { confirm?: boolean }) => {
+      if (!bridge || !sessionId) return;
+      if (switchRunner.isSwitching()) return;
+      setSelectedId(stateId);
+      setSwitchingId(stateId);
+      setSwitchMessage(null);
+      try {
+        const outcome = await switchRunner.attempt(
+          stateId,
+          options?.confirm === true,
+        );
+        if (outcome.kind === "blocked") {
+          setSwitchMessage({ kind: "error", text: t(outcome.messageKey) });
+        } else if (outcome.kind === "incomplete") {
+          setSwitchMessage({
+            kind: "error",
+            text: t("stateTree.incompleteTarget"),
+          });
+        } else if (outcome.kind === "current") {
+          setSwitchMessage(null);
+        } else if (outcome.kind === "switched") {
+          setConflict(null);
+          setSelectedId(outcome.result.currentStateId);
+          setSwitchMessage({
+            kind: "info",
+            text: outcome.result.backupStateId
+              ? `${t("stateTree.switched")} ${t("stateTree.backupSaved")}`
+              : t("stateTree.switched"),
+          });
+        } else if (outcome.kind === "conflict") {
+          setConflict({ stateId, details: outcome.conflict });
+        } else if (outcome.kind === "cursor-changed") {
+          setSwitchMessage({ kind: "error", text: outcome.message });
+        } else if (outcome.kind === "failed") {
+          setSwitchMessage({
+            kind: "error",
+            text: `${t("stateTree.switchError")} ${outcome.message}`,
+          });
+        }
+      } finally {
+        setSwitchingId(null);
+      }
+    },
+    [bridge, sessionId, switchRunner, t],
+  );
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const zoomAtCenter = (factor: number) => {
@@ -436,6 +538,20 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
     );
   }
 
+  const list = listState.status === "ready" ? listState.list : null;
+  const guard = list?.switchGuard;
+  const guardKey = stateSwitchGuardMessageKey(guard);
+  const guardBlocked = guardKey ? t(guardKey) : null;
+  const selectedNode =
+    selectedId && list ? list.states.find((node) => node.id === selectedId) : undefined;
+  const canActivateSelected =
+    Boolean(selectedNode) &&
+    Boolean(list) &&
+    stateSwitchGuardMessageKey(guard) === null &&
+    selectedNode?.captureStatus === "complete" &&
+    selectedNode?.id !== list?.currentStateId &&
+    switchingId === null;
+
   return (
     <main className="state-tree-window" data-surface="state-tree">
       <header className="state-tree-header">
@@ -449,7 +565,6 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
           </div>
         </div>
         <div className="state-tree-header-actions">
-          <Badge tone="neutral">{t("stateTree.readOnly")}</Badge>
           <Button
             type="button"
             size="sm"
@@ -462,6 +577,61 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
         </div>
       </header>
 
+      {guardBlocked ? (
+        <div className="state-tree-guard" role="status" data-switch-guard={guard?.readOnlyReason ?? "blocked"}>
+          {guardBlocked}
+        </div>
+      ) : null}
+      {switchMessage ? (
+        <div
+          className={`state-tree-switch-status ${switchMessage.kind === "error" ? "is-error" : ""}`}
+          role={switchMessage.kind === "error" ? "alert" : "status"}
+          aria-live="polite"
+          data-switch-status={switchMessage.kind}
+        >
+          {switchMessage.text}
+        </div>
+      ) : null}
+      {conflict ? (
+        <section
+          className="state-tree-conflict"
+          role="alertdialog"
+          aria-labelledby="state-tree-conflict-title"
+          aria-describedby="state-tree-conflict-body"
+          data-state-conflict={conflict.stateId}
+        >
+          <h2 id="state-tree-conflict-title">{t("stateTree.conflictTitle")}</h2>
+          <p id="state-tree-conflict-body">{t("stateTree.conflictBody")}</p>
+          <ul className="state-tree-conflict-paths">
+            {conflict.details.paths.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+          <div className="state-tree-conflict-actions">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={switchingId !== null}
+              onClick={() => setConflict(null)}
+            >
+              {t("stateTree.cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={switchingId !== null}
+              onClick={() => void attemptSwitch(conflict.stateId, { confirm: true })}
+            >
+              {switchingId === conflict.stateId
+                ? t("stateTree.switching")
+                : t("stateTree.confirmRestore")}
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
       {listState.status === "error" ? (
         <div className="state-tree-empty" role="alert">
           <p>{t("stateTree.error")}</p>
@@ -470,11 +640,11 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
             {t("stateTree.refresh")}
           </Button>
         </div>
-      ) : listState.status === "loading" || !layout ? (
+      ) : listState.status === "loading" || !layout || !list ? (
         <div className="state-tree-empty" role="status">
           {t("stateTree.loading")}
         </div>
-      ) : listState.list.states.length === 0 ? (
+      ) : list.states.length === 0 ? (
         <div className="state-tree-empty">{t("stateTree.empty")}</div>
       ) : (
         <>
@@ -510,9 +680,23 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
                 {t("stateTree.resetView")}
               </Button>
             </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={!canActivateSelected || switchingId !== null}
+              data-switch-action="true"
+              onClick={() => {
+                if (selectedId) void attemptSwitch(selectedId);
+              }}
+            >
+              {switchingId
+                ? t("stateTree.switching")
+                : t("stateTree.switchToSelected")}
+            </Button>
             <span className="state-tree-pan-hint">{t("stateTree.panHint")}</span>
             <span className="state-tree-pan-hint">{t("stateTree.selectHint")}</span>
-            {listState.list.truncated ? (
+            {list.truncated ? (
               <Badge tone="warning">{t("stateTree.truncated")}</Badge>
             ) : null}
           </div>
@@ -564,11 +748,14 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
                 <StateTreeNodeView
                   key={node.id}
                   node={node}
-                  list={listState.list}
+                  list={list}
                   activePreviewId={activePreviewId}
                   selectedId={selectedId}
                   previewEntry={activePreviewId === node.id ? previewEntry : undefined}
+                  canSwitch={!guardBlocked && switchingId === null}
+                  switchingId={switchingId}
                   onSelect={setSelectedId}
+                  onActivate={(id) => void attemptSwitch(id)}
                   onHover={setHoveredId}
                   onFocus={setFocusedId}
                   onBlur={setFocusedId}

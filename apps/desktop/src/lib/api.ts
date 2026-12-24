@@ -1736,6 +1736,10 @@ export const api = {
       pluginId?: string;
       projectPath?: string | null;
       selectSessionId?: string;
+      sessionId?: string;
+      previousStateId?: string | null;
+      currentStateId?: string;
+      backupStateId?: string | null;
     }) => void,
   ) => {
     if (!window.piDesktop?.on) return () => undefined;
@@ -1746,6 +1750,10 @@ export const api = {
           pluginId?: string;
           projectPath?: string | null;
           selectSessionId?: string;
+          sessionId?: string;
+          previousStateId?: string | null;
+          currentStateId?: string;
+          backupStateId?: string | null;
         },
       ),
     );

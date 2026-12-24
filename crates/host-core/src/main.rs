@@ -87,6 +87,9 @@ async fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(data_dir.join("scratch"))?;
 
     let state = Arc::new(Mutex::new(AppState::open(&data_dir)?));
+    // Finish any state-tree directory/transcript restore a previous process
+    // left journaled before accepting RPC traffic.
+    session_states::recover(&state).await;
     tracing::info!(path = %data_dir.display(), "host-core starting");
     {
         // Sweep orphaned/stale session scratch dirs left behind by crashes or

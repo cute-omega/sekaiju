@@ -113,4 +113,43 @@ export function registerStateTreeIpc({
       return host.call("session.states.preview", { sessionId, stateId });
     },
   );
+
+  handleWithEvent(
+    IPC.invoke.sessionStatesSwitch,
+    async (event, input: unknown = {}) => {
+      const record = input as {
+        sessionId?: unknown;
+        stateId?: unknown;
+        expectedCurrentStateId?: unknown;
+        confirmResourceRestore?: unknown;
+      };
+      const sessionId = requireStateTreeSession(
+        event,
+        stateTreeWindows,
+        record?.sessionId,
+      );
+      const stateId = normalizeStateTreeSessionId(record?.stateId);
+      if (!stateId) throw invalidArgument("stateId is required");
+      const expectedCurrentStateId = normalizeStateTreeSessionId(
+        record?.expectedCurrentStateId,
+      );
+      if (!expectedCurrentStateId) {
+        throw invalidArgument("expectedCurrentStateId is required");
+      }
+      const confirmResourceRestore = record?.confirmResourceRestore === true;
+      const host = getHost();
+      if (!host) throw new Error("host unavailable");
+      try {
+        return await host.call("session.states.switch", {
+          sessionId,
+          stateId,
+          expectedCurrentStateId,
+          confirmResourceRestore,
+        });
+      } catch (error) {
+        if (isNotFound(error)) stateTreeWindows.closeSession(sessionId);
+        throw error;
+      }
+    },
+  );
 }

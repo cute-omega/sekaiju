@@ -167,6 +167,7 @@ export const IPC = {
     sessionTree: "pi-desktop/session/tree",
     sessionStatesList: "pi-desktop/session/states/list",
     sessionStatesPreview: "pi-desktop/session/states/preview",
+    sessionStatesSwitch: "pi-desktop/session/states/switch",
     stateTreeOpen: "pi-desktop/state-tree/open",
     stateTreeGetLanguage: "pi-desktop/state-tree/getLanguage",
     sessionGetScratchPath: "pi-desktop/session/getScratchPath",

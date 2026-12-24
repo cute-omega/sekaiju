@@ -2815,12 +2815,33 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
             .into_iter()
             .filter(|record| compaction_valid_for_records(record, &records))
             .collect();
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
+    publish_transcript_records(
+        db,
         session_id,
         &session_created,
         &records,
+        &texts,
         &compactions,
+    )
+}
+
+/// Publish canonical records to the transcript file and reseat index rows.
+/// Shared by transcript rewrites and transactional state-tree restore so both
+/// paths use the same host-managed rewrite primitives.
+fn publish_transcript_records(
+    db: &Database,
+    session_id: &str,
+    session_created: &str,
+    records: &[MessageRecord],
+    texts: &[Option<String>],
+    compactions: &[CompactionRecord],
+) -> Result<()> {
+    transcripts::write_transcript_with_compactions(
+        db.data_dir(),
+        session_id,
+        session_created,
+        records,
+        compactions,
     )?;
     let conn = db.conn();
     // A rewrite reseats every index row, so the turn each surviving message was
@@ -2851,12 +2872,41 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
             seq as i64,
             owning_turns.get(&record.id).map(String::as_str),
             record,
-            texts[seq].as_deref(),
+            texts.get(seq).and_then(|value| value.as_deref()),
         )?;
     }
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Restore the live transcript and index to one immutable context snapshot.
+/// Used by `session.states.switch`; the snapshot records are written verbatim
+/// and regenerate families the switch drops are archived first.
+pub fn restore_transcript_from_snapshot(
+    db: &Database,
+    session_id: &str,
+    records: &[MessageRecord],
+    compactions: &[CompactionRecord],
+) -> Result<()> {
+    let session_created = session_created_at(db, session_id)?;
+    let before = get_session(db, session_id)?
+        .map(|detail| detail.messages)
+        .unwrap_or_default();
+    let kept: Vec<UiMessage> = records.iter().cloned().map(record_to_ui).collect();
+    crate::session_collaboration::validate_replacement(db, session_id, &kept)?;
+    archive_dropped_live_branches(db, session_id, &before, &kept, &[])?;
+    let texts: Vec<Option<String>> = records.iter().map(record_index_text).collect();
+    publish_transcript_records(
+        db,
+        session_id,
+        &session_created,
+        records,
+        &texts,
+        compactions,
+    )?;
+    let _ = transcripts::remove_inflight(db.data_dir(), session_id);
     Ok(())
 }
 

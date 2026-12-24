@@ -1,0 +1,130 @@
+import type {
+  SessionStateConflict,
+  SessionStateList,
+  SessionStateNode,
+  SessionStateSwitchGuard,
+  SessionStateSwitchResult,
+} from "@pi-desktop/shared";
+
+export type StateSwitchErrorDetails = {
+  errorCode?: string;
+  conflict?: SessionStateConflict;
+};
+
+export type StateSwitchFailure = Error & {
+  code?: string;
+  details?: StateSwitchErrorDetails;
+};
+
+export type StateSwitchOutcome =
+  | { kind: "switched"; result: SessionStateSwitchResult }
+  | { kind: "blocked"; messageKey: string }
+  | { kind: "incomplete" }
+  | { kind: "current" }
+  | { kind: "conflict"; conflict: SessionStateConflict }
+  | { kind: "cursor-changed"; message: string }
+  | { kind: "failed"; message: string }
+  | { kind: "duplicate" };
+
+export type StateSwitchRunner = {
+  isSwitching: () => boolean;
+  attempt: (stateId: string, confirm?: boolean) => Promise<StateSwitchOutcome>;
+};
+
+/** I18n key for the guard that disables switching, or null when allowed. */
+export function stateSwitchGuardMessageKey(
+  guard: SessionStateSwitchGuard | undefined | null,
+): string | null {
+  if (!guard || guard.canSwitch) return null;
+  if (guard.readOnlyReason === "running" || guard.running) {
+    return "stateTree.guardRunning";
+  }
+  if (guard.readOnlyReason === "remote" || guard.remote) {
+    return "stateTree.guardRemote";
+  }
+  return "stateTree.guardReadOnly";
+}
+
+export function isStateSwitchable(
+  node: Pick<SessionStateNode, "id" | "captureStatus">,
+  currentStateId: string | null,
+  guard: SessionStateSwitchGuard | undefined,
+  switching: boolean,
+): boolean {
+  return (
+    !switching &&
+    stateSwitchGuardMessageKey(guard) === null &&
+    node.captureStatus === "complete" &&
+    node.id !== currentStateId
+  );
+}
+
+/**
+ * Guarded switch action shared by double-click, Enter, and the explicit
+ * toolbar button. Validates guards, incomplete targets, and the current cursor
+ * before calling the host, and classifies drift conflicts and cursor races.
+ */
+export function createStateSwitchRunner(deps: {
+  getList: () => SessionStateList | null;
+  perform: (
+    sessionId: string,
+    stateId: string,
+    expectedCurrentStateId: string,
+    confirmResourceRestore: boolean,
+  ) => Promise<SessionStateSwitchResult>;
+  /** Reload the list after a switch or a stale-cursor rejection. */
+  onRefresh?: () => Promise<void> | void;
+}): StateSwitchRunner {
+  let inFlight = false;
+  return {
+    isSwitching: () => inFlight,
+    async attempt(stateId, confirm = false) {
+      if (inFlight) return { kind: "duplicate" };
+      const list = deps.getList();
+      if (!list) return { kind: "failed", message: "state list is not ready" };
+      const guardKey = stateSwitchGuardMessageKey(list.switchGuard);
+      if (guardKey) return { kind: "blocked", messageKey: guardKey };
+      const target = list.states.find((node) => node.id === stateId);
+      if (!target) return { kind: "failed", message: "state not found" };
+      if (target.captureStatus !== "complete") return { kind: "incomplete" };
+      if (target.id === list.currentStateId && !confirm) return { kind: "current" };
+      const expected = list.currentStateId;
+      if (!expected) return { kind: "failed", message: "session has no current state" };
+      inFlight = true;
+      try {
+        const result = await deps.perform(
+          list.sessionId,
+          stateId,
+          expected,
+          confirm === true,
+        );
+        try {
+          await deps.onRefresh?.();
+        } catch {
+          // The switch already succeeded on the host; the event refresh will
+          // retry. Never report a saved restore as failed because of a reload.
+        }
+        return { kind: "switched", result };
+      } catch (error) {
+        const failure = error as Partial<StateSwitchFailure> & { message?: unknown };
+        const code = failure?.code ?? failure?.details?.errorCode;
+        const message =
+          typeof failure?.message === "string" ? failure.message : String(error);
+        if (code === "STATE_CONFLICT" && failure.details?.conflict) {
+          return { kind: "conflict", conflict: failure.details.conflict };
+        }
+        if (code === "STATE_CURRENT_CHANGED") {
+          try {
+            await deps.onRefresh?.();
+          } catch {
+            // Keep the cursor-mismatch outcome; the next refresh retries.
+          }
+          return { kind: "cursor-changed", message };
+        }
+        return { kind: "failed", message };
+      } finally {
+        inFlight = false;
+      }
+    },
+  };
+}

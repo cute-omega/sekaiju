@@ -6,6 +6,9 @@
 
 pub mod context;
 pub mod directory;
+mod restore;
+
+pub use restore::{switch, StateSwitchError, StateSwitchRequest};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -80,6 +83,18 @@ pub struct StateNode {
     pub summary: StateSummary,
 }
 
+/// Switching guards derived from live host state so the isolated state-tree
+/// window can disable switching without touching the main renderer store.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StateSwitchGuard {
+    pub can_switch: bool,
+    pub running: bool,
+    pub remote: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only_reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateList {
@@ -87,6 +102,7 @@ pub struct StateList {
     pub current_state_id: Option<String>,
     pub states: Vec<StateNode>,
     pub truncated: bool,
+    pub switch_guard: StateSwitchGuard,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -552,9 +568,28 @@ async fn capture_node(
 
 /// List immutable states for one session. Returns `None` for an unknown session.
 pub fn list(db: &Database, session_id: &str) -> Result<Option<StateList>> {
-    if !session_exists(db, session_id)? {
+    let Some(summary) = sessions::session_summary(db, session_id)? else {
         return Ok(None);
-    }
+    };
+    let running = sessions::session_has_running_turn(db, session_id)?;
+    let remote = session_id.starts_with("remote:")
+        || summary
+            .project_path
+            .as_deref()
+            .is_some_and(|path| path.starts_with(crate::db::REMOTE_PROJECT_PREFIX));
+    let read_only_reason = if running {
+        Some("running".to_string())
+    } else if remote {
+        Some("remote".to_string())
+    } else {
+        None
+    };
+    let switch_guard = StateSwitchGuard {
+        can_switch: read_only_reason.is_none(),
+        running,
+        remote,
+        read_only_reason,
+    };
     let current_state_id = current_state(db, session_id)?.map(|row| row.id);
     let sql = format!(
         "SELECT {STATE_COLUMNS} FROM session_states
@@ -590,6 +625,7 @@ pub fn list(db: &Database, session_id: &str) -> Result<Option<StateList>> {
         current_state_id,
         states,
         truncated,
+        switch_guard,
     }))
 }
 
@@ -634,8 +670,14 @@ pub fn remove_session_files(data_dir: &Path, session_id: &str, context_ids: &[St
     context::remove_context_files(data_dir, context_ids);
 }
 
-/// Startup recovery: clean only orphan temp files. Published snapshot objects
-/// and repositories are intentionally retained in Phase 1.
+/// Startup recovery: clean orphan temp files and roll any interrupted state
+/// restore journal forward before the host starts serving requests.
+pub async fn recover(state: &Arc<Mutex<AppState>>) {
+    restore::recover(state).await;
+}
+
+/// Startup cleanup for snapshot scratch files (synchronous part).
+/// Published snapshot objects and repositories are intentionally retained.
 pub fn reconcile(data_dir: &Path) {
     directory::clean_temp_files(data_dir);
     let _ = std::fs::create_dir_all(context::objects_dir(data_dir));
