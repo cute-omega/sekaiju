@@ -1,5 +1,10 @@
 # 10. Session, Plan, and Goal State Machine
 
+> **Scope note:** this document describes runtime session/turn lifecycle and
+> Plan/Goal operating-mode transitions. It is not the immutable
+> context-plus-external-resource state tree captured in
+> [23-session-state-tree.md](23-session-state-tree.md).
+
 ## 0. Durable operating mode versus live planning state
 
 Each session persists exactly one operating mode: `agent | plan | goal`. There

@@ -28,3 +28,4 @@
 | [live-voice.md](/zh-CN/spec/03-runtime/live-voice) | 应用托管的实时语音通话 |
 
 - [图片生成与编辑](/zh-CN/spec/03-runtime/21-image-generation)
+- [会话状态树（原始设计记录与差距分析）](/zh-CN/spec/03-runtime/23-session-state-tree)

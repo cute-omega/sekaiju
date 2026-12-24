@@ -4342,6 +4342,11 @@ Conversation overflow                    Composer draft (unsent)
   section covers the in-app reference.
 ## 20C. SessionTreeDialog
 
+> **Scope note:** this dialog is the current regenerate-history tree. It does
+> not implement the original immutable context-plus-external-resource state
+> machine captured in
+> [23-session-state-tree.md](../03-runtime/23-session-state-tree.md).
+
 A modal overlay that reads one session as a tree and acts on a node. The
 transcript is the vertical chain in the left column; every regenerate family
 of a user turn becomes a parallel column under that turn, and checkpoints
