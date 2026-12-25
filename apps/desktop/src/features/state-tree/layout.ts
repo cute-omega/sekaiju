@@ -111,8 +111,23 @@ export type StateTreeViewport = {
   y: number;
 };
 
-export const STATE_TREE_MIN_ZOOM = 0.45;
+export const STATE_TREE_MIN_ZOOM = 0.12;
 export const STATE_TREE_MAX_ZOOM = 1.8;
+
+/** At or below this zoom every node collapses to a dot (macro view). */
+export const STATE_TREE_DOT_ZOOM = 0.4;
+
+/** How one node renders: full card, simplified circle, or macro dot. */
+export type StateTreeNodeDetail = "card" | "circle" | "dot";
+
+/**
+ * Zoomed far out wins over the manual toggle so the tree always degrades to
+ * dots in macro view; otherwise the toggle decides circle vs card.
+ */
+export function stateTreeNodeDetail(zoom: number, simplified: boolean): StateTreeNodeDetail {
+  if (zoom <= STATE_TREE_DOT_ZOOM) return "dot";
+  return simplified ? "circle" : "card";
+}
 
 export function clampStateTreeZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;

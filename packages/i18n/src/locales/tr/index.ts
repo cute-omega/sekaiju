@@ -44,6 +44,7 @@ export const tr = {
     zoomIn: "Yakınlaştır",
     zoomOut: "Uzaklaştır",
     resetView: "Görünümü sıfırla",
+    simplify: "Düğümleri sadeleştir",
     panHint: "Kaydırmak için sürükleyin · yakınlaştırmak için tekerleği kullanın",
     previewLoading: "Durum özeti yükleniyor…",
     previewError: "Bu durum özeti yüklenemedi.",

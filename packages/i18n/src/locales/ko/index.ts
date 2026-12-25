@@ -44,6 +44,7 @@ export const ko = {
     zoomIn: "확대",
     zoomOut: "축소",
     resetView: "보기 초기화",
+    simplify: "노드 단순화",
     panHint: "드래그하여 이동 · 스크롤하여 확대/축소",
     previewLoading: "상태 요약을 불러오는 중…",
     previewError: "이 상태 요약을 불러오지 못했습니다.",

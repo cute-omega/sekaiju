@@ -44,6 +44,7 @@ export const de = {
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",
     "resetView": "Ansicht zurücksetzen",
+    "simplify": "Knoten vereinfachen",
     "panHint": "Zum Verschieben ziehen · zum Zoomen scrollen",
     "previewLoading": "Zustandszusammenfassung wird geladen…",
     "previewError": "Diese Zustandszusammenfassung konnte nicht geladen werden.",

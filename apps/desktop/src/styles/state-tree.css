@@ -247,6 +247,91 @@ html[data-surface="state-tree"] #root {
   flex: none;
 }
 
+/* Simplified node modes: circle (manual toggle) and dot (zoomed far out). */
+.state-tree-node.is-circle,
+.state-tree-node.is-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  overflow: visible;
+  border-radius: 50%;
+}
+
+.state-tree-node.is-circle .state-tree-node-dot,
+.state-tree-node.is-circle .state-tree-node-text,
+.state-tree-node.is-circle .state-tree-node-depth,
+.state-tree-node.is-circle .state-tree-node-warning,
+.state-tree-node.is-dot .state-tree-node-dot,
+.state-tree-node.is-dot .state-tree-node-text,
+.state-tree-node.is-dot .state-tree-node-depth,
+.state-tree-node.is-dot .state-tree-node-warning {
+  display: none;
+}
+
+.state-tree-node.is-circle {
+  width: 30px;
+  height: 30px;
+  border-width: 2px;
+  background: var(--ds-bg-elevated-opaque);
+}
+
+.state-tree-node.is-circle.state-tree-node-context {
+  border-color: var(--ds-text-secondary);
+}
+
+.state-tree-node.is-circle.state-tree-node-resources {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+}
+
+.state-tree-node.is-circle.state-tree-node-root {
+  border-color: var(--ds-accent);
+}
+
+.state-tree-node.is-circle.is-current {
+  box-shadow: 0 0 0 3px var(--ds-accent);
+}
+
+.state-tree-node.is-dot {
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+}
+
+.state-tree-node.is-dot.is-current {
+  box-shadow: none;
+}
+
+.state-tree-node.is-dot::after {
+  content: "";
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+}
+
+.state-tree-node.is-dot.state-tree-node-context::after {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+  border: 1.5px solid var(--ds-text-secondary);
+  box-sizing: border-box;
+}
+
+.state-tree-node.is-dot.is-current::after {
+  box-shadow: 0 0 0 3px var(--ds-accent);
+}
+
+.state-tree-node.is-dot.is-incomplete::after {
+  border: 1.5px dashed var(--ds-text-secondary);
+}
+
 .state-tree-preview {
   position: absolute;
   left: 0;

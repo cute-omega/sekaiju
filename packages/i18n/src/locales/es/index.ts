@@ -44,6 +44,7 @@ export const es = {
     "zoomIn": "Acercar",
     "zoomOut": "Alejar",
     "resetView": "Restablecer vista",
+    "simplify": "Simplificar nodos",
     "panHint": "Arrastra para desplazar · rueda para ampliar",
     "previewLoading": "Cargando resumen del estado…",
     "previewError": "No se pudo cargar este resumen de estado.",

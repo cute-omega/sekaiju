@@ -44,6 +44,7 @@ export const fr = {
     "zoomIn": "Zoom avant",
     "zoomOut": "Zoom arrière",
     "resetView": "Réinitialiser la vue",
+    "simplify": "Simplifier les nœuds",
     "panHint": "Glisser pour déplacer · molette pour zoomer",
     "previewLoading": "Chargement du résumé d’état…",
     "previewError": "Ce résumé d’état n’a pas pu être chargé.",

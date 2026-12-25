@@ -42,6 +42,7 @@ export const en = {
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
     resetView: "Reset view",
+    simplify: "Simplify nodes",
     panHint: "Drag to pan · scroll to zoom",
     previewLoading: "Loading state summary…",
     previewError: "Could not load this state summary.",

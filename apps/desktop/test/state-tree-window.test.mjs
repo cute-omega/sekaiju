@@ -237,6 +237,10 @@ test("state tree UI previews on hover/focus and switches with guards and confirm
   assert.doesNotMatch(stateTreeWindow, /t\("stateTree\.readOnly"\)/);
   assert.match(stateTreeWindow, /onSessionsChanged\(\(\) => void refresh\(\)\)/);
   assert.match(stateTreeWindow, /zoomStateTreeViewport/);
+  assert.match(stateTreeWindow, /stateTreeNodeDetail\(viewport\.zoom, simplified\)/);
+  assert.match(stateTreeWindow, /data-simplify-toggle="true"/);
+  assert.match(stateTreeWindow, /t\("stateTree\.simplify"\)/);
+  assert.match(stateTreeWindow, /aria-pressed=\{simplified\}/);
   assert.match(stateTreeWindow, /panStateTreeViewport/);
   assert.match(stateTreeWindow, /buildStateTreeLayout/);
   assert.match(stateTreeWindow, /t\("stateTree\.openWindow"\)|t\("stateTree\.title"\)/);

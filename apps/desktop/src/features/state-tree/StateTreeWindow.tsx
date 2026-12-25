@@ -24,7 +24,9 @@ import {
   buildStateTreeLayout,
   createStateTreeViewport,
   panStateTreeViewport,
+  stateTreeNodeDetail,
   zoomStateTreeViewport,
+  type StateTreeNodeDetail,
   type StateTreeLayoutNode,
   type StateTreeViewport,
 } from "./layout";
@@ -209,6 +211,8 @@ function StateTreeNodeView({
   onFocus,
   onBlur,
   onRetry,
+  detail,
+  zoom,
 }: {
   node: StateTreeLayoutNode;
   list: SessionStateList;
@@ -217,6 +221,8 @@ function StateTreeNodeView({
   previewEntry: StatePreviewEntry | undefined;
   canSwitch: boolean;
   switchingId: string | null;
+  detail: StateTreeNodeDetail;
+  zoom: number;
   onSelect: (id: string) => void;
   onActivate: (id: string) => void;
   onHover: (id: string | null) => void;
@@ -239,6 +245,7 @@ function StateTreeNodeView({
     <div
       className="state-tree-node-wrap"
       data-state-id={node.id}
+      data-detail={detail}
       style={{
         left: node.x,
         top: node.y,
@@ -258,8 +265,13 @@ function StateTreeNodeView({
         type="button"
         size="sm"
         variant={isSelected ? "primary" : "secondary"}
-        className={`state-tree-node state-tree-node-${node.state.edgeKind} state-tree-node-depth-${node.layer}${isCurrent ? " is-current" : ""}${failure ? " is-incomplete" : ""}`}
+        className={`state-tree-node state-tree-node-${node.state.edgeKind} state-tree-node-depth-${node.layer}${isCurrent ? " is-current" : ""}${failure ? " is-incomplete" : ""}${detail === "card" ? "" : ` is-${detail}`}`}
         aria-pressed={isSelected}
+        aria-label={
+          detail === "card"
+            ? undefined
+            : `${edgeLabel(t, node.state.edgeKind)}${isCurrent ? ` · ${t("stateTree.current")}` : ""}`
+        }
         aria-current={isCurrent ? "true" : undefined}
         aria-describedby={open ? previewId : undefined}
         data-edge-kind={node.state.edgeKind}
@@ -303,11 +315,20 @@ function StateTreeNodeView({
         ) : null}
       </Button>
       {open ? (
-        <StatePreviewCard
-          entry={previewEntry}
-          previewId={previewId}
-          onRetry={() => onRetry(node.id)}
-        />
+        <div
+          className="state-tree-preview-anchor"
+          style={
+            zoom === 1
+              ? undefined
+              : { transform: `scale(${1 / zoom})`, transformOrigin: "top left" }
+          }
+        >
+          <StatePreviewCard
+            entry={previewEntry}
+            previewId={previewId}
+            onRetry={() => onRetry(node.id)}
+          />
+        </div>
       ) : null}
     </div>
   );
@@ -328,6 +349,7 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
     | { status: "error"; message: string }
   >({ status: "loading" });
   const [viewport, setViewport] = useState<StateTreeViewport>(createStateTreeViewport);
+  const [simplified, setSimplified] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -745,6 +767,16 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
               >
                 {t("stateTree.resetView")}
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={simplified ? "primary" : "secondary"}
+                aria-pressed={simplified}
+                data-simplify-toggle="true"
+                onClick={() => setSimplified((current) => !current)}
+              >
+                {t("stateTree.simplify")}
+              </Button>
             </div>
             <Button
               type="button"
@@ -836,6 +868,8 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
                   previewEntry={activePreviewId === node.id ? previewEntry : undefined}
                   canSwitch={!guardBlocked && !busy}
                   switchingId={busy ? (switchingId ?? forkingId ?? "busy") : null}
+                  detail={stateTreeNodeDetail(viewport.zoom, simplified)}
+                  zoom={viewport.zoom}
                   onSelect={setSelectedId}
                   onActivate={(id) => void attemptSwitch(id)}
                   onHover={setHoveredId}

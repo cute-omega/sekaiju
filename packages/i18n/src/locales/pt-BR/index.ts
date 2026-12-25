@@ -44,6 +44,7 @@ export const ptBR = {
     zoomIn: "Ampliar",
     zoomOut: "Reduzir",
     resetView: "Redefinir visualização",
+    simplify: "Simplificar nós",
     panHint: "Arraste para mover · role para ampliar",
     previewLoading: "Carregando resumo do estado…",
     previewError: "Não foi possível carregar este resumo de estado.",

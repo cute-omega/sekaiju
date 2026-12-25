@@ -44,6 +44,7 @@ export const zhTW = {
     zoomIn: "放大",
     zoomOut: "縮小",
     resetView: "重設檢視",
+    simplify: "簡化節點",
     panHint: "拖曳平移 · 滾輪縮放",
     previewLoading: "正在載入狀態摘要…",
     previewError: "無法載入此狀態摘要。",

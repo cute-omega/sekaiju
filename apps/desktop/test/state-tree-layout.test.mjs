@@ -12,6 +12,9 @@ import {
   createStateTreeViewport,
   panStateTreeViewport,
   zoomStateTreeViewport,
+  stateTreeNodeDetail,
+  STATE_TREE_MIN_ZOOM,
+  STATE_TREE_DOT_ZOOM,
 } from "../src/features/state-tree/layout.ts";
 
 function state(id, parentId, edgeKind, resourceDepth) {
@@ -152,7 +155,8 @@ test("an empty session yields an empty layout", () => {
 });
 
 test("zoom clamps and preserves the chosen anchor; pan is additive", () => {
-  assert.equal(clampStateTreeZoom(0.01), 0.45);
+  assert.equal(clampStateTreeZoom(0.01), STATE_TREE_MIN_ZOOM);
+  assert.equal(STATE_TREE_MIN_ZOOM, 0.12);
   assert.equal(clampStateTreeZoom(99), 1.8);
   assert.equal(clampStateTreeZoom(Number.NaN), 1);
 
@@ -165,4 +169,13 @@ test("zoom clamps and preserves the chosen anchor; pan is additive", () => {
   const panned = panStateTreeViewport(zoomed, 12, -7);
   assert.deepEqual(panned, { zoom: 1.8, x: zoomed.x + 12, y: zoomed.y - 7 });
   assert.equal(STATE_TREE_NODE_HEIGHT > 0, true);
+});
+
+test("node detail degrades card -> circle -> dot", () => {
+  assert.equal(stateTreeNodeDetail(1, false), "card");
+  assert.equal(stateTreeNodeDetail(1, true), "circle");
+  assert.equal(stateTreeNodeDetail(STATE_TREE_DOT_ZOOM, true), "dot");
+  assert.equal(stateTreeNodeDetail(STATE_TREE_DOT_ZOOM - 0.01, false), "dot");
+  assert.equal(stateTreeNodeDetail(STATE_TREE_DOT_ZOOM + 0.01, true), "circle");
+  assert.equal(stateTreeNodeDetail(STATE_TREE_MIN_ZOOM, false), "dot");
 });

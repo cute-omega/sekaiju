@@ -44,6 +44,7 @@ export const zhCN = {
     zoomIn: "放大",
     zoomOut: "缩小",
     resetView: "重置视图",
+    simplify: "简化节点",
     panHint: "拖动平移 · 滚轮缩放",
     previewLoading: "正在加载状态摘要…",
     previewError: "无法加载此状态摘要。",
