@@ -1964,6 +1964,7 @@ async fn list_retention_window_caps_rows_but_keeps_head_and_preview() {
         },
         resource: ResourceSummary::default(),
         capture_error: None,
+        origin: None,
     };
     let summary_json = serde_json::to_string(&summary).unwrap();
     {
@@ -2263,6 +2264,7 @@ async fn large_session_list_preview_and_switch_performance() {
         context: capture.summary.clone(),
         resource: ResourceSummary::default(),
         capture_error: None,
+        origin: None,
     };
     let summary_json = serde_json::to_string(&summary).unwrap();
     {
@@ -2395,5 +2397,801 @@ async fn large_session_list_preview_and_switch_performance() {
     assert!(
         switch_elapsed < Duration::from_secs(10),
         "switch took {switch_ms:.2}ms"
+    );
+}
+
+fn session_count(db: &Database) -> i64 {
+    db.conn()
+        .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
+        .unwrap()
+}
+
+fn state_count(db: &Database, session_id: &str) -> i64 {
+    db.conn()
+        .query_row(
+            "SELECT COUNT(*) FROM session_states WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn fork_creates_independent_session_from_state_and_shares_snapshots() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "UPDATE sessions
+                 SET provider_id = 'target-provider', model_id = 'target-model',
+                     mode = 'agent', thinking_level = 'high', permission_mode = 'ask'
+                 WHERE id = ?1",
+                params![session_id],
+            )
+            .unwrap();
+    }
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    fs::write(project.join("README.md"), "two\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    // Change the source session's current model after the target context was
+    // captured; the forked session must follow the captured context config.
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "UPDATE sessions
+                 SET provider_id = 'later-provider', model_id = 'later-model',
+                     thinking_level = 'off'
+                 WHERE id = ?1",
+                params![session_id],
+            )
+            .unwrap();
+    }
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.states.len(), 3);
+    let root_id = listed.states[0].id.clone();
+    let s1_id = listed.states[1].id.clone();
+    let s2_id = listed.current_state_id.clone().unwrap();
+    let s2 = state_row(&state, &session_id, &s2_id).await;
+    let source_transcript = current_messages(&state, &session_id).await;
+    let source_states_before = state_count(&state.lock().await.db, &session_id);
+
+    let result = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(result.session_id, session_id);
+    assert_eq!(result.backup_state_id, None);
+    let new_session_id = result.session_id.clone();
+    let new_root_id = result.state_id.clone();
+
+    let source_now = list(&state, &session_id)
+        .await
+        .current_state_id
+        .clone()
+        .unwrap();
+    let source_messages = current_messages(&state, &session_id).await;
+    let source_count = state_count(&state.lock().await.db, &session_id);
+    assert_eq!(source_now, s2_id, "source head must not move");
+    assert_eq!(source_states_before, source_count);
+    assert_eq!(
+        source_messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        source_transcript
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "two\n"
+    );
+
+    let new_listed = list(&state, &new_session_id).await;
+    assert_eq!(new_listed.states.len(), 1);
+    assert_eq!(
+        new_listed.current_state_id.as_deref(),
+        Some(new_root_id.as_str())
+    );
+    let root_node = &new_listed.states[0];
+    assert_eq!(root_node.id, new_root_id);
+    assert_eq!(root_node.parent_id, None);
+    assert_eq!(root_node.edge_kind, "root");
+    assert_eq!(root_node.resource_depth, 0);
+    assert_eq!(root_node.capture_status, "complete");
+    assert_eq!(root_node.summary.transition_kind, "fork");
+    assert!(!root_node.summary.resource.changed);
+    let origin = root_node
+        .summary
+        .origin
+        .as_ref()
+        .expect("fork root records its origin");
+    assert_eq!(origin.kind, "fork");
+    assert_eq!(origin.session_id, session_id);
+    assert_eq!(origin.state_id, s2_id);
+    let new_root = state_row(&state, &new_session_id, &new_root_id).await;
+    assert_eq!(new_root.context_snapshot_id, s2.context_snapshot_id);
+    assert_eq!(new_root.resource_snapshot_id, s2.resource_snapshot_id);
+    assert_eq!(new_root.resource_tree_hash, s2.resource_tree_hash);
+    assert_eq!(
+        new_root.summary.context.message_count,
+        s2.summary.context.message_count
+    );
+    let new_messages = current_messages(&state, &new_session_id).await;
+    assert_eq!(
+        new_messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+    {
+        let st = state.lock().await;
+        let (project_path, provider, model, mode, thinking, permission): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            String,
+        ) = st
+            .db
+            .conn()
+            .query_row(
+                "SELECT p.path, s.provider_id, s.model_id, s.mode, s.thinking_level, s.permission_mode
+                 FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+                 WHERE s.id = ?1",
+                params![new_session_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        let source_path = sessions::session_summary(&st.db, &session_id)
+            .unwrap()
+            .unwrap()
+            .project_path;
+        assert_eq!(project_path, source_path);
+        assert_eq!(provider.as_deref(), Some("target-provider"));
+        assert_eq!(model.as_deref(), Some("target-model"));
+        assert_eq!(mode, "agent");
+        assert_eq!(thinking, "high");
+        assert_eq!(permission, "ask");
+    }
+
+    // Continuing in the forked session captures normal child states.
+    append_message(
+        &state,
+        &new_session_id,
+        message("u2", "user", "fork question", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &new_session_id).await;
+    let context_child = listed.states.last().unwrap();
+    assert_eq!(
+        context_child.parent_id.as_deref(),
+        Some(new_root_id.as_str())
+    );
+    assert_eq!(context_child.edge_kind, "context");
+    assert_eq!(context_child.resource_depth, 0);
+    fs::write(project.join("README.md"), "fork edit\n").unwrap();
+    append_message(
+        &state,
+        &new_session_id,
+        message("a2", "assistant", "fork answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &new_session_id).await;
+    let resource_child = listed.states.last().unwrap();
+    assert_eq!(
+        resource_child.parent_id.as_deref(),
+        Some(context_child.id.as_str())
+    );
+    assert_eq!(resource_child.edge_kind, "resources");
+    assert_eq!(resource_child.resource_depth, 1);
+
+    // Switching inside the forked session back to its inherited root works
+    // through a shared-object alternate in the fork's own snapshot repo.
+    let current_id = listed.current_state_id.clone().unwrap();
+    let switched = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: new_session_id.clone(),
+            state_id: new_root_id.clone(),
+            expected_current_state_id: current_id,
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched.current_state_id, new_root_id);
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "two\n"
+    );
+    assert_eq!(
+        current_messages(&state, &new_session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+    let _ = root_id;
+    let _ = s1_id;
+}
+
+#[tokio::test]
+async fn fork_rejects_incomplete_running_and_remote_sessions_atomically() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    let before_sessions = session_count(&state.lock().await.db);
+    let before_states = state_count(&state.lock().await.db, &session_id);
+
+    // Incomplete target state.
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "UPDATE session_states SET capture_status = 'incomplete' WHERE id = ?1",
+                params![s1_id],
+            )
+            .unwrap();
+    }
+    let error = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::Incomplete(_)));
+
+    // Running turn guard.
+    let turn = {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "UPDATE session_states SET capture_status = 'complete' WHERE id = ?1",
+                params![s1_id],
+            )
+            .unwrap();
+        sessions::begin_turn(&st.db, &session_id, None, None).unwrap()
+    };
+    let error = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::Busy(_)));
+    {
+        let st = state.lock().await;
+        sessions::end_turn(&st.db, &turn, "aborted", None, None, false).unwrap();
+    }
+
+    // Remote session guard.
+    let remote_data = tempfile::tempdir().unwrap();
+    let remote_data_dir = remote_data.path().join("data");
+    fs::create_dir_all(&remote_data_dir).unwrap();
+    let remote_state = {
+        let mut app = AppState::open(&remote_data_dir).unwrap();
+        app.handshook = true;
+        Arc::new(Mutex::new(app))
+    };
+    let remote_path = format!("{}host:project", crate::db::REMOTE_PROJECT_PREFIX);
+    let remote_session_id = {
+        let st = remote_state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "INSERT INTO projects (path, name, created_at, last_opened_at)
+                 VALUES (?1, 'Remote', 0, 0)",
+                params![remote_path],
+            )
+            .unwrap();
+        let created = sessions::create_session_with_options(
+            &st.db,
+            SessionCreateOptions {
+                title: Some("Remote fork".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        st.db
+            .conn()
+            .execute(
+                "UPDATE sessions SET project_id = (SELECT id FROM projects WHERE path = ?1)
+                 WHERE id = ?2",
+                params![remote_path, created.id],
+            )
+            .unwrap();
+        created.id
+    };
+    append_message(
+        &remote_state,
+        &remote_session_id,
+        message("u1", "user", "remote", Some("complete")),
+        "user",
+    )
+    .await;
+    let remote_list = list(&remote_state, &remote_session_id).await;
+    let remote_target = remote_list.states[0].id.clone();
+    let error = super::fork(
+        &remote_state,
+        StateForkRequest {
+            session_id: remote_session_id.clone(),
+            state_id: remote_target,
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::PermissionDenied(_)));
+
+    // No rejection left partial rows behind.
+    let st = state.lock().await;
+    assert_eq!(session_count(&st.db), before_sessions);
+    assert_eq!(state_count(&st.db, &session_id), before_states);
+    let _ = project;
+}
+
+#[tokio::test]
+async fn fork_conflict_confirmation_backs_up_source_without_moving_its_head() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    fs::write(project.join("README.md"), "two\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    let source_transcript = current_messages(&state, &session_id).await;
+    let before_sessions = session_count(&state.lock().await.db);
+
+    // Target is the older base state while the workspace holds state2 files.
+    let error = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    let StateSwitchError::ResourceConflict(conflict) = error else {
+        panic!("expected conflict, got {error:?}");
+    };
+    assert_eq!(conflict.kind, "resource_drift");
+    assert!(conflict.paths.contains(&"README.md".to_string()));
+    assert_eq!(conflict.changed_paths.modified, vec!["README.md"]);
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "two\n"
+    );
+    assert_eq!(session_count(&state.lock().await.db), before_sessions);
+    assert_eq!(state_count(&state.lock().await.db, &session_id), 3);
+    assert_eq!(
+        list(&state, &session_id).await.current_state_id.as_deref(),
+        Some(s2_id.as_str())
+    );
+
+    let result = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap();
+    let backup_id = result
+        .backup_state_id
+        .clone()
+        .expect("confirmed drift saves a backup state");
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    // Source transcript and head stay untouched; the backup is a child state.
+    let source_messages = current_messages(&state, &session_id).await;
+    assert_eq!(
+        source_messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        source_transcript
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>()
+    );
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.current_state_id.as_deref(), Some(s2_id.as_str()));
+    let backup = listed
+        .states
+        .iter()
+        .find(|node| node.id == backup_id)
+        .expect("backup listed on source");
+    assert_eq!(backup.parent_id.as_deref(), Some(s2_id.as_str()));
+    assert_eq!(backup.edge_kind, "resources");
+    assert_eq!(backup.resource_depth, 2);
+    // The workspace already matches source head s2; the conflict is only
+    // relative to the older target s1, so the backup delta against head is empty.
+    assert!(backup.summary.resource.delta.modified.is_empty());
+    let backup_row = state_row(&state, &session_id, &backup_id).await;
+    assert_eq!(backup_row.resource_tree_hash, conflict.tree_hash);
+    assert_eq!(listed.states.len(), 4);
+
+    let new_listed = list(&state, &result.session_id).await;
+    assert_eq!(new_listed.states.len(), 1);
+    assert_eq!(new_listed.states[0].id, result.state_id);
+    assert_eq!(new_listed.states[0].summary.transition_kind, "fork");
+    assert_eq!(
+        new_listed.states[0]
+            .summary
+            .origin
+            .as_ref()
+            .unwrap()
+            .state_id,
+        s1_id
+    );
+    assert_eq!(
+        current_messages(&state, &result.session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1"]
+    );
+}
+
+#[tokio::test]
+async fn fork_database_failure_leaves_no_partial_session_or_transcript() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    let before_sessions = session_count(&state.lock().await.db);
+    let data_dir = state.lock().await.data_dir.clone();
+    let sessions_dir = data_dir.join("sessions");
+    let files_before: Vec<String> = fs::read_dir(&sessions_dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute_batch(
+                "CREATE TRIGGER fail_fork_root BEFORE INSERT ON session_states
+                 BEGIN SELECT RAISE(ABORT, 'injected fork failure'); END;",
+            )
+            .unwrap();
+    }
+    let error = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id,
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::Internal(_)));
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute_batch("DROP TRIGGER fail_fork_root;")
+            .unwrap();
+        assert_eq!(session_count(&st.db), before_sessions);
+        assert_eq!(state_count(&st.db, &session_id), 2);
+    }
+    assert!(
+        !super::restore::journal_file_path(&data_dir, &session_id)
+            .unwrap()
+            .exists(),
+        "ordinary fork failure must not leave a restart journal"
+    );
+    let files_after: Vec<String> = fs::read_dir(&sessions_dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(files_after, files_before, "partial fork transcript leaked");
+    let _ = project;
+}
+
+#[tokio::test]
+async fn fork_journal_is_rolled_forward_on_startup_recovery() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    let s1 = state_row(&state, &session_id, &s1_id).await;
+    fs::write(project.join("README.md"), "two\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    let s2 = state_row(&state, &session_id, &s2_id).await;
+    let data_dir = state.lock().await.data_dir.clone();
+    let new_session_id = uuid::Uuid::new_v4().to_string();
+    // Simulate a crash after the directory was restored toward the target and
+    // after the journal was written, but before the new session row landed.
+    fs::write(project.join("README.md"), "base\n").unwrap();
+    super::fork::write_fork_journal_for_test(
+        &data_dir,
+        &session_id,
+        &s1_id,
+        &s1.resource_tree_hash,
+        &s1.context_snapshot_id,
+        Some(&s2_id),
+        None,
+        &s2.resource_tree_hash,
+        &new_session_id,
+        "Legacy State switch test (branch)",
+        "directory-restored",
+    )
+    .unwrap();
+    let journal = super::restore::journal_file_path(&data_dir, &session_id).unwrap();
+    assert!(journal.is_file());
+    drop(state);
+
+    let fresh = Arc::new(Mutex::new(AppState::open(&data_dir).unwrap()));
+    super::recover(&fresh).await;
+    assert!(!journal.exists());
+    let listed = list(&fresh, &session_id).await;
+    assert_eq!(listed.current_state_id.as_deref(), Some(s2_id.as_str()));
+    assert_eq!(listed.states.len(), 3, "source head/states untouched");
+    assert_eq!(
+        current_messages(&fresh, &session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+    let new_listed = list(&fresh, &new_session_id).await;
+    assert_eq!(new_listed.states.len(), 1);
+    let root = &new_listed.states[0];
+    assert_eq!(root.edge_kind, "root");
+    assert_eq!(root.summary.transition_kind, "fork");
+    let origin = root.summary.origin.as_ref().expect("origin");
+    assert_eq!(origin.session_id, session_id);
+    assert_eq!(origin.state_id, s1_id);
+    let root_row = state_row(&fresh, &new_session_id, &root.id).await;
+    assert_eq!(root_row.context_snapshot_id, s1.context_snapshot_id);
+    assert_eq!(root_row.resource_snapshot_id, s1.resource_snapshot_id);
+    assert_eq!(root_row.resource_tree_hash, s1.resource_tree_hash);
+    assert_eq!(
+        current_messages(&fresh, &new_session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1"]
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+}
+
+#[tokio::test]
+async fn fork_survives_source_session_deletion_and_startup_gc() {
+    let (_dir, state, source_session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &source_session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    fs::write(project.join("README.md"), "two\n").unwrap();
+    append_message(
+        &state,
+        &source_session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &source_session_id).await;
+    let target_id = listed.current_state_id.clone().unwrap();
+    let target = state_row(&state, &source_session_id, &target_id).await;
+    let data_dir = state.lock().await.data_dir.clone();
+
+    let forked = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: source_session_id.clone(),
+            state_id: target_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    let fork_session_id = forked.session_id;
+    let fork_root_id = forked.state_id;
+
+    // Deleting the source must retain the shared snapshot repository, context
+    // manifest, and resource row that the forked session still references.
+    assert!(sessions::delete_session(&state.lock().await.db, &source_session_id).unwrap());
+    let source_repo = directory::snapshot_repo_dir(&data_dir, &source_session_id).unwrap();
+    assert!(
+        source_repo.join("HEAD").is_file(),
+        "shared source snapshot repo was deleted"
+    );
+    let manifest =
+        context::contexts_dir(&data_dir).join(format!("{}.json", target.context_snapshot_id));
+    assert!(manifest.is_file(), "shared context manifest was deleted");
+    {
+        let st = state.lock().await;
+        let resource_exists: bool = st
+            .db
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_state_resources WHERE id = ?1)",
+                params![target.resource_snapshot_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(resource_exists, "shared resource row was deleted");
+    }
+
+    // Startup GC must preserve the repository and rows reachable through the
+    // fork's state instead of treating the deleted owner as an orphan.
+    drop(state);
+    let fresh = Arc::new(Mutex::new(AppState::open(&data_dir).unwrap()));
+    super::recover(&fresh).await;
+    assert!(source_repo.join("HEAD").is_file());
+    assert!(manifest.is_file());
+    let fork_list = list(&fresh, &fork_session_id).await;
+    assert_eq!(fork_list.states.len(), 1);
+    assert_eq!(
+        fork_list.current_state_id.as_deref(),
+        Some(fork_root_id.as_str())
+    );
+
+    // A fork may itself be forked again from an inherited root; its own
+    // snapshot repo gains the source alternate before verifying objects.
+    let nested = super::fork(
+        &fresh,
+        StateForkRequest {
+            session_id: fork_session_id.clone(),
+            state_id: fork_root_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(nested.session_id, fork_session_id);
+    assert_eq!(
+        current_messages(&fresh, &nested.session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+
+    // Capture a new child state in the fork, then switch back to the inherited
+    // root; the source objects are read through the fork repo's alternate.
+    fs::write(project.join("README.md"), "fork edit\n").unwrap();
+    append_message(
+        &fresh,
+        &fork_session_id,
+        message("u2", "user", "follow up", Some("complete")),
+        "user",
+    )
+    .await;
+    let after_child = list(&fresh, &fork_session_id).await;
+    let child_id = after_child.current_state_id.clone().unwrap();
+    assert_ne!(child_id, fork_root_id);
+    let switched = super::switch(
+        &fresh,
+        StateSwitchRequest {
+            session_id: fork_session_id.clone(),
+            state_id: fork_root_id.clone(),
+            expected_current_state_id: child_id,
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched.current_state_id, fork_root_id);
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "two\n"
+    );
+    assert_eq!(
+        current_messages(&fresh, &fork_session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1", "a1"]
     );
 }

@@ -6,10 +6,12 @@
 
 pub mod context;
 pub mod directory;
+mod fork;
 mod gc;
 mod legacy_import;
 mod restore;
 
+pub use fork::{fork, StateForkRequest};
 pub use legacy_import::ensure_initial_state;
 pub use restore::{switch, StateSwitchError, StateSwitchRequest};
 
@@ -64,6 +66,16 @@ pub struct ResourceSummary {
     pub unmanaged: UnmanagedReport,
 }
 
+/// Where a state came from when a state row is created by an explicit
+/// cross-session operation (currently `fork`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StateOrigin {
+    pub kind: String,
+    pub session_id: String,
+    pub state_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateSummary {
@@ -72,6 +84,8 @@ pub struct StateSummary {
     pub resource: ResourceSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<StateOrigin>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -509,6 +523,7 @@ async fn capture_node(
         context: context_summary,
         resource: resource_summary,
         capture_error,
+        origin: None,
     };
     let summary_json = serde_json::to_string(&summary)?;
     let state_id = Uuid::new_v4().to_string();
@@ -667,11 +682,53 @@ pub fn session_context_ids(db: &Database, session_id: &str) -> Result<Vec<String
     Ok(out)
 }
 
-/// Remove per-session snapshot files after the session row is gone. No other
-/// session's shared context objects are destroyed.
-pub fn remove_session_files(data_dir: &Path, session_id: &str, context_ids: &[String]) {
-    directory::remove_session_repo(data_dir, session_id);
-    context::remove_context_files(data_dir, context_ids);
+/// Remove per-session snapshot files after the session row is gone without
+/// destroying data still reachable from a forked session. Context manifests
+/// are removed only when no remaining state references them, and the snapshot
+/// repository is retained while another session's state still references a
+/// resource row captured by this session.
+pub fn remove_session_files(db: &Database, session_id: &str, context_ids: &[String]) {
+    let data_dir = db.data_dir();
+    let mut unreferenced_contexts = Vec::new();
+    for context_id in context_ids {
+        // On a lookup failure keep the file: startup GC is safer than data loss.
+        let referenced = db
+            .conn()
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM session_states
+                               WHERE context_snapshot_id = ?1)",
+            )
+            .and_then(|mut stmt| stmt.query_row(params![context_id], |row| row.get::<_, bool>(0)))
+            .unwrap_or(true);
+        if !referenced {
+            unreferenced_contexts.push(context_id.clone());
+        }
+    }
+    let repo_referenced = db
+        .conn()
+        .prepare_cached(
+            "SELECT EXISTS(
+               SELECT 1 FROM session_state_resources r
+               WHERE r.session_id = ?1
+                 AND EXISTS(SELECT 1 FROM session_states s
+                            WHERE s.resource_snapshot_id = r.id)
+             )",
+        )
+        .and_then(|mut stmt| stmt.query_row(params![session_id], |row| row.get::<_, bool>(0)))
+        .unwrap_or(true);
+    if !repo_referenced {
+        directory::remove_session_repo(data_dir, session_id);
+    }
+    context::remove_context_files(data_dir, &unreferenced_contexts);
+    if let Err(error) = db.conn().execute(
+        "DELETE FROM session_state_resources
+         WHERE session_id = ?1
+           AND NOT EXISTS(SELECT 1 FROM session_states s
+                          WHERE s.resource_snapshot_id = session_state_resources.id)",
+        params![session_id],
+    ) {
+        tracing::warn!(%session_id, %error, "state resource row cleanup skipped");
+    }
 }
 
 /// Startup recovery: remove unreachable snapshot data and roll any interrupted

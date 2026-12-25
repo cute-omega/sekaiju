@@ -216,6 +216,7 @@ async fn import_legacy_revision_variants(
                 unmanaged: root.summary.resource.unmanaged.clone(),
             },
             capture_error: None,
+            origin: None,
         };
         let summary_json = serde_json::to_string(&summary)?;
         // Keep imported variants after the root in chronological list order.

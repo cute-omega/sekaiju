@@ -3136,6 +3136,42 @@ async fn handle_request(
                 .ok_or_else(|| rpc_err(1007, "state not found", "NOT_FOUND"))?;
             serde_json::to_value(preview).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
         }
+        "session.states.fork" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let state_id = params
+                .get("stateId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "stateId required", "INVALID_PARAMS"))?;
+            let confirm_resource_restore = params
+                .get("confirmResourceRestore")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let result = crate::session_states::fork(
+                &state,
+                crate::session_states::StateForkRequest {
+                    session_id: session_id.to_string(),
+                    state_id: state_id.to_string(),
+                    confirm_resource_restore,
+                },
+            )
+            .await
+            .map_err(state_switch_rpc_err)?;
+            emit_notification(
+                &tx,
+                "session.statesForked",
+                json!({
+                    "sourceSessionId": session_id,
+                    "sessionId": result.session_id,
+                    "stateId": result.state_id,
+                    "backupStateId": result.backup_state_id,
+                }),
+            )
+            .await;
+            serde_json::to_value(&result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+        }
         "session.states.switch" => {
             let session_id = params
                 .get("sessionId")

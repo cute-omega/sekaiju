@@ -255,6 +255,156 @@ fn v24_database_gains_session_state_tables() {
 }
 
 #[test]
+fn v25_to_v26_migration_preserves_messages_and_allows_shared_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pi.sqlite");
+    // Rebuild the v25 shapes of the two tables this migration changes so the
+    // real migration path (global message-id uniqueness and the cascading
+    // resource FK) is exercised instead of no-op detection on a fresh schema.
+    let (_source_session_a, b, resource_before) = {
+        let db = Database::open(&path).unwrap();
+        let a = crate::sessions::create_session(&db, Some("A".into()), None, None, None, None)
+            .unwrap()
+            .id;
+        let b = crate::sessions::create_session(&db, Some("B".into()), None, None, None, None)
+            .unwrap()
+            .id;
+        db.conn()
+            .execute_batch(
+                "DROP TRIGGER messages_ai;
+                 DROP TRIGGER messages_ad;
+                 DROP TRIGGER messages_au;
+                 ALTER TABLE messages RENAME TO messages_current;
+                 CREATE TABLE messages (
+                   mid          INTEGER PRIMARY KEY,
+                   id           TEXT NOT NULL UNIQUE,
+                   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                   turn_id      TEXT REFERENCES turns(id) ON DELETE SET NULL,
+                   seq          INTEGER NOT NULL,
+                   role         TEXT NOT NULL,
+                   tool_name    TEXT,
+                   is_error     INTEGER NOT NULL DEFAULT 0,
+                   text         TEXT,
+                   created_at   INTEGER NOT NULL,
+                   streaming    INTEGER,
+                   UNIQUE (session_id, seq)
+                 );
+                 INSERT INTO messages
+                   (mid, id, session_id, turn_id, seq, role, tool_name, is_error,
+                    text, created_at, streaming)
+                 SELECT mid, id, session_id, turn_id, seq, role, tool_name, is_error,
+                        text, created_at, streaming
+                 FROM messages_current;
+                 DROP TABLE messages_current;
+                 CREATE TRIGGER messages_ai AFTER INSERT ON messages WHEN new.text IS NOT NULL
+                   BEGIN INSERT INTO messages_fts(rowid, text) VALUES (new.mid, new.text); END;
+                 CREATE TRIGGER messages_ad AFTER DELETE ON messages WHEN old.text IS NOT NULL
+                   BEGIN INSERT INTO messages_fts(messages_fts, rowid, text)
+                         VALUES ('delete', old.mid, old.text); END;
+                 CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages
+                   BEGIN
+                     INSERT INTO messages_fts(messages_fts, rowid, text)
+                       SELECT 'delete', old.mid, old.text WHERE old.text IS NOT NULL;
+                     INSERT INTO messages_fts(rowid, text)
+                       SELECT new.mid, new.text WHERE new.text IS NOT NULL;
+                   END;
+                 INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+                 ALTER TABLE session_state_resources RENAME TO resources_current;
+                 CREATE TABLE session_state_resources (
+                   id              TEXT PRIMARY KEY,
+                   session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                   provider        TEXT NOT NULL,
+                   root_key        TEXT NOT NULL,
+                   commit_hash     TEXT NOT NULL,
+                   tree_hash       TEXT NOT NULL,
+                   created_at      INTEGER NOT NULL
+                 );
+                 INSERT INTO session_state_resources
+                   (id, session_id, provider, root_key, commit_hash, tree_hash, created_at)
+                 SELECT id, session_id, provider, root_key, commit_hash, tree_hash, created_at
+                 FROM resources_current;
+                 DROP TABLE resources_current;",
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO messages (id, session_id, seq, role, text, created_at)
+                 VALUES ('shared-message', ?1, 0, 'user', 'needle alpha', 5)",
+                params![a],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO session_state_resources
+                    (id, session_id, provider, root_key, commit_hash, tree_hash, created_at)
+                 VALUES ('resource-1', ?1, 'directory-git', '/repo', 'commit', 'tree', 1)",
+                params![a],
+            )
+            .unwrap();
+        db.conn().pragma_update(None, "user_version", 25).unwrap();
+        (a, b, "resource-1")
+    };
+    let db = Database::open(&path).unwrap();
+    assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
+    assert!(migration_backup_path(&path, 25).exists());
+    let preserved: (i64, String) = db
+        .conn()
+        .query_row(
+            "SELECT mid, text FROM messages WHERE id = 'shared-message'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(preserved.1, "needle alpha");
+    let fts_hits: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'needle'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_hits, 1);
+    let resource_preserved: String = db
+        .conn()
+        .query_row(
+            "SELECT provider FROM session_state_resources WHERE id = ?1",
+            params![resource_before],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(resource_preserved, "directory-git");
+    let resource_fk_count: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_foreign_key_list('session_state_resources')
+             WHERE \"table\" = 'sessions'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(resource_fk_count, 0);
+    // The migration drops the global unique constraint on message ids so a
+    // forked session can index the same immutable message identity.
+    db.conn()
+        .execute(
+            "INSERT INTO messages (id, session_id, seq, role, text, created_at)
+             VALUES ('shared-message', ?1, 1, 'user', 'needle beta', 6)",
+            params![b],
+        )
+        .unwrap();
+    let count: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE id = 'shared-message'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[test]
 fn v24_to_v25_migration_preserves_data_and_reopen_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");

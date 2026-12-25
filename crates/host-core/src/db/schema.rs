@@ -183,7 +183,9 @@ CREATE INDEX idx_notifications_unread
 
 CREATE TABLE messages (
   mid          INTEGER PRIMARY KEY,
-  id           TEXT NOT NULL UNIQUE,
+  -- Message ids are immutable snapshot identities; a forked session shares
+  -- them with its source, so uniqueness is per session rather than global.
+  id           TEXT NOT NULL,
   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   turn_id      TEXT REFERENCES turns(id) ON DELETE SET NULL,
   seq          INTEGER NOT NULL,
@@ -193,6 +195,7 @@ CREATE TABLE messages (
   text         TEXT,
   created_at   INTEGER NOT NULL,
   streaming    INTEGER,
+  UNIQUE (session_id, id),
   UNIQUE (session_id, seq)
 );
 

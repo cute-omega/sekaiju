@@ -291,6 +291,135 @@ async fn legacy_session_first_list_and_switch_trigger_lazy_root_import() {
 }
 
 #[tokio::test]
+async fn session_states_fork_creates_independent_session_and_emits_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let project = dir.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("README.md"), "hello\n").unwrap();
+    let mut app_state = AppState::open(&data_dir).unwrap();
+    app_state.handshook = true;
+    let state = Arc::new(Mutex::new(app_state));
+    let tx = || mpsc::unbounded_channel().0;
+
+    let created = handle_request(
+        state.clone(),
+        "session.create",
+        json!({
+            "title": "Fork source",
+            "projectPath": project.to_string_lossy(),
+        }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let source_id = created["session"]["id"].as_str().unwrap().to_string();
+    handle_request(
+        state.clone(),
+        "session.appendMessage",
+        json!({ "sessionId": source_id, "message": message("u1", "user", "first") }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    fs::write(project.join("README.md"), "two\n").unwrap();
+    handle_request(
+        state.clone(),
+        "session.appendMessage",
+        json!({ "sessionId": source_id, "message": message("a1", "assistant", "answer") }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let listed = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": source_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let target_id = listed["currentStateId"].as_str().unwrap().to_string();
+    let source_states_before = listed["states"].as_array().unwrap().len();
+
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let forked = handle_request(
+        state.clone(),
+        "session.states.fork",
+        json!({ "sessionId": source_id, "stateId": target_id }),
+        event_tx,
+    )
+    .await
+    .unwrap();
+    let new_session_id = forked["sessionId"].as_str().unwrap().to_string();
+    let new_root_id = forked["stateId"].as_str().unwrap().to_string();
+    assert_ne!(new_session_id, source_id);
+    assert!(forked.get("backupStateId").is_none());
+
+    let event_line = event_rx.try_recv().expect("fork host event emitted");
+    let event: Value = serde_json::from_str(&event_line).unwrap();
+    assert_eq!(event["method"], json!("session.statesForked"));
+    assert_eq!(event["params"]["sessionId"], json!(new_session_id));
+    assert_eq!(event["params"]["sourceSessionId"], json!(source_id));
+    assert_eq!(event["params"]["stateId"], json!(new_root_id));
+
+    let new_listed = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": new_session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(new_listed["states"].as_array().unwrap().len(), 1);
+    assert_eq!(new_listed["states"][0]["id"], json!(new_root_id));
+    assert_eq!(new_listed["states"][0]["edgeKind"], json!("root"));
+    assert_eq!(
+        new_listed["states"][0]["summary"]["transitionKind"],
+        json!("fork")
+    );
+    assert_eq!(
+        new_listed["states"][0]["summary"]["origin"],
+        json!({
+            "kind": "fork",
+            "sessionId": source_id,
+            "stateId": target_id,
+        })
+    );
+    let new_detail = handle_request(
+        state.clone(),
+        "session.get",
+        json!({ "id": new_session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        new_detail["session"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+    let source_after = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": source_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        source_after["states"].as_array().unwrap().len(),
+        source_states_before
+    );
+    assert_eq!(source_after["currentStateId"], json!(target_id));
+}
+
+#[tokio::test]
 async fn session_states_switch_reports_conflict_and_emits_host_event() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");

@@ -360,6 +360,12 @@ export type SessionStateSummary = {
   context: SessionStateContextSummary;
   resource: SessionStateResourceSummary;
   captureError?: string;
+  /** Present when a state row was created by deriving a fork from another session state. */
+  origin?: {
+    kind: "fork";
+    sessionId: string;
+    stateId: string;
+  };
 };
 
 export type SessionStateNode = {
@@ -403,6 +409,14 @@ export type SessionStateSwitchResult = {
   currentStateId: string;
   stateId: string;
   restoredPaths: SessionStateResourceDelta;
+  backupStateId?: string;
+};
+
+/** Result of `session.states.fork`: new session id and its root state id. */
+export type SessionStateForkResult = {
+  sessionId: string;
+  stateId: string;
+  /** Source-session backup state saved when drift was explicitly confirmed. */
   backupStateId?: string;
 };
 

@@ -128,30 +128,45 @@ fn gc_orphan_repos(data_dir: &Path, live_sessions: &HashSet<String>) {
 
 type SessionCommits = HashMap<String, HashSet<String>>;
 
-fn load_retention_state(db: &Database) -> Result<(HashSet<String>, SessionCommits)> {
+fn load_retention_state(
+    db: &Database,
+) -> Result<(HashSet<String>, HashSet<String>, SessionCommits)> {
     let mut sessions_stmt = db.conn().prepare_cached("SELECT id FROM sessions")?;
     let live_sessions: HashSet<String> = sessions_stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .collect();
+    // A fork's states can reference resource rows captured by another session,
+    // and the fork repository reaches those objects through an alternate. Keep
+    // the owner's repository and its snapshot refs for as long as any state
+    // still references those rows.
     let mut commits_stmt = db.conn().prepare_cached(
-        "SELECT session_id, commit_hash FROM session_state_resources
-         WHERE commit_hash != ''",
+        "SELECT r.session_id, r.commit_hash
+         FROM session_state_resources r
+         WHERE EXISTS(SELECT 1 FROM session_states s
+                      WHERE s.resource_snapshot_id = r.id)",
     )?;
     let mut commits: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut owner_sessions: HashSet<String> = HashSet::new();
     for row in commits_stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })? {
-        let (session_id, commit_hash) = row?;
-        commits.entry(session_id).or_default().insert(commit_hash);
+        let (owner_session_id, commit_hash) = row?;
+        owner_sessions.insert(owner_session_id.clone());
+        if !commit_hash.is_empty() {
+            commits
+                .entry(owner_session_id)
+                .or_default()
+                .insert(commit_hash);
+        }
     }
-    Ok((live_sessions, commits))
+    Ok((live_sessions, owner_sessions, commits))
 }
 
 async fn gc_snapshot_refs(
     data_dir: &Path,
-    live_sessions: &HashSet<String>,
+    repositories: &HashSet<String>,
     commits: &HashMap<String, HashSet<String>>,
 ) {
     let git = GitRunner::default();
@@ -159,7 +174,7 @@ async fn gc_snapshot_refs(
         tracing::warn!("git unavailable; skipping state snapshot repository GC");
         return;
     }
-    for session_id in live_sessions {
+    for session_id in repositories {
         let Ok(repo) = directory::snapshot_repo_dir(data_dir, session_id) else {
             continue;
         };
@@ -211,7 +226,7 @@ async fn gc_snapshot_refs(
 /// Collect unreachable state snapshot data at startup. Failures are logged and
 /// never block host startup or delete reachable state.
 pub(super) async fn collect_garbage(state: &Arc<Mutex<AppState>>) {
-    let (data_dir, live_sessions, commits) = {
+    let (data_dir, live_sessions, owner_sessions, commits) = {
         let st = state.lock().await;
         let data_dir = st.data_dir.clone();
         directory::clean_temp_files(&data_dir);
@@ -229,17 +244,19 @@ pub(super) async fn collect_garbage(state: &Arc<Mutex<AppState>>) {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "orphan state resource GC skipped"),
         }
-        let (live_sessions, commits) = match load_retention_state(&st.db) {
+        let (live_sessions, owner_sessions, commits) = match load_retention_state(&st.db) {
             Ok(loaded) => loaded,
             Err(error) => {
                 tracing::warn!(%error, "state retention query failed; skipping repository GC");
                 return;
             }
         };
-        (data_dir, live_sessions, commits)
+        (data_dir, live_sessions, owner_sessions, commits)
     };
-    gc_orphan_repos(&data_dir, &live_sessions);
-    gc_snapshot_refs(&data_dir, &live_sessions, &commits).await;
+    let mut protected_repos = live_sessions;
+    protected_repos.extend(owner_sessions);
+    gc_orphan_repos(&data_dir, &protected_repos);
+    gc_snapshot_refs(&data_dir, &protected_repos, &commits).await;
 }
 
 #[cfg(test)]

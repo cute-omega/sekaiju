@@ -1,9 +1,10 @@
 use super::{create_migration_backup, Connection, Context, Path, Result};
 use rusqlite::Transaction;
 
-/// Immutable session state tree index (归元千树 Phase 1, spec 23 §2.2).
-/// Shared verbatim by the fresh schema and the v24 -> v25 migration.
-pub(crate) const SESSION_STATES_DDL: &str = r#"
+/// v25 index DDL. Historically `session_state_resources` cascaded with its
+/// creating session; v26 removes that FK because forks share immutable
+/// resource snapshots with their source.
+const SESSION_STATES_V25_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS session_states (
   id                    TEXT PRIMARY KEY,
   session_id            TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -38,8 +39,49 @@ CREATE TABLE IF NOT EXISTS session_state_heads (
 );
 "#;
 
+/// Current (v26) state-tree schema shared by fresh databases. Resource rows
+/// remember the session that captured them for repository naming, but they are
+/// not cascaded on session deletion: a forked session can still reference the
+/// source snapshot and startup GC removes rows only once unreachable.
+pub(crate) const SESSION_STATES_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS session_states (
+  id                    TEXT PRIMARY KEY,
+  session_id            TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  parent_state_id       TEXT REFERENCES session_states(id) ON DELETE CASCADE,
+  edge_kind             TEXT NOT NULL, -- root | context | resources
+  resource_depth        INTEGER NOT NULL,
+  context_snapshot_id   TEXT NOT NULL,
+  resource_snapshot_id  TEXT NOT NULL,
+  resource_tree_hash    TEXT NOT NULL,
+  capture_status        TEXT NOT NULL, -- complete | incomplete
+  transition_kind       TEXT,
+  summary_json          TEXT NOT NULL,
+  created_at            INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_states_session_created
+  ON session_states(session_id, created_at, id);
+
+CREATE TABLE IF NOT EXISTS session_state_resources (
+  id              TEXT PRIMARY KEY,
+  session_id      TEXT NOT NULL,
+  provider        TEXT NOT NULL,
+  root_key        TEXT NOT NULL,
+  commit_hash     TEXT NOT NULL,
+  tree_hash       TEXT NOT NULL,
+  created_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_state_resources_session
+  ON session_state_resources(session_id);
+
+CREATE TABLE IF NOT EXISTS session_state_heads (
+  session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  current_state_id TEXT NOT NULL REFERENCES session_states(id) ON DELETE CASCADE,
+  updated_at       INTEGER NOT NULL
+);
+"#;
+
 fn migrate_v24_to_v25_tx(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(SESSION_STATES_DDL)?;
+    tx.execute_batch(SESSION_STATES_V25_DDL)?;
     tx.pragma_update(None, "user_version", 25i64)?;
     Ok(())
 }

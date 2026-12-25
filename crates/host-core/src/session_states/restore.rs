@@ -30,9 +30,9 @@ use crate::session_worktrees::git::GitRunner;
 use crate::sessions;
 use crate::state::AppState;
 
-const JOURNAL_PREPARED: &str = "prepared";
-const JOURNAL_DIRECTORY_RESTORED: &str = "directory-restored";
-const JOURNAL_TRANSCRIPT_RESTORED: &str = "transcript-restored";
+pub(super) const JOURNAL_PREPARED: &str = "prepared";
+pub(super) const JOURNAL_DIRECTORY_RESTORED: &str = "directory-restored";
+pub(super) const JOURNAL_TRANSCRIPT_RESTORED: &str = "transcript-restored";
 const DEFAULT_TRANSITION_KIND: &str = "switch-branch";
 
 #[derive(Debug, Clone)]
@@ -86,7 +86,7 @@ pub enum StateSwitchError {
 
 const GIT_FAILURE_CODES: &[&str] = &["GIT_UNAVAILABLE", "GIT_TIMEOUT", "GIT_VERSION_UNSUPPORTED"];
 
-fn classify_git_failure(error: &anyhow::Error) -> Option<StateSwitchError> {
+pub(super) fn classify_git_failure(error: &anyhow::Error) -> Option<StateSwitchError> {
     let message = error.to_string();
     GIT_FAILURE_CODES
         .iter()
@@ -97,7 +97,7 @@ fn classify_git_failure(error: &anyhow::Error) -> Option<StateSwitchError> {
         })
 }
 
-fn git_or_internal(context: &str, error: anyhow::Error) -> StateSwitchError {
+pub(super) fn git_or_internal(context: &str, error: anyhow::Error) -> StateSwitchError {
     classify_git_failure(&error)
         .unwrap_or_else(|| StateSwitchError::Internal(anyhow!("{context}: {error}")))
 }
@@ -108,19 +108,29 @@ impl From<anyhow::Error> for StateSwitchError {
     }
 }
 
+fn default_journal_kind() -> String {
+    "switch".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RestoreJournal {
-    session_id: String,
-    target_state_id: String,
-    target_tree_hash: String,
-    target_context_snapshot_id: String,
-    previous_state_id: Option<String>,
-    backup_state_id: Option<String>,
-    from_tree_hash: String,
-    phase: String,
-    started_at: i64,
-    updated_at: i64,
+pub(super) struct RestoreJournal {
+    pub(super) session_id: String,
+    pub(super) target_state_id: String,
+    pub(super) target_tree_hash: String,
+    pub(super) target_context_snapshot_id: String,
+    pub(super) previous_state_id: Option<String>,
+    pub(super) backup_state_id: Option<String>,
+    pub(super) from_tree_hash: String,
+    pub(super) phase: String,
+    pub(super) started_at: i64,
+    pub(super) updated_at: i64,
+    #[serde(default = "default_journal_kind")]
+    pub(super) kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) new_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) new_session_title: Option<String>,
 }
 
 fn restore_dir(data_dir: &Path) -> PathBuf {
@@ -134,7 +144,7 @@ fn journal_path(data_dir: &Path, session_id: &str) -> Result<PathBuf> {
     Ok(restore_dir(data_dir).join(format!("{session_id}.json")))
 }
 
-fn write_journal(data_dir: &Path, journal: &RestoreJournal) -> Result<()> {
+pub(super) fn write_journal(data_dir: &Path, journal: &RestoreJournal) -> Result<()> {
     let path = journal_path(data_dir, &journal.session_id)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -158,7 +168,7 @@ fn write_journal(data_dir: &Path, journal: &RestoreJournal) -> Result<()> {
     Ok(())
 }
 
-fn remove_journal(data_dir: &Path, session_id: &str) -> Result<()> {
+pub(super) fn remove_journal(data_dir: &Path, session_id: &str) -> Result<()> {
     let path = journal_path(data_dir, session_id)?;
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -167,13 +177,17 @@ fn remove_journal(data_dir: &Path, session_id: &str) -> Result<()> {
     }
 }
 
-fn update_journal(data_dir: &Path, journal: &mut RestoreJournal, phase: &str) -> Result<()> {
+pub(super) fn update_journal(
+    data_dir: &Path,
+    journal: &mut RestoreJournal,
+    phase: &str,
+) -> Result<()> {
     journal.phase = phase.to_string();
     journal.updated_at = now_ms();
     write_journal(data_dir, journal)
 }
 
-fn validate_request_id(value: &str, label: &str) -> Result<(), StateSwitchError> {
+pub(super) fn validate_request_id(value: &str, label: &str) -> Result<(), StateSwitchError> {
     if value.trim().is_empty()
         || value.len() > 512
         || value
@@ -185,7 +199,7 @@ fn validate_request_id(value: &str, label: &str) -> Result<(), StateSwitchError>
     Ok(())
 }
 
-fn drift_conflict(
+pub(super) fn drift_conflict(
     delta: ResourceDelta,
     actual_tree_hash: String,
     expected_tree_hash: String,
@@ -210,18 +224,19 @@ fn drift_conflict(
     }
 }
 
-struct TargetRow {
-    state: StateRow,
-    resource_provider: String,
-    resource_root_key: String,
-    resource_commit: String,
-    resource_tree: String,
-    resource_unmanaged: directory::UnmanagedReport,
+pub(super) struct TargetRow {
+    pub(super) state: StateRow,
+    pub(super) resource_provider: String,
+    pub(super) resource_root_key: String,
+    pub(super) resource_commit: String,
+    pub(super) resource_tree: String,
+    pub(super) resource_unmanaged: directory::UnmanagedReport,
+    pub(super) owner_session_id: String,
 }
 
-fn load_target_resource(
+pub(super) fn load_target_resource(
     db: &Database,
-    session_id: &str,
+    _session_id: &str,
     state: StateRow,
 ) -> Result<TargetRow, StateSwitchError> {
     if state.capture_status != "complete" {
@@ -237,23 +252,24 @@ fn load_target_resource(
     let row = db
         .conn()
         .prepare_cached(
-            "SELECT provider, root_key, commit_hash, tree_hash
+            "SELECT session_id, provider, root_key, commit_hash, tree_hash
              FROM session_state_resources
-             WHERE id = ?1 AND session_id = ?2",
+             WHERE id = ?1",
         )
         .and_then(|mut stmt| {
-            stmt.query_row(params![state.resource_snapshot_id, session_id], |row| {
+            stmt.query_row(params![state.resource_snapshot_id], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             })
             .optional()
         })
         .map_err(|error| StateSwitchError::Internal(error.into()))?;
-    let Some((provider, root_key, commit_hash, tree_hash)) = row else {
+    let Some((owner_session_id, provider, root_key, commit_hash, tree_hash)) = row else {
         return Err(StateSwitchError::Incomplete(
             "target state resource snapshot is missing".to_string(),
         ));
@@ -276,10 +292,11 @@ fn load_target_resource(
         resource_commit: commit_hash,
         resource_tree: tree_hash,
         resource_unmanaged: unmanaged,
+        owner_session_id,
     })
 }
 
-async fn verify_target_objects(
+pub(super) async fn verify_target_objects(
     git: &GitRunner,
     git_dir: &Path,
     target: &TargetRow,
@@ -310,13 +327,14 @@ async fn verify_target_objects(
     Ok(())
 }
 
-async fn create_backup_state(
+pub(super) async fn create_backup_state(
     state: &Arc<Mutex<AppState>>,
     session_id: &str,
     head: &StateRow,
     snapshot: DirectorySnapshot,
     delta: ResourceDelta,
     actual_tree_hash: &str,
+    advance_head: bool,
 ) -> Result<String, StateSwitchError> {
     let resource_id = Uuid::new_v4().to_string();
     let backup_id = Uuid::new_v4().to_string();
@@ -333,6 +351,7 @@ async fn create_backup_state(
             unmanaged: snapshot.unmanaged.clone(),
         },
         capture_error: None,
+        origin: None,
     };
     let summary_json = serde_json::to_string(&summary).map_err(|error| {
         StateSwitchError::Internal(anyhow!("serialize backup state summary: {error}"))
@@ -380,18 +399,20 @@ async fn create_backup_state(
         ],
     )
     .map_err(|error| StateSwitchError::Internal(error.into()))?;
-    let updated = tx
-        .execute(
-            "UPDATE session_state_heads
-             SET current_state_id = ?2, updated_at = ?3
-             WHERE session_id = ?1 AND current_state_id = ?4",
-            params![session_id, backup_id, now, head.id],
-        )
-        .map_err(|error| StateSwitchError::Internal(error.into()))?;
-    if updated != 1 {
-        return Err(StateSwitchError::Internal(anyhow!(
-            "session state head changed while saving the drift backup"
-        )));
+    if advance_head {
+        let updated = tx
+            .execute(
+                "UPDATE session_state_heads
+                 SET current_state_id = ?2, updated_at = ?3
+                 WHERE session_id = ?1 AND current_state_id = ?4",
+                params![session_id, backup_id, now, head.id],
+            )
+            .map_err(|error| StateSwitchError::Internal(error.into()))?;
+        if updated != 1 {
+            return Err(StateSwitchError::Internal(anyhow!(
+                "session state head changed while saving the drift backup"
+            )));
+        }
     }
     tx.commit()
         .map_err(|error| StateSwitchError::Internal(error.into()))?;
@@ -573,6 +594,11 @@ pub async fn switch(
     directory::ensure_snapshot_git(&git)
         .await
         .map_err(|error| git_or_internal("git unavailable", error))?;
+    if target.owner_session_id != session_id {
+        directory::ensure_shared_objects(&git, &data_dir, &session_id, &target.owner_session_id)
+            .await
+            .map_err(|error| git_or_internal("link shared snapshot objects", error))?;
+    }
     verify_target_objects(&git, &git_dir, &target).await?;
 
     let actual_tree = directory::current_tree_hash(
@@ -640,6 +666,7 @@ pub async fn switch(
             snapshot,
             delta.clone(),
             &actual_tree,
+            true,
         )
         .await?;
         backup_state_id = Some(backup_id.clone());
@@ -659,6 +686,9 @@ pub async fn switch(
         phase: JOURNAL_PREPARED.to_string(),
         started_at: now,
         updated_at: now,
+        kind: "switch".to_string(),
+        new_session_id: None,
+        new_session_title: None,
     };
     write_journal(&data_dir, &journal).map_err(StateSwitchError::Internal)?;
 
@@ -720,6 +750,13 @@ pub async fn switch(
 }
 
 async fn recover_one(state: &Arc<Mutex<AppState>>, journal: &RestoreJournal) -> Result<()> {
+    if journal.kind == "fork" {
+        return super::fork::recover_fork_journal(state, journal).await;
+    }
+    recover_switch_one(state, journal).await
+}
+
+async fn recover_switch_one(state: &Arc<Mutex<AppState>>, journal: &RestoreJournal) -> Result<()> {
     let session_id = journal.session_id.clone();
     let data_dir = {
         let st = state.lock().await;
@@ -772,6 +809,10 @@ async fn recover_one(state: &Arc<Mutex<AppState>>, journal: &RestoreJournal) -> 
     let loaded_context = context::load_context(&data_dir, &target.state.context_snapshot_id)?;
     let git = GitRunner::default();
     let git_dir = directory::snapshot_repo_dir(&data_dir, &session_id)?;
+    if target.owner_session_id != session_id {
+        directory::ensure_shared_objects(&git, &data_dir, &session_id, &target.owner_session_id)
+            .await?;
+    }
     verify_target_objects(&git, &git_dir, &target)
         .await
         .map_err(|error| anyhow!("verify target snapshot objects: {error:?}"))?;
@@ -895,6 +936,9 @@ pub(crate) fn write_journal_for_test(
         phase: phase.to_string(),
         started_at: now,
         updated_at: now,
+        kind: "switch".to_string(),
+        new_session_id: None,
+        new_session_title: None,
     };
     write_journal(data_dir, &journal)
 }

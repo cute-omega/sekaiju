@@ -643,6 +643,46 @@ pub async fn snapshot_directory(
     })
 }
 
+/// Make an inherited immutable snapshot visible in a forked session's
+/// host-owned git repository without copying objects or commits: add the
+/// owning session's `objects` directory as a relative alternate. The relative
+/// spelling keeps the link valid if the data directory moves.
+pub async fn ensure_shared_objects(
+    git: &GitRunner,
+    data_dir: &Path,
+    session_id: &str,
+    owner_session_id: &str,
+) -> Result<()> {
+    if session_id == owner_session_id {
+        return Ok(());
+    }
+    let target_repo = snapshot_repo_dir(data_dir, session_id)?;
+    let owner_repo = snapshot_repo_dir(data_dir, owner_session_id)?;
+    if !owner_repo.join("objects").is_dir() {
+        return Err(anyhow!(
+            "shared state snapshot repository {owner_session_id} is missing"
+        ));
+    }
+    ensure_repo(git, &target_repo).await?;
+    let alternates = target_repo.join("objects").join("info").join("alternates");
+    if let Some(parent) = alternates.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let relative = format!("../../{owner_session_id}.git/objects");
+    let existing = fs::read_to_string(&alternates).unwrap_or_default();
+    if existing.lines().any(|line| line.trim() == relative) {
+        return Ok(());
+    }
+    let mut next = existing;
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next.push_str(&relative);
+    next.push('\n');
+    fs::write(&alternates, next)?;
+    Ok(())
+}
+
 /// Compute the managed directory's current git tree hash without creating a
 /// commit or updating any host/snapshot ref. Drift detection compares this
 /// hash with the current head state's `resource_tree_hash`.
