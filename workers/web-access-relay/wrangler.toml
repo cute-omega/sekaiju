@@ -1,0 +1,13 @@
+name = "pi-desktop-web-access-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-26"
+
+# One Durable Object instance owns all rooms, keyed by the `room` query
+# parameter, so POST /pair can resolve a one-time pairing code to its room.
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "RelayDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayDurableObject"]

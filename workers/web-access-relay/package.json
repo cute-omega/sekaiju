@@ -1,0 +1,10 @@
+{
+  "name": "@pi-desktop/web-access-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync-static": "node scripts/sync-static.mjs",
+    "check:static": "node scripts/sync-static.mjs --check"
+  }
+}
