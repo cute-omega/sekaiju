@@ -27,6 +27,10 @@ pub fn init_repo(path: &Path) -> PathBuf {
     git_cmd(path, &["config", "user.name", "PI Test"]);
     git_cmd(path, &["config", "user.email", "pi-test@example.invalid"]);
     git_cmd(path, &["config", "commit.gpgsign", "false"]);
+    // Line endings are part of what these tests compare; never let a developer's
+    // global core.autocrlf=true rewrite checked-out files to CRLF.
+    git_cmd(path, &["config", "core.autocrlf", "false"]);
+    git_cmd(path, &["config", "core.eol", "lf"]);
     std::fs::write(path.join("README.md"), "init\n").unwrap();
     git_cmd(path, &["add", "README.md"]);
     git_cmd(path, &["commit", "-q", "-m", "init"]);
