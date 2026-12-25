@@ -280,6 +280,9 @@ function buildApi() {
       setEnvironment: async (providerId, entries) => {
         await call("stateResources.setEnvironment", [providerId, entries]);
       },
+      getEnvironment: async (providerId) => {
+        return call("stateResources.getEnvironment", [providerId]);
+      },
     },
     ui: {
       openPanel: (options) => call("ui.openPanel", [options]),
@@ -338,6 +341,7 @@ function buildApi() {
               name: tool.name,
               description: tool.description,
               risk: tool.risk,
+              planSafeActions: tool.planSafeActions,
               schema: tool.schema,
             },
           ]);

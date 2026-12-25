@@ -83,7 +83,7 @@ type BridgeHandler = (
   pluginId: string,
   channel: string,
   payload?: Record<string, unknown>,
-  context?: { droppedPath?: string },
+  context?: { droppedPath?: string; sessionId?: string },
 ) => Promise<unknown>;
 
 /** Reports an egress attempt a panel was not allowed to make. */
@@ -189,6 +189,11 @@ export class PluginPanelHost {
    * plugin's detached panel window.
    */
   private senderResolvers: Array<(senderId: number) => string | null> = [];
+  /**
+   * Other hosts can bind a session to their web contents (docked views).
+   * Panel bridge calls get that session id as context for session-scoped APIs.
+   */
+  private sessionResolvers: Array<(senderId: number) => string | null> = [];
   /** Observer for failures of the fire-and-forget legacy sync bridge. */
   private onBridgeError?: (pluginId: string, channel: string, error: unknown) => void;
   /**
@@ -222,6 +227,19 @@ export class PluginPanelHost {
     this.senderResolvers.push(resolve);
   }
 
+  /** Lets another host supply the session bound to its web contents. */
+  addSessionResolver(resolve: (senderId: number) => string | null): void {
+    this.sessionResolvers.push(resolve);
+  }
+
+  private sessionIdForSender(senderId: number): string | null {
+    for (const resolve of this.sessionResolvers) {
+      const sessionId = resolve(senderId);
+      if (sessionId) return sessionId;
+    }
+    return null;
+  }
+
   private ensureHandlers(): void {
     if (this.handlerReady) return;
     this.handlerReady = true;
@@ -248,7 +266,15 @@ export class PluginPanelHost {
           channel === "fs.registerDropped"
             ? this.consumeDroppedPath(event.sender.id, payload?.path)
             : undefined;
-        return this.bridge(pluginId, channel, payload, droppedPath ? { droppedPath } : undefined);
+        const sessionId = this.sessionIdForSender(event.sender.id) ?? undefined;
+        const context =
+          droppedPath || sessionId
+            ? {
+                ...(droppedPath ? { droppedPath } : {}),
+                ...(sessionId ? { sessionId } : {}),
+              }
+            : undefined;
+        return this.bridge(pluginId, channel, payload, context);
       },
     );
 

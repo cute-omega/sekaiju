@@ -213,6 +213,7 @@ export function registerPluginUiIpc({
         htmlPath,
         netDomains: loaded.manifest.net?.domains?.map((domain) => String(domain)),
         netAnyHost: loaded.permissions.has("net.anyHost"),
+        ...(!isBrowserView && sessionId ? { sessionId } : {}),
         // The browser view owns an address bar and its own history, so its
         // location keeps going through `browserHost`; every other contributed
         // view receives the opener's subject untouched (D320 follow-up).

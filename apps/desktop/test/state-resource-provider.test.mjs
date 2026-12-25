@@ -162,6 +162,107 @@ test("provider registration must match the manifest's declared capability callba
   await assert.rejects(runtime.loadFromPath(join(temp, "plugin")), /callbacks must match declared capabilities/);
 });
 
+test("plugin runtime forwards stateResources.getEnvironment filtered and sorted for the active session", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "pi-state-resource-env-get-"));
+  const calls = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    stateResources: {
+      getEnvironment: async (input) => {
+        calls.push(input);
+        return {
+          sessionId: input.sessionId,
+          providers: [
+            {
+              providerKey: "plugin:other.plugin:env",
+              pluginId: "other.plugin",
+              providerId: "env",
+              entries: [{ name: "ZED", value: null }],
+            },
+            {
+              providerKey: "plugin:demo.provider:notes",
+              pluginId: "demo.provider",
+              providerId: "notes",
+              entries: [
+                { name: "BETA", value: null },
+                { name: "ALPHA", value: "one" },
+              ],
+            },
+            {
+              providerKey: "plugin:demo.provider:other",
+              pluginId: "demo.provider",
+              providerId: "other",
+              entries: [{ name: "ALPHA", value: "two" }],
+            },
+          ],
+        };
+      },
+    },
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+    await rm(temp, { recursive: true, force: true });
+  });
+  await writeProviderPlugin(join(temp, "plugin"), {
+    register: `module.exports = {
+      async onLoad() {
+        await pi.stateResources.registerProvider({
+          id: "notes",
+          capture: async () => {
+            const all = await pi.stateResources.getEnvironment();
+            const mine = await pi.stateResources.getEnvironment("notes");
+            let missingCode = "";
+            try {
+              await pi.stateResources.getEnvironment("other");
+            } catch (error) {
+              missingCode = String(error?.code ?? "");
+            }
+            return {
+              managed: true,
+              changed: false,
+              snapshotRef: "notes-ref-1",
+              unmanaged: { note: JSON.stringify({ all, mine, missingCode }) },
+            };
+          },
+          diff: async () => ({ managed: true, changed: false, snapshotRef: "notes-ref-1" }),
+          restore: async () => ({ managed: true, changed: false, snapshotRef: "notes-ref-1" }),
+        });
+      },
+    };`,
+  });
+  await runtime.loadFromPath(join(temp, "plugin"));
+  const result = await runtime.invokeStateResourceProvider({
+    pluginId: "demo.provider",
+    providerId: "notes",
+    operation: "capture",
+    timeoutMs: 2_000,
+    input: {
+      operation: "capture",
+      sessionId: "session-9",
+      pluginId: "demo.provider",
+      providerId: "notes",
+      rootKey: "C:/work/app",
+      workspacePath: "C:/work/app",
+      storageDir: join(temp, "provider-store"),
+      environment: [],
+    },
+  });
+  const parsed = JSON.parse(result.unmanaged.note);
+  assert.equal(parsed.missingCode, "PLUGIN_INVALID");
+  assert.deepEqual(parsed.mine, [
+    { providerId: "notes", name: "ALPHA", value: "one" },
+    { providerId: "notes", name: "BETA", value: null },
+  ]);
+  assert.deepEqual(parsed.all, [
+    { providerId: "env", name: "ZED", value: null },
+    { providerId: "notes", name: "ALPHA", value: "one" },
+    { providerId: "notes", name: "BETA", value: null },
+    { providerId: "other", name: "ALPHA", value: "two" },
+  ]);
+  assert.deepEqual(calls, [{ sessionId: "session-9" }, { sessionId: "session-9" }]);
+});
+
 test("plugin runtime forwards stateResources.setEnvironment with the active callback session", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "pi-state-resource-env-"));
   const calls = [];

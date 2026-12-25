@@ -363,6 +363,12 @@ export function createPluginServices({
         }
         return getHost()!.call("stateResources.setEnvironment", input);
       },
+      getEnvironment: async (input) => {
+        if (!getHost()) {
+          throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
+        }
+        return getHost()!.call("stateResources.getEnvironment", input);
+      },
     },
     session: {
       list: (pluginId, input) => callPluginSessionHost("plugin.session.list", pluginId, input),
@@ -609,6 +615,7 @@ export function createPluginServices({
     });
   });
   pluginPanels.addSenderResolver((senderId) => pluginViews.pluginIdForSender(senderId));
+  pluginPanels.addSessionResolver((senderId) => pluginViews.sessionIdForSender(senderId));
   const browserHost = new BrowserHost({
     createPane: (onState, onOpenUrl) => new BrowserPane(onState, onOpenUrl),
     onOpenUrl: (url, sessionId) => {

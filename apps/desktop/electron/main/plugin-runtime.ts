@@ -69,6 +69,7 @@ import {
   type PluginServiceContrib,
   type PluginSettingContrib,
   type PluginStateResourceEnvironmentEntry,
+  type PluginStateResourceEnvironmentViewEntry,
   type PluginComposerTransformInput,
   type PluginSkillContrib,
   type PluginThemeVariableContrib,
@@ -252,6 +253,8 @@ export type PluginPanelRequest = {
 export type PluginPanelBridgeContext = {
   /** Absolute path recorded by the panel preload for a real drop gesture. */
   droppedPath?: string;
+  /** Session bound to a docked work-panel view, for session-scoped APIs. */
+  sessionId?: string;
 };
 
 /** Transport to one plugin host process (ADR 0008). */
@@ -473,7 +476,7 @@ export type PluginHostServices = {
     console: (limit?: number) => unknown;
     cdp: (method: string, params?: unknown) => Promise<unknown>;
   };
-  /** Session environment overlay writes forwarded to host-core (`state.resourceProvider`). */
+  /** Session environment overlay reads/writes forwarded to host-core (`state.resourceProvider`). */
   stateResources?: {
     setEnvironment: (input: {
       sessionId: string;
@@ -481,6 +484,7 @@ export type PluginHostServices = {
       providerId: string;
       entries: PluginStateResourceEnvironmentEntry[];
     }) => Promise<unknown>;
+    getEnvironment: (input: { sessionId: string }) => Promise<unknown>;
   };
   onPluginUnload?: (pluginId: string) => void;
   listModels?: () => Promise<PluginModelInfo[]>;
@@ -611,6 +615,7 @@ const HOST_API_ALLOWLIST = new Set([
   "stateResources.registerProvider",
   "stateResources.unregisterProvider",
   "stateResources.setEnvironment",
+  "stateResources.getEnvironment",
 ]);
 
 /** Load must finish (module eval + onLoad) inside this budget. */
@@ -802,6 +807,8 @@ type LoadedPlugin = {
   dropGrants: Map<string, { fullPath: string; requestPath: string }>;
   /** Registered state resource providers declared by this plugin's manifest. */
   stateResourceProviders: Map<string, { capabilities: string[] }>;
+  /** Last session that invoked this plugin, for session-scoped commands. */
+  lastSessionId?: string;
   child?: PluginProcessHandle;
   pending: Map<string, PendingCall>;
   nextCallId: number;
@@ -1582,6 +1589,7 @@ export class PluginRuntime {
     const timestamp = Date.now();
     const sessionId =
       typeof input.input?.sessionId === "string" ? input.input.sessionId.trim() : "";
+    if (sessionId) loaded.lastSessionId = sessionId;
     const invocation = this.toolInvocations.begin(loaded, {
       pluginId: input.pluginId,
       sessionId,
@@ -1623,6 +1631,153 @@ export class PluginRuntime {
     } finally {
       this.toolInvocations.finish(invocation);
     }
+  }
+
+  private rememberStateResourceSession(loaded: LoadedPlugin, sessionId: string): void {
+    const id = sessionId.trim();
+    if (id) loaded.lastSessionId = id;
+  }
+
+  private resolveStateResourceSession(
+    loaded: LoadedPlugin,
+    override?: string,
+  ): string {
+    const explicit = typeof override === "string" ? override.trim() : "";
+    if (explicit) return explicit;
+    const current = this.toolInvocations.current(loaded)?.sessionId.trim() ?? "";
+    if (current) return current;
+    return loaded.lastSessionId?.trim() ?? "";
+  }
+
+  private requireStateResourceProvider(loaded: LoadedPlugin, raw: unknown): string {
+    const providerId = typeof raw === "string" ? raw.trim() : "";
+    const contribution = (loaded.manifest.contributes?.stateResourceProviders ?? []).find(
+      (item) => item.id === providerId,
+    );
+    if (!contribution || !loaded.stateResourceProviders.has(providerId)) {
+      throw apiError(
+        "PLUGIN_INVALID",
+        `state resource provider is not declared or registered: ${providerId || "(empty)"}`,
+      );
+    }
+    return providerId;
+  }
+
+  private normalizeStateResourceEnvironmentEntries(
+    rawEntries: unknown,
+  ): PluginStateResourceEnvironmentEntry[] {
+    if (!Array.isArray(rawEntries)) {
+      throw apiError("PLUGIN_INVALID", "environment entries must be an array");
+    }
+    return rawEntries.map((entry, index) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw apiError("PLUGIN_INVALID", `environment entry ${index} must be an object`);
+      }
+      const { name, value } = entry as { name?: unknown; value?: unknown };
+      if (typeof name !== "string") {
+        throw apiError("PLUGIN_INVALID", `environment entry ${index} name must be a string`);
+      }
+      if (value !== null && typeof value !== "string") {
+        throw apiError("PLUGIN_INVALID", `environment entry ${index} value must be a string or null`);
+      }
+      return { name, value };
+    });
+  }
+
+  private async stateResourceGetEnvironment(
+    loaded: LoadedPlugin,
+    rawProviderId: unknown,
+    sessionOverride?: string,
+  ): Promise<PluginStateResourceEnvironmentViewEntry[]> {
+    this.assertPermission(loaded, "state.resourceProvider");
+    let providerKey: string | undefined;
+    const hasFilter =
+      rawProviderId !== undefined && rawProviderId !== null && rawProviderId !== "";
+    if (hasFilter) {
+      if (typeof rawProviderId !== "string") {
+        throw apiError("PLUGIN_INVALID", "state resource provider id must be a string");
+      }
+      const providerId = this.requireStateResourceProvider(loaded, rawProviderId);
+      providerKey = `plugin:${loaded.manifest.id}:${providerId}`;
+    }
+    const sessionId = this.resolveStateResourceSession(loaded, sessionOverride);
+    if (!sessionId) {
+      throw apiError(
+        "PLUGIN_INVALID",
+        "stateResources.getEnvironment requires an active session context",
+      );
+    }
+    this.rememberStateResourceSession(loaded, sessionId);
+    if (!this.services.stateResources?.getEnvironment) {
+      throw apiError("UNSUPPORTED", "host api not available: stateResources.getEnvironment");
+    }
+    const response = (await this.services.stateResources.getEnvironment({ sessionId })) as {
+      providers?: Array<{
+        providerKey?: unknown;
+        providerId?: unknown;
+        entries?: Array<{ name?: unknown; value?: unknown }>;
+      }>;
+    } | null;
+    const entries: PluginStateResourceEnvironmentViewEntry[] = [];
+    for (const provider of Array.isArray(response?.providers) ? response.providers : []) {
+      if (providerKey && provider?.providerKey !== providerKey) continue;
+      const providerId = typeof provider?.providerId === "string" ? provider.providerId : "";
+      if (!providerId) continue;
+      for (const entry of Array.isArray(provider?.entries) ? provider.entries : []) {
+        if (!entry || typeof entry.name !== "string") continue;
+        entries.push({
+          providerId,
+          name: entry.name,
+          value: typeof entry.value === "string" ? entry.value : null,
+        });
+      }
+    }
+    entries.sort((left, right) => {
+      if (left.providerId !== right.providerId) {
+        return left.providerId < right.providerId ? -1 : 1;
+      }
+      if (left.name === right.name) return 0;
+      return left.name < right.name ? -1 : 1;
+    });
+    return entries;
+  }
+
+  private async stateResourceSetEnvironment(
+    loaded: LoadedPlugin,
+    rawProviderId: unknown,
+    rawEntries: unknown,
+    sessionOverride?: string,
+  ): Promise<unknown> {
+    this.assertPermission(loaded, "state.resourceProvider");
+    const providerId = this.requireStateResourceProvider(loaded, rawProviderId);
+    const entries = this.normalizeStateResourceEnvironmentEntries(rawEntries);
+    const sessionId = this.resolveStateResourceSession(loaded, sessionOverride);
+    if (!sessionId) {
+      throw apiError(
+        "PLUGIN_INVALID",
+        "stateResources.setEnvironment requires an active session context",
+      );
+    }
+    this.rememberStateResourceSession(loaded, sessionId);
+    if (!this.services.stateResources?.setEnvironment) {
+      throw apiError("UNSUPPORTED", "host api not available: stateResources.setEnvironment");
+    }
+    const result = await this.services.stateResources.setEnvironment({
+      sessionId,
+      pluginId: loaded.manifest.id,
+      providerId,
+      entries,
+    });
+    this.services.audit?.({
+      pluginId: loaded.manifest.id,
+      api: "stateResources.setEnvironment",
+      ok: true,
+      providerId,
+      sessionId,
+      count: entries.length,
+      ts: Date.now(),
+    });
+    return result ?? { ok: true };
   }
 
   private notifyStateResourceProvidersChanged(): void {
@@ -2618,6 +2773,15 @@ export class PluginRuntime {
         return { ok: true };
       case "workspace.get":
         return api.workspace.get();
+      case "stateResources.getEnvironment":
+        return this.stateResourceGetEnvironment(loaded, payload?.providerId, context?.sessionId);
+      case "stateResources.setEnvironment":
+        return this.stateResourceSetEnvironment(
+          loaded,
+          payload?.providerId,
+          payload?.entries,
+          context?.sessionId,
+        );
       case "models.list":
         this.assertPermission(loaded, "models.list");
         return this.dispatchHostCall(loaded, "models.list", []);
@@ -3028,6 +3192,7 @@ export class PluginRuntime {
               turnId: ctx?.turnId,
               signal: ctx?.signal,
             });
+            if (sessionId.trim()) target.lastSessionId = sessionId.trim();
             try {
               return await this.sendToChild(
                   target,
@@ -3114,61 +3279,10 @@ export class PluginRuntime {
         return { ok: true };
       }
       case "stateResources.setEnvironment": {
-        this.assertPermission(loaded, "state.resourceProvider");
-        const providerId = typeof args[0] === "string" ? args[0].trim() : "";
-        const contribution = (loaded.manifest.contributes?.stateResourceProviders ?? []).find(
-          (item) => item.id === providerId,
-        );
-        if (!contribution || !loaded.stateResourceProviders.has(providerId)) {
-          throw apiError(
-            "PLUGIN_INVALID",
-            `state resource provider is not declared or registered: ${providerId || "(empty)"}`,
-          );
-        }
-        const rawEntries = args[1];
-        if (!Array.isArray(rawEntries)) {
-          throw apiError("PLUGIN_INVALID", "environment entries must be an array");
-        }
-        const entries: PluginStateResourceEnvironmentEntry[] = rawEntries.map((entry, index) => {
-          if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-            throw apiError("PLUGIN_INVALID", `environment entry ${index} must be an object`);
-          }
-          const { name, value } = entry as { name?: unknown; value?: unknown };
-          if (typeof name !== "string") {
-            throw apiError("PLUGIN_INVALID", `environment entry ${index} name must be a string`);
-          }
-          if (value !== null && typeof value !== "string") {
-            throw apiError("PLUGIN_INVALID", `environment entry ${index} value must be a string or null`);
-          }
-          return { name, value };
-        });
-        const invocation = this.toolInvocations.current(loaded);
-        const sessionId = invocation?.sessionId.trim() ?? "";
-        if (!sessionId) {
-          throw apiError(
-            "PLUGIN_INVALID",
-            "stateResources.setEnvironment requires an active session context",
-          );
-        }
-        if (!this.services.stateResources?.setEnvironment) {
-          throw apiError("UNSUPPORTED", "host api not available: stateResources.setEnvironment");
-        }
-        const result = await this.services.stateResources.setEnvironment({
-          sessionId,
-          pluginId,
-          providerId,
-          entries,
-        });
-        this.services.audit?.({
-          pluginId,
-          api: "stateResources.setEnvironment",
-          ok: true,
-          providerId,
-          sessionId,
-          count: entries.length,
-          ts: Date.now(),
-        });
-        return result ?? { ok: true };
+        return this.stateResourceSetEnvironment(loaded, args[0], args[1]);
+      }
+      case "stateResources.getEnvironment": {
+        return this.stateResourceGetEnvironment(loaded, args[0]);
       }
       case "speech.registerAdapter": {
         this.assertPermission(loaded, "speech.adapter.register");

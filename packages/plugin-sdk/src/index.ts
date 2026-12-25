@@ -1155,6 +1155,13 @@ export type PluginStateResourceEnvironmentEntry = {
   value: string | null;
 };
 
+/** One overlay row returned by `pi.stateResources.getEnvironment`. */
+export type PluginStateResourceEnvironmentViewEntry = {
+  providerId: string;
+  name: string;
+  value: string | null;
+};
+
 /** Required result shape returned by every state resource provider callback. */
 export type PluginStateResourceResult = {
   managed: boolean;
@@ -1248,6 +1255,14 @@ export type PluginHostApi = {
       providerId: string,
       entries: PluginStateResourceEnvironmentEntry[],
     ) => Promise<void>;
+    /**
+     * Read the active session's overlay entries, sorted by providerId then
+     * name. When `providerId` is supplied it must be a declared, registered
+     * provider of this plugin and only that provider's entries are returned.
+     */
+    getEnvironment: (
+      providerId?: string,
+    ) => Promise<PluginStateResourceEnvironmentViewEntry[]>;
   };
   ui: {
     openPanel: (opts?: { title?: string }) => Promise<void>;

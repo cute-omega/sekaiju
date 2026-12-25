@@ -99,7 +99,11 @@ const PERMISSION_API_HINTS: Record<string, string[]> = {
     "keyboard.listGlobalShortcuts",
   ],
   "net.websocket": ["net.websocket.connect", "net.websocket.send", "net.websocket.close"],
-  "state.resourceProvider": ["stateResources.registerProvider"],
+  "state.resourceProvider": [
+    "stateResources.registerProvider",
+    "stateResources.setEnvironment",
+    "stateResources.getEnvironment",
+  ],
   "shell.openExternal": ["shell.openExternal"],
   "browser.cdp": [
     "browser.navigate",

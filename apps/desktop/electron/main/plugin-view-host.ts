@@ -63,6 +63,12 @@ export type PluginViewOpenRequest = {
   /** The install-time `net.anyHost` grant, passed through to the egress policy. */
   netAnyHost?: boolean;
   /**
+   * Session active when the opener requested this view. Session-scoped panel
+   * bridge calls (for example state resource environment overlays) receive it
+   * as context; the view itself never sees host state beyond the bridge.
+   */
+  sessionId?: string;
+  /**
    * What this view should show, when the opener knows (D320 follow-up).
    *
    * A work-panel view is opened either from the tool launcher, which has no
@@ -87,6 +93,8 @@ type LiveView = {
   htmlPath: string;
   /** Monotonic counter; lowest value is the least recently shown. */
   usedAt: number;
+  /** Session bound to this view, if the opener had one. */
+  sessionId: string | null;
   /**
    * What this view should show, or null when nothing specific was requested.
    * The page reads it from its own URL, so this is also the value a later
@@ -118,6 +126,8 @@ export class PluginViewHost {
    * still belongs to its own plugin.
    */
   private senders = new PanelSenders();
+  /** Session binding per live view web contents, for session-scoped bridge calls. */
+  private senderSessions = new Map<number, string>();
 
   constructor(onBlockedRequest?: PluginPanelBlockedRequest) {
     this.onBlockedRequest = onBlockedRequest;
@@ -207,6 +217,11 @@ export class PluginViewHost {
     return this.senders.pluginFor(senderId);
   }
 
+  /** Session bound to a live view page, so panel bridge calls stay session-scoped. */
+  sessionIdForSender(senderId: number): string | null {
+    return this.senderSessions.get(senderId) ?? null;
+  }
+
   /**
    * Create the view if needed and mark it as the most recently used. Nothing is
    * attached here: the renderer follows with `setBounds` / `setVisible` once it
@@ -220,9 +235,17 @@ export class PluginViewHost {
   open(request: PluginViewOpenRequest): void {
     const key = pluginViewKey(request.pluginId, request.viewId);
     const location = normalizeLocation(request.location);
+    const sessionId =
+      typeof request.sessionId === "string" && request.sessionId.trim()
+        ? request.sessionId.trim()
+        : null;
     const existing = this.views.get(key);
     if (existing) {
       existing.usedAt = ++this.clock;
+      if (sessionId) {
+        existing.sessionId = sessionId;
+        this.senderSessions.set(existing.view.webContents.id, sessionId);
+      }
       this.deliverLocation(existing, location);
       return;
     }
@@ -233,6 +256,7 @@ export class PluginViewHost {
       view,
       htmlPath: request.htmlPath,
       usedAt: ++this.clock,
+      sessionId,
       location,
       loaded: false,
     };
@@ -242,7 +266,11 @@ export class PluginViewHost {
     // gone — never when the host merely drops the cached surface around it.
     const senderId = view.webContents.id;
     this.senders.register(senderId, request.pluginId);
-    view.webContents.once("destroyed", () => this.senders.release(senderId));
+    if (sessionId) this.senderSessions.set(senderId, sessionId);
+    view.webContents.once("destroyed", () => {
+      this.senders.release(senderId);
+      this.senderSessions.delete(senderId);
+    });
     view.webContents.once("did-finish-load", () => {
       entry.loaded = true;
     });
