@@ -1,13 +1,27 @@
 import { contextBridge, ipcRenderer } from "electron";
-import {
-  IPC,
-  type Result,
-  type SessionStateList,
-  type SessionStatePreview,
-  type SessionStateSwitchResult,
+import type {
+  Result,
+  SessionStateList,
+  SessionStatePreview,
+  SessionStateSwitchResult,
 } from "@pi-desktop/shared";
 
 const LOCALE_ARGUMENT_PREFIX = "--pi-desktop-locale=";
+
+/**
+ * Channel names are duplicated here on purpose. A sandboxed preload may not
+ * `require` anything but `electron`, so every preload entry must bundle
+ * standalone; importing the shared protocol module would make Rollup emit a
+ * chunk shared with the main-window preload and break this window's preload.
+ * `state-tree-window.test.mjs` pins these literals to the shared protocol.
+ */
+const CHANNELS = {
+  list: "pi-desktop/session/states/list",
+  preview: "pi-desktop/session/states/preview",
+  switch: "pi-desktop/session/states/switch",
+  getLanguage: "pi-desktop/state-tree/getLanguage",
+  sessionsChanged: "pi-desktop/session/event/changed",
+} as const;
 
 function readOsLocale(): string | undefined {
   return process.argv
@@ -15,48 +29,49 @@ function readOsLocale(): string | undefined {
     ?.slice(LOCALE_ARGUMENT_PREFIX.length);
 }
 
-async function call<T>(channel: string, payload: unknown): Promise<T> {
-  const result = (await ipcRenderer.invoke(channel, payload)) as Result<T>;
-  if (!result?.ok) {
-    const error = result?.error;
-    throw Object.assign(new Error(error?.message ?? "state tree request failed"), {
-      code: error?.code,
-      details: error?.details,
-    });
-  }
-  return result.data;
-}
-
 /**
  * Minimal preload for the separate 归元千树 window. It deliberately exposes
- * only the three read-only state-tree operations and the language read; no
- * generic invoke/channels or app-store/plugin bridge is reachable here.
+ * only the three state-tree operations and the language read; no generic
+ * invoke/channels or app-store/plugin bridge is reachable here.
+ *
+ * The three operations return the main-process `Result` envelope as-is
+ * instead of throwing: Electron flattens errors thrown across the context
+ * bridge into a plain Error (no `code`, no `details`), and the switch dialog
+ * needs the conflict payload. The renderer unwraps the envelope in
+ * `src/lib/state-tree-bridge.ts`.
  */
 const api = {
   list: (sessionId: string) =>
-    call<SessionStateList>(IPC.invoke.sessionStatesList, { sessionId }),
+    ipcRenderer.invoke(CHANNELS.list, { sessionId }) as Promise<Result<SessionStateList>>,
   preview: (sessionId: string, stateId: string) =>
-    call<SessionStatePreview>(IPC.invoke.sessionStatesPreview, { sessionId, stateId }),
+    ipcRenderer.invoke(CHANNELS.preview, {
+      sessionId,
+      stateId,
+    }) as Promise<Result<SessionStatePreview>>,
   switch: (
     sessionId: string,
     stateId: string,
     expectedCurrentStateId: string,
     confirmResourceRestore = false,
   ) =>
-    call<SessionStateSwitchResult>(IPC.invoke.sessionStatesSwitch, {
+    ipcRenderer.invoke(CHANNELS.switch, {
       sessionId,
       stateId,
       expectedCurrentStateId,
       confirmResourceRestore: confirmResourceRestore === true,
-    }),
+    }) as Promise<Result<SessionStateSwitchResult>>,
   getLanguage: async (): Promise<string> => {
-    const result = await call<{ language?: string }>(IPC.invoke.stateTreeGetLanguage, {});
-    return typeof result?.language === "string" ? result.language : "auto";
+    const result = (await ipcRenderer.invoke(CHANNELS.getLanguage, {})) as Result<{
+      language?: string;
+    }>;
+    return result?.ok && typeof result.data?.language === "string"
+      ? result.data.language
+      : "auto";
   },
   onSessionsChanged: (listener: () => void) => {
     const wrapped = () => listener();
-    ipcRenderer.on(IPC.event.sessionsChanged, wrapped);
-    return () => ipcRenderer.removeListener(IPC.event.sessionsChanged, wrapped);
+    ipcRenderer.on(CHANNELS.sessionsChanged, wrapped);
+    return () => ipcRenderer.removeListener(CHANNELS.sessionsChanged, wrapped);
   },
   platform: process.platform,
   locale: readOsLocale(),

@@ -33,6 +33,7 @@ const [
   apiSource,
   hostRuntime,
   transcriptSlice,
+  stateTreeBridgeSource,
 ] = await Promise.all([
   read("../electron/main/index.ts"),
   read("../electron/main/ipc/register.ts"),
@@ -51,6 +52,7 @@ const [
   read("../src/lib/api.ts"),
   read("../electron/main/runtime/host.ts"),
   read("../src/stores/slices/transcript-slice.ts"),
+  read("../src/lib/state-tree-bridge.ts"),
 ]);
 
 test("state tree session ids and navigation targets are validated", () => {
@@ -137,10 +139,28 @@ test("state tree IPC is restricted to the main opener and the bound state-tree w
   assert.doesNotMatch(preload, /exposeInMainWorld\("piDesktop"/);
   assert.doesNotMatch(preload, /contextBridge\.exposeInMainWorld\([^)]*invoke/);
   assert.doesNotMatch(preload, /IPC\.invoke\.sessionDelete|IPC\.invoke\.settingsSet/);
-  assert.match(preload, /IPC\.invoke\.sessionStatesList/);
-  assert.match(preload, /IPC\.invoke\.sessionStatesPreview/);
-  assert.match(preload, /IPC\.invoke\.sessionStatesSwitch/);
-  assert.match(preload, /details: error\?\.details/);
+  // A sandboxed preload cannot require local chunks, so this entry must not
+  // share runtime code with the main preload; its channels are literals that
+  // are pinned to the shared protocol values here.
+  assert.doesNotMatch(preload, /\bIPC\./);
+  assert.doesNotMatch(preload, /"@pi-desktop\/shared\/protocol"/);
+  const preloadChannels = [...preload.matchAll(/"pi-desktop\/[^"]+"/g)].map((match) => match[0]);
+  for (const literal of [
+    '"pi-desktop/session/states/list"',
+    '"pi-desktop/session/states/preview"',
+    '"pi-desktop/session/states/switch"',
+    '"pi-desktop/state-tree/getLanguage"',
+    '"pi-desktop/session/event/changed"',
+  ]) {
+    assert.ok(preloadChannels.includes(literal), "preload channel missing: " + literal);
+    assert.ok(protocol.includes(literal), "preload channel is not a shared protocol value: " + literal);
+  }
+  // Errors thrown across the context bridge lose `code`/`details`, so the
+  // preload returns the Result envelope and the renderer unwraps it.
+  assert.doesNotMatch(preload, /details: error\?\.details/);
+  assert.match(preload, /Promise<Result<SessionStateList>>/);
+  assert.match(stateTreeBridgeSource, /unwrapStateTreeResult/);
+  assert.match(stateTreeBridgeSource, /details: error\?\.details/);
   assert.doesNotMatch(preload, /channels:\s*IPC/);
 });
 
