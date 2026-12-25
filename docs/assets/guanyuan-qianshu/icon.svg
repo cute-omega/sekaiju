@@ -1,12 +1,12 @@
 <svg width="512" height="512" viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
-<rect width="300" height="300" rx="56" fill="#0f1622"/><defs><radialGradient id="gz" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#2fe389" stop-opacity="0.42"/><stop offset="55%" stop-color="#2fe389" stop-opacity="0.16"/><stop offset="100%" stop-color="#2fe389" stop-opacity="0"/></radialGradient></defs><circle cx="150" cy="182" r="58" fill="url(#gz)"/>
+<rect width="300" height="300" rx="56" fill="#0f1622"/><circle cx="150" cy="182" r="44" fill="#2fe389" opacity="0.16"/>
   <line x1="150" y1="86" x2="226" y2="86" stroke="#57e0b8" stroke-width="6" stroke-linecap="round"/>
   <line x1="150" y1="86" x2="150" y2="182" stroke="#6e9c84" stroke-width="6" stroke-linecap="round"/>
   <line x1="150" y1="182" x2="94" y2="240" stroke="#6e9c84" stroke-width="6" stroke-linecap="round"/>
   <line x1="150" y1="182" x2="206" y2="240" stroke="#6e9c84" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="150" cy="86" r="24" fill="#e8b04b"/>
+  <circle cx="150" cy="86" r="14" fill="#e8b04b"/>
   <circle cx="226" cy="86" r="14" fill="#0f1622" stroke="#e8b04b" stroke-width="5"/>
-  <circle cx="150" cy="182" r="16" fill="#2fe389"/>
+  <circle cx="150" cy="182" r="24" fill="#2fe389"/>
   <circle cx="94" cy="240" r="14" fill="#0f1622" stroke="#2fe389" stroke-width="5"/>
   <circle cx="206" cy="240" r="14" fill="#0f1622" stroke="#2fe389" stroke-width="5"/>
 </svg>
