@@ -120,7 +120,7 @@ impl PermissionManager {
     pub fn tool_risk_with_declared(tool_name: &str, declared: Option<&str>) -> Risk {
         match tool_name {
             "Read" | "Glob" | "Grep" | "ScheduledTaskList" | "TodoWrite" => Risk::Low,
-            "Write" | "Edit" | "Bash" | "GenerateImages" => Risk::High,
+            "Write" | "Edit" | "Bash" | "GenerateImages" | "Computer" => Risk::High,
             name if name.starts_with("plugin_") => match declared {
                 Some("low") => Risk::Low,
                 Some("high") => Risk::High,
@@ -212,8 +212,20 @@ impl PermissionManager {
         // contract modes and the plugin-runtime enforces the per-action
         // restriction at execute time. Without the list the plugin tool
         // stays Plan-denied, exactly as ADR 0052 / ADR 0053 require.
+        // Computer uses the same plan-safe action list, but host-core owns the
+        // allowlist: only screenshot, list_windows, and wait may be admitted
+        // in contract modes or auto-allowed in any mode.
+        let computer_plan_safe = tool_name == "Computer"
+            && plan_safe_actions.is_some_and(|actions| {
+                !actions.is_empty()
+                    && actions
+                        .iter()
+                        .all(|action| crate::computer::PLAN_SAFE_ACTIONS.contains(&action.as_str()))
+            });
         if crate::sessions::is_contract_mode(mode) && !Self::plan_mode_allows(tool_name) {
-            if tool_name.starts_with("plugin_") {
+            if computer_plan_safe {
+                // Fall through to the auto-allow below.
+            } else if tool_name.starts_with("plugin_") {
                 if let Some(actions) = plan_safe_actions {
                     if !actions.is_empty() {
                         // Fall through; plugin-runtime will gate the
@@ -227,6 +239,10 @@ impl PermissionManager {
             } else {
                 return Some(PermissionDecision::Deny);
             }
+        }
+
+        if computer_plan_safe {
+            return Some(PermissionDecision::AllowOnce);
         }
 
         if requires_external_path_permission {
@@ -831,6 +847,104 @@ mod tests {
                 plan_safe_actions: Some(&actions),
             });
         assert_eq!(admitted, Some(PermissionDecision::AllowOnce));
+    }
+
+    #[test]
+    fn computer_is_high_risk_and_only_plan_safe_actions_auto_allow() {
+        assert!(matches!(
+            PermissionManager::tool_risk_with_declared("Computer", None),
+            Risk::High
+        ));
+        let pm = PermissionManager::default();
+        let grants = HashMap::new();
+        let safe = ["screenshot".to_string()];
+        let unsafe_action = ["type".to_string()];
+        for mode in ["plan", "goal", "agent"] {
+            for permission_mode in ["ask", "accept-edits", "auto"] {
+                let safe_decision = pm.evaluate_auto_with_permission_mode_and_risk_and_path(
+                    PermissionEvaluationParams {
+                        session_id: "s",
+                        tool_name: "Computer",
+                        mode,
+                        permission_mode,
+                        session_grants: &grants,
+                        declared_risk: None,
+                        requires_external_path_permission: false,
+                        plan_safe_actions: Some(&safe),
+                    },
+                );
+                assert_eq!(
+                    safe_decision,
+                    Some(PermissionDecision::AllowOnce),
+                    "screenshot should auto-allow in {mode}/{permission_mode}"
+                );
+            }
+        }
+        for permission_mode in ["ask", "accept-edits"] {
+            assert_eq!(
+                pm.evaluate_auto_with_permission_mode_and_risk_and_path(
+                    PermissionEvaluationParams {
+                        session_id: "s",
+                        tool_name: "Computer",
+                        mode: "agent",
+                        permission_mode,
+                        session_grants: &grants,
+                        declared_risk: None,
+                        requires_external_path_permission: false,
+                        plan_safe_actions: Some(&unsafe_action),
+                    },
+                ),
+                None,
+                "type must require approval in agent/{permission_mode}"
+            );
+        }
+        assert_eq!(
+            pm.evaluate_auto_with_permission_mode_and_risk_and_path(PermissionEvaluationParams {
+                session_id: "s",
+                tool_name: "Computer",
+                mode: "agent",
+                permission_mode: "auto",
+                session_grants: &grants,
+                declared_risk: None,
+                requires_external_path_permission: false,
+                plan_safe_actions: Some(&unsafe_action),
+            },),
+            Some(PermissionDecision::AllowOnce),
+            "auto mode allows approved tools without a prompt"
+        );
+        for contract in ["plan", "goal"] {
+            assert_eq!(
+                pm.evaluate_auto_with_permission_mode_and_risk_and_path(
+                    PermissionEvaluationParams {
+                        session_id: "s",
+                        tool_name: "Computer",
+                        mode: contract,
+                        permission_mode: "ask",
+                        session_grants: &grants,
+                        declared_risk: None,
+                        requires_external_path_permission: false,
+                        plan_safe_actions: Some(&unsafe_action),
+                    },
+                ),
+                Some(PermissionDecision::Deny),
+                "non-safe Computer action must be denied in {contract}"
+            );
+            assert_eq!(
+                pm.evaluate_auto_with_permission_mode_and_risk_and_path(
+                    PermissionEvaluationParams {
+                        session_id: "s",
+                        tool_name: "Computer",
+                        mode: contract,
+                        permission_mode: "ask",
+                        session_grants: &grants,
+                        declared_risk: None,
+                        requires_external_path_permission: false,
+                        plan_safe_actions: None,
+                    },
+                ),
+                Some(PermissionDecision::Deny)
+            );
+        }
     }
 
     #[test]

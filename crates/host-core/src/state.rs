@@ -54,6 +54,10 @@ pub struct AppState {
     /// desktop runner (Electron main executes the plugin JS and resolves).
     pub remote_execs: HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>,
     pub plugin_execs: HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>,
+    /// requestId -> responder for Computer tool dispatches awaiting Electron.
+    pub computer_execs: HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>,
+    /// Test seam for Computer execution; production uses the desktop bridge.
+    pub computer_executor: Option<Arc<dyn crate::computer::ComputerExecutor>>,
     /// Rolling plugin session API brakes. These are intentionally process-local;
     /// a restart is already a natural rate-window boundary.
     pub plugin_import_rates: HashMap<String, Vec<Instant>>,
@@ -148,6 +152,8 @@ impl AppState {
             shutting_down: false,
             session_grants: HashMap::new(),
             plugin_execs: HashMap::new(),
+            computer_execs: HashMap::new(),
+            computer_executor: None,
             remote_execs: HashMap::new(),
             plugin_import_rates: HashMap::new(),
             plugin_batch_import_rates: HashMap::new(),
@@ -313,6 +319,8 @@ impl AppState {
 
         self.pending_bash_aborts.clear();
         self.plugin_execs.clear();
+        self.computer_execs.clear();
+        self.computer_executor = None;
         self.remote_execs.clear();
         self.state_resources.shutdown();
     }

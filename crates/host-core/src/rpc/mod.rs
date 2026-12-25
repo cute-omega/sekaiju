@@ -906,6 +906,14 @@ fn normalize_settings_value(mut value: Value) -> Value {
         if unusable_template {
             object.remove(template_field);
         }
+        if let Some(computer_use) = object.get("computerUse").cloned() {
+            if computer_use.is_object() {
+                object.insert(
+                    "computerUse".into(),
+                    normalize_computer_settings_json(computer_use),
+                );
+            }
+        }
     }
     value
 }
@@ -1158,6 +1166,27 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
     }
     if let Err(message) = crate::network_proxy::validate_network_proxy(value) {
         return Err(rpc_err(1002, message, "INVALID_PARAMS"));
+    }
+    if let Some(computer_use) = object.get("computerUse").filter(|value| !value.is_null()) {
+        let Some(computer_use) = computer_use.as_object() else {
+            return Err(rpc_err(
+                1002,
+                "computerUse must be an object",
+                "INVALID_PARAMS",
+            ));
+        };
+        for key in ["enabled", "emergencyStopShortcut"] {
+            if computer_use
+                .get(key)
+                .is_some_and(|field| !field.is_boolean())
+            {
+                return Err(rpc_err(
+                    1002,
+                    format!("computerUse.{key} must be a boolean"),
+                    "INVALID_PARAMS",
+                ));
+            }
+        }
     }
     let Some(shell_value) = object.get("defaultCommandShell") else {
         return Ok(());
@@ -1561,6 +1590,205 @@ async fn wait_for_bash_cancellation(
 
 fn bash_cancellation_requested(receiver: &Option<tokio::sync::watch::Receiver<bool>>) -> bool {
     receiver.as_ref().is_some_and(|receiver| *receiver.borrow())
+}
+
+fn computer_enabled(st: &AppState) -> bool {
+    st.db
+        .get_setting("app")
+        .ok()
+        .flatten()
+        .and_then(|settings| {
+            settings
+                .get("computerUse")
+                .and_then(|value| value.get("enabled"))
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(false)
+}
+
+fn normalize_computer_settings_json(value: Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let enabled = object
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let shortcut = object
+                .get("emergencyStopShortcut")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            json!({
+                "enabled": enabled,
+                "emergencyStopShortcut": shortcut,
+            })
+        }
+        other => other,
+    }
+}
+
+const COMPUTER_EXECUTION_TIMEOUT_MS: u64 = 30_000;
+
+struct DesktopReplyExecutor {
+    receiver: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<Value>>>,
+}
+
+impl crate::computer::ComputerExecutor for DesktopReplyExecutor {
+    fn execute<'a>(
+        &'a self,
+        _request: &'a crate::computer::ComputerRequest,
+    ) -> crate::computer::ComputerExecutorFuture<'a> {
+        Box::pin(async move {
+            let receiver = self.receiver.lock().await.take().ok_or_else(|| {
+                crate::computer::ComputerExecutorError {
+                    code: "TOOL_FAILED".into(),
+                    message: "computer request was already answered".into(),
+                }
+            })?;
+            let reply = receiver
+                .await
+                .map_err(|_| crate::computer::ComputerExecutorError {
+                    code: "TOOL_FAILED".into(),
+                    message: "computer request was cancelled before the desktop replied".into(),
+                })?;
+            let ok = reply.get("ok").and_then(Value::as_bool).unwrap_or(false);
+            if ok {
+                Ok(reply.get("result").cloned().unwrap_or(Value::Null))
+            } else {
+                Err(crate::computer::ComputerExecutorError {
+                    code: reply
+                        .get("errorCode")
+                        .and_then(Value::as_str)
+                        .unwrap_or("TOOL_FAILED")
+                        .to_string(),
+                    message: reply
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("computer action failed")
+                        .to_string(),
+                })
+            }
+        })
+    }
+}
+
+fn computer_outcome_result(
+    p: &ToolsExecuteParams,
+    outcome: crate::computer::ComputerOutcome,
+) -> tools::ToolsExecuteResult {
+    tools::ToolsExecuteResult {
+        tool_call_id: p.tool_call_id.clone(),
+        ok: outcome.ok,
+        is_error: if outcome.ok { None } else { Some(true) },
+        content: outcome.content,
+        duration_ms: outcome.duration_ms,
+        denied: None,
+        error_code: outcome.error_code,
+        command_shell_id: None,
+    }
+}
+
+fn computer_failure_result(
+    p: &ToolsExecuteParams,
+    code: &str,
+    message: &str,
+    duration_ms: u64,
+) -> tools::ToolsExecuteResult {
+    tools::ToolsExecuteResult {
+        tool_call_id: p.tool_call_id.clone(),
+        ok: false,
+        is_error: Some(true),
+        content: crate::computer::failure_content(&p.args, code, message, duration_ms),
+        duration_ms,
+        denied: None,
+        error_code: Some(code.to_string()),
+        command_shell_id: None,
+    }
+}
+
+async fn execute_computer_tool(
+    state: &Arc<Mutex<AppState>>,
+    tx: &mpsc::UnboundedSender<String>,
+    p: &ToolsExecuteParams,
+    request: crate::computer::ComputerRequest,
+    scratch: Option<&Path>,
+    cancellation: Option<tokio::sync::watch::Receiver<bool>>,
+) -> tools::ToolsExecuteResult {
+    let started = std::time::Instant::now();
+    let injected = {
+        let st = state.lock().await;
+        st.computer_executor.clone()
+    };
+    if let Some(executor) = injected {
+        let outcome =
+            crate::computer::execute_computer_request(executor.as_ref(), &request, scratch).await;
+        return computer_outcome_result(p, outcome);
+    }
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (otx, orx) = tokio::sync::oneshot::channel::<Value>();
+    {
+        let mut st = state.lock().await;
+        st.computer_execs.insert(request_id.clone(), otx);
+    }
+    emit_notification(
+        tx,
+        "computer.execute",
+        json!({
+            "requestId": request_id,
+            "sessionId": p.session_id,
+            "turnId": p.turn_id,
+            "toolCallId": p.tool_call_id,
+            "request": request,
+        }),
+    )
+    .await;
+    let executor = DesktopReplyExecutor {
+        receiver: tokio::sync::Mutex::new(Some(orx)),
+    };
+    enum Wake {
+        Done(crate::computer::ComputerOutcome),
+        Cancelled,
+        TimedOut,
+    }
+    let work = crate::computer::execute_computer_request(&executor, &request, scratch);
+    tokio::pin!(work);
+    let mut cancellation = cancellation;
+    let timeout = tokio::time::sleep(std::time::Duration::from_millis(
+        COMPUTER_EXECUTION_TIMEOUT_MS,
+    ));
+    tokio::pin!(timeout);
+    let wake = tokio::select! {
+        outcome = &mut work => Wake::Done(outcome),
+        _ = wait_for_bash_cancellation(&mut cancellation) => Wake::Cancelled,
+        _ = &mut timeout => Wake::TimedOut,
+    };
+    state.lock().await.computer_execs.remove(&request_id);
+    let (code, message) = match wake {
+        Wake::Done(outcome) => return computer_outcome_result(p, outcome),
+        Wake::Cancelled => ("TOOL_ABORTED", "computer action was aborted"),
+        Wake::TimedOut => ("TOOL_TIMEOUT", "computer action timed out"),
+    };
+    let _ = emit_notification(
+        tx,
+        "computer.abort",
+        json!({
+            "requestId": request_id,
+            "sessionId": p.session_id,
+            "toolCallId": p.tool_call_id,
+        }),
+    )
+    .await;
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let content = crate::computer::failure_content(&p.args, code, message, duration_ms);
+    tools::ToolsExecuteResult {
+        tool_call_id: p.tool_call_id.clone(),
+        ok: false,
+        is_error: Some(true),
+        content,
+        duration_ms,
+        denied: None,
+        error_code: Some(code.to_string()),
+        command_shell_id: None,
+    }
 }
 
 async fn clear_bash_cancellation(state: &Arc<Mutex<AppState>>, p: &ToolsExecuteParams) {
@@ -4059,10 +4287,98 @@ async fn handle_request(
                     .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?
             };
 
+            // Computer is disabled by default and validates its action before
+            // any approval prompt. Both early failures still leave an audit
+            // record whose text carries only the masked summary.
+            let computer_request = if p.tool_name == "Computer" {
+                let enabled = {
+                    let st = state.lock().await;
+                    computer_enabled(&st)
+                };
+                if !enabled {
+                    let duration_ms = call_started.elapsed().as_millis() as u64;
+                    let result = computer_failure_result(
+                        &p,
+                        "CAPABILITY_UNAVAILABLE",
+                        "Computer use is disabled in Settings",
+                        duration_ms,
+                    );
+                    let st = state.lock().await;
+                    let _ = audit::append(
+                        &st.db,
+                        "tool_execute",
+                        Some(&p.session_id),
+                        json!({
+                            "toolName": p.tool_name,
+                            "toolCallId": p.tool_call_id,
+                            "ok": false,
+                            "durationMs": duration_ms,
+                            "errorCode": "CAPABILITY_UNAVAILABLE",
+                            "computer": crate::computer::audit_fields(
+                                &p.args,
+                                false,
+                                duration_ms,
+                                Some("CAPABILITY_UNAVAILABLE"),
+                            ),
+                        }),
+                    );
+                    return serde_json::to_value(result)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                }
+                match crate::computer::parse_computer_args(&p.args) {
+                    Ok(request) => Some(request),
+                    Err(error) => {
+                        let duration_ms = call_started.elapsed().as_millis() as u64;
+                        let result = computer_failure_result(
+                            &p,
+                            "INVALID_ARGUMENT",
+                            &error.message,
+                            duration_ms,
+                        );
+                        let st = state.lock().await;
+                        let _ = audit::append(
+                            &st.db,
+                            "tool_execute",
+                            Some(&p.session_id),
+                            json!({
+                                "toolName": p.tool_name,
+                                "toolCallId": p.tool_call_id,
+                                "ok": false,
+                                "durationMs": duration_ms,
+                                "errorCode": "INVALID_ARGUMENT",
+                                "computer": crate::computer::audit_fields(
+                                    &p.args,
+                                    false,
+                                    duration_ms,
+                                    Some("INVALID_ARGUMENT"),
+                                ),
+                            }),
+                        );
+                        return serde_json::to_value(result)
+                            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                    }
+                }
+            } else {
+                None
+            };
+            let computer_plan_safe_actions = if p.tool_name == "Computer" {
+                computer_request
+                    .as_ref()
+                    .filter(|request| request.is_plan_safe())
+                    .map(|request| vec![request.action().to_string()])
+            } else {
+                None
+            };
+            let effective_plan_safe_actions = if p.tool_name == "Computer" {
+                computer_plan_safe_actions.as_deref()
+            } else {
+                p.plan_safe_actions.as_deref()
+            };
+
             // Register before permission evaluation so tools.abort can cancel
             // an approval wait as well as an already-spawned process.
             let cancellation_receiver = if remote_workspace.is_some()
-                || matches!(p.tool_name.as_str(), "Bash" | "GenerateImages")
+                || matches!(p.tool_name.as_str(), "Bash" | "GenerateImages" | "Computer")
             {
                 let mut st = state.lock().await;
                 match st.register_bash_cancellation(&p.session_id, &p.tool_call_id) {
@@ -4170,7 +4486,7 @@ async fn handle_request(
                                 session_grants: &st.session_grants,
                                 declared_risk: p.declared_risk.as_deref(),
                                 requires_external_path_permission: external_path_permission,
-                                plan_safe_actions: p.plan_safe_actions.as_deref(),
+                                plan_safe_actions: effective_plan_safe_actions,
                             },
                         );
                     // Write/Edit targeting the session scratch dir never touch
@@ -4204,7 +4520,7 @@ async fn handle_request(
                             command_shell_id.clone(),
                         )
                     } else {
-                        let reason = if external_path_permission {
+                        let base_reason = if external_path_permission {
                             "Accesses a path outside the session workspace"
                         } else {
                             match p.tool_name.as_str() {
@@ -4219,13 +4535,21 @@ async fn handle_request(
                                 _ => "High-risk tool requires approval",
                             }
                         };
+                        let (reason, args_preview) = if p.tool_name == "Computer" {
+                            (
+                                crate::computer::permission_reason(&p.args),
+                                crate::computer::permission_preview(&p.args),
+                            )
+                        } else {
+                            (base_reason.to_string(), p.args.clone())
+                        };
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
                                 tool_call_id: &p.tool_call_id,
                                 tool_name: &p.tool_name,
-                                args_preview: p.args.clone(),
-                                reason,
+                                args_preview,
+                                reason: &reason,
                                 declared_risk: p.declared_risk.as_deref(),
                                 command_shell_id: command_shell_id.as_deref(),
                             },
@@ -4312,29 +4636,6 @@ async fn handle_request(
 
                 if matches!(final_decision, PermissionDecision::Deny) {
                     let _ = cancel_pending_permission(&state, &p).await;
-                    let st = state.lock().await;
-                    let mut denied_audit = json!({
-                        "toolName": p.tool_name,
-                        "toolCallId": p.tool_call_id,
-                        "mode": durable_mode,
-                        "externalPathPermission": external_path_permission,
-                        "prompted": prompted,
-                        "permissionWaitMs": permission_wait_ms,
-                        "totalMs": call_started.elapsed().as_millis() as u64
-                    });
-                    if let Some(shell_id) = permission_shell_id.as_deref() {
-                        denied_audit["commandShellId"] = json!(shell_id);
-                    }
-                    let _ = audit::append(
-                        &st.db,
-                        if cancelled {
-                            "tool_aborted"
-                        } else {
-                            "tool_denied"
-                        },
-                        Some(&p.session_id),
-                        denied_audit,
-                    );
                     let error_code = if cancelled {
                         "TOOL_ABORTED"
                     } else if sessions::is_contract_mode(&durable_mode)
@@ -4349,6 +4650,37 @@ async fn handle_request(
                     } else {
                         "TOOL_DENIED"
                     };
+                    let st = state.lock().await;
+                    let mut denied_audit = json!({
+                        "toolName": p.tool_name,
+                        "toolCallId": p.tool_call_id,
+                        "mode": durable_mode,
+                        "externalPathPermission": external_path_permission,
+                        "prompted": prompted,
+                        "permissionWaitMs": permission_wait_ms,
+                        "totalMs": call_started.elapsed().as_millis() as u64
+                    });
+                    if let Some(shell_id) = permission_shell_id.as_deref() {
+                        denied_audit["commandShellId"] = json!(shell_id);
+                    }
+                    if p.tool_name == "Computer" {
+                        denied_audit["computer"] = crate::computer::audit_fields(
+                            &p.args,
+                            false,
+                            permission_wait_ms,
+                            Some(error_code),
+                        );
+                    }
+                    let _ = audit::append(
+                        &st.db,
+                        if cancelled {
+                            "tool_aborted"
+                        } else {
+                            "tool_denied"
+                        },
+                        Some(&p.session_id),
+                        denied_audit,
+                    );
                     let mut denied_result = json!({
                         "toolCallId": p.tool_call_id,
                         "ok": false,
@@ -4361,6 +4693,15 @@ async fn handle_request(
                         "denied": !cancelled,
                         "errorCode": error_code
                     });
+                    if p.tool_name == "Computer" {
+                        denied_result["content"]["text"] =
+                            json!(crate::computer::audit_text_for_args(
+                                &p.args,
+                                false,
+                                permission_wait_ms,
+                                Some(error_code),
+                            ));
+                    }
                     if let Some(shell_id) = permission_shell_id.as_deref() {
                         denied_result["commandShellId"] = json!(shell_id);
                     }
@@ -4547,6 +4888,19 @@ async fn handle_request(
                         &durable_mode,
                     )
                     .await
+                } else if p.tool_name == "Computer" {
+                    let request = computer_request
+                        .clone()
+                        .expect("Computer request was validated above");
+                    execute_computer_tool(
+                        &state,
+                        &tx,
+                        &p,
+                        request,
+                        scratch_path.as_deref(),
+                        cancellation_receiver.clone(),
+                    )
+                    .await
                 } else if scheduled_tools::recognizes(&p.tool_name) {
                     let st = state.lock().await;
                     scheduled_tools::execute(&st, &p)
@@ -4669,6 +5023,14 @@ async fn handle_request(
                 if let Some(shell_id) = result.command_shell_id.as_deref() {
                     execute_audit["commandShellId"] = json!(shell_id);
                 }
+                if p.tool_name == "Computer" {
+                    execute_audit["computer"] = crate::computer::audit_fields(
+                        &p.args,
+                        result.ok,
+                        result.duration_ms,
+                        result.error_code.as_deref(),
+                    );
+                }
                 let _ = audit::append(&st.db, "tool_execute", Some(&p.session_id), execute_audit);
 
                 serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
@@ -4700,6 +5062,13 @@ async fn handle_request(
                 send_notification(
                     &tx,
                     "tools.remoteAbort",
+                    json!({ "sessionId": session_id, "toolCallId": tool_call_id }),
+                );
+            }
+            if process_found && !queued {
+                send_notification(
+                    &tx,
+                    "computer.abort",
                     json!({ "sessionId": session_id, "toolCallId": tool_call_id }),
                 );
             }
@@ -4995,6 +5364,100 @@ async fn handle_request(
                 }
                 None => Err(rpc_err(1003, "unknown executionId", "NOT_FOUND")),
             }
+        }
+        "computer.resolveExecution" => {
+            let request_id = params
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "requestId required", "INVALID_PARAMS"))?;
+            let sender = {
+                let mut st = state.lock().await;
+                st.computer_execs.remove(request_id)
+            };
+            match sender {
+                Some(sender) => {
+                    let _ = sender.send(params.clone());
+                    Ok(json!({ "ok": true }))
+                }
+                None => Err(rpc_err(1003, "unknown requestId", "NOT_FOUND")),
+            }
+        }
+        "computer.emergencyStop" => {
+            let mut st = state.lock().await;
+            let stored = st
+                .db
+                .get_setting("app")
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .unwrap_or_else(|| json!({}));
+            let mut settings = merge_settings_value(Some(stored), json!({}));
+            let mut computer_use = settings
+                .get("computerUse")
+                .cloned()
+                .and_then(|value| match value {
+                    Value::Object(object) => Some(object),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            computer_use.insert("enabled".into(), Value::Bool(false));
+            computer_use
+                .entry("emergencyStopShortcut")
+                .or_insert(Value::Bool(true));
+            if let Some(object) = settings.as_object_mut() {
+                object.insert(
+                    "computerUse".into(),
+                    normalize_computer_settings_json(Value::Object(computer_use)),
+                );
+            }
+            st.db
+                .set_setting("app", &settings)
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let pending = st
+                .computer_execs
+                .drain()
+                .map(|(_, sender)| sender)
+                .collect::<Vec<_>>();
+            for sender in pending {
+                let _ = sender.send(json!({
+                    "ok": false,
+                    "errorCode": "TOOL_ABORTED",
+                    "error": "computer use was emergency stopped"
+                }));
+            }
+            let mut session_ids = Vec::new();
+            if let Some(items) = params.get("sessionIds").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(id) = item.as_str() {
+                        if !session_ids.iter().any(|existing| existing == id) {
+                            session_ids.push(id.to_string());
+                        }
+                    }
+                }
+            }
+            let mut messages = Vec::new();
+            let created_at = crate::db::ms_to_ts(crate::db::now_ms());
+            for session_id in session_ids {
+                let exists = sessions::session_summary(&st.db, &session_id)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    .is_some();
+                if !exists {
+                    continue;
+                }
+                let message: UiMessage = serde_json::from_value(json!({
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "role": "system",
+                    "content": "计算机使用已被急停",
+                    "createdAt": created_at,
+                }))
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                sessions::append_message(&st.db, &session_id, &message, None)
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                messages.push(json!({ "sessionId": session_id, "message": message }));
+            }
+            Ok(json!({
+                "ok": true,
+                "disabled": true,
+                "messages": messages
+            }))
         }
         "plugins.loadDev" => {
             let path = params
@@ -10575,6 +11038,9 @@ mod image_generation_settings_tests {
 
 #[cfg(test)]
 mod state_tree_tests;
+
+#[cfg(test)]
+mod computer_tests;
 
 #[cfg(test)]
 mod update_settings_tests {

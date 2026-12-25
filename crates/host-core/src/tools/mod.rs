@@ -3136,6 +3136,61 @@ pub fn builtin_tool_defs() -> Value {
             }
         },
         {
+            "name": "Computer",
+            "description": format!(
+                "Control the local Windows desktop. Coordinates are whole virtual-desktop pixels with the primary monitor's top-left at (0,0); other monitors can have negative coordinates. \
+                 Actions: screenshot {{display?: monitor index or \"all\", region?: {{x,y,w,h}}}} returns a PNG image and writes the same PNG to the session scratch directory; list_windows lists visible top-level windows; \
+                 move {{x,y}}; click {{x?,y?,button?:left|right|middle,count?:1|2|3}} (no coordinates clicks the current cursor); drag {{fromX,fromY,toX,toY,button?}}; scroll {{x?,y?,deltaY}} (positive deltaY scrolls up); \
+                 type {{text}} types Unicode text directly without the clipboard (at most {} characters); key {{combo}} sends a whitelisted chord such as ctrl+shift+s, Enter, alt+Tab, or win+r; wait {{ms}} pauses (at most {} ms). \
+                 screenshot, list_windows, and wait run without an approval prompt; move, click, drag, scroll, type, and key require approval. Disabled by default in Settings; disabled returns CAPABILITY_UNAVAILABLE, a locked workstation returns SCREEN_LOCKED, and non-Windows hosts return NOT_SUPPORTED. \
+                 Every result includes an audit summary (action, coordinates, keys, text length plus a 3+3 character mask, outcome, duration); typed text is never written to transcripts or audit records.",
+                crate::computer::MAX_TYPE_CHARS,
+                crate::computer::MAX_WAIT_MS
+            ),
+            "risk": "high",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["screenshot", "list_windows", "move", "click", "drag", "scroll", "type", "key", "wait"]
+                    },
+                    "display": {
+                        "description": "Monitor index (0-based) or \"all\" for the whole virtual desktop; defaults to \"all\"",
+                        "anyOf": [
+                            { "type": "integer", "minimum": 0 },
+                            { "type": "string", "enum": ["all"] }
+                        ]
+                    },
+                    "region": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "x": { "type": "integer" },
+                            "y": { "type": "integer" },
+                            "w": { "type": "integer", "minimum": 1 },
+                            "h": { "type": "integer", "minimum": 1 }
+                        },
+                        "required": ["x", "y", "w", "h"]
+                    },
+                    "x": { "type": "integer", "description": "Virtual-desktop X coordinate" },
+                    "y": { "type": "integer", "description": "Virtual-desktop Y coordinate" },
+                    "button": { "type": "string", "enum": ["left", "right", "middle"] },
+                    "count": { "type": "integer", "minimum": 1, "maximum": 3 },
+                    "fromX": { "type": "integer" },
+                    "fromY": { "type": "integer" },
+                    "toX": { "type": "integer" },
+                    "toY": { "type": "integer" },
+                    "deltaY": { "type": "integer", "description": "Wheel notches; positive scrolls up" },
+                    "text": { "type": "string", "minLength": 1, "maxLength": crate::computer::MAX_TYPE_CHARS },
+                    "combo": { "type": "string", "description": "Key chord, e.g. ctrl+shift+s, Enter, alt+Tab, win+r" },
+                    "ms": { "type": "integer", "minimum": 0, "maximum": crate::computer::MAX_WAIT_MS }
+                },
+                "required": ["action"]
+            }
+        },
+        {
             "name": "Bash",
             "description": format!(
                 "Run a non-interactive shell command in the workspace. stdout keeps its first {}KB, stderr its \
@@ -4592,6 +4647,25 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("File or directory"));
+        let computer = by_name("Computer");
+        assert_eq!(computer["risk"], "high");
+        assert_eq!(
+            computer["parameters"]["properties"]["action"]["enum"]
+                .as_array()
+                .unwrap()
+                .len(),
+            9
+        );
+        assert!(computer["parameters"]["properties"]["text"]["maxLength"] == 2000);
+        assert!(computer["parameters"]["properties"]["ms"]["maximum"] == 10000);
+        assert!(computer["description"]
+            .as_str()
+            .unwrap()
+            .contains("primary monitor's top-left at (0,0)"));
+        assert!(computer["description"]
+            .as_str()
+            .unwrap()
+            .contains("CAPABILITY_UNAVAILABLE"));
     }
 
     #[tokio::test]
