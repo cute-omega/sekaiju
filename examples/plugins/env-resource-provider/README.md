@@ -1,14 +1,11 @@
-# Env Vars State Resource demo
+# Session Environment Overlay demo
 
-This plugin demonstrates a second non-directory state-tree resource provider:
-the workspace `.env` file. It captures the file into an immutable,
-content-hashed snapshot under the host-supplied `storageDir`, compares live
-variables with a target snapshot for drift detection, and restores the file
-when a confirmed state switch or fork asks for it.
-
-Deltas report **variable names only** — `added` / `modified` / `deleted` keys,
-capped at 200 per list with `truncated: true` — and never a value, so previews
-and conflict prompts are safe to show on screen or in a screenshot.
+This plugin demonstrates a non-directory state-tree resource provider built on
+the Phase 7 **session environment overlay** contract. The host stores a
+per-session overlay owned by the `env` provider (`plugin:demo.env-resource:env`)
+and applies it to Bash child processes after inherited host variables and host
+injections. This plugin never reads or writes a workspace `.env` file and never
+copies the host process environment.
 
 The manifest declares the provider and the `state.resourceProvider` permission:
 
@@ -19,7 +16,7 @@ The manifest declares the provider and the `state.resourceProvider` permission:
     "stateResourceProviders": [
       {
         "id": "env",
-        "title": ".env variables",
+        "title": "Session environment",
         "capabilities": ["capture", "diff", "restore"]
       }
     ]
@@ -29,34 +26,37 @@ The manifest declares the provider and the `state.resourceProvider` permission:
 
 `main.js` registers callbacks with `pi.stateResources.registerProvider(...)`:
 
-- `capture` receives `sessionId`, `rootKey`, `workspacePath`, `storageDir`,
-  `targetStateId`, and an optional `parentSnapshotRef`, then returns
-  `{ managed, changed, snapshotRef, delta, unmanaged }`.
-- `diff` compares the live `.env` with `targetSnapshotRef` without mutating it.
-- `restore` writes the `targetSnapshotRef` snapshot back to `.env`; a snapshot
-  of a missing file removes `.env`.
+- `capture` reads `input.environment` (the provider's current overlay entries,
+  each `{ name, value }` where `value: null` means remove the variable),
+  serializes the entries as canonical JSON sorted by variable name, stores it
+  content-addressed at `storageDir/<sha256>.json`, and returns
+  `snapshotRef: "sha256:<hash>"`. It compares with `parentSnapshotRef` to
+  compute `changed` and a bounded `delta` (`added` / `modified` / `deleted`
+  variable names only — values never appear in deltas).
+- `diff` compares `input.environment` with `targetSnapshotRef`'s snapshot and
+  reports drift with the same variable-name-only delta.
+- `restore` reads `targetSnapshotRef` and returns
+  `{ managed: true, changed: false, snapshotRef, environment }`; host-core
+  replaces this provider's overlay for the session with those entries in one
+  transaction.
 
-Parsing notes: blank lines and `#` comments are skipped, an `export ` prefix is
-accepted, keys must match `[A-Za-z_][A-Za-z0-9_]*`, and values wrapped in
-matching single or double quotes are unquoted. Multi-line values and variable
-expansion are out of scope for this demo; the raw file bytes are what gets
-snapshotted and restored.
+The host validates overlay keys on every write: names must match
+`[A-Za-z_][A-Za-z0-9_]*`, values are at most 8 KiB, each provider holds at
+most 128 entries, and interpreter/shell/security-sensitive keys (for example
+`PATH`, `HOME`, `NODE_OPTIONS`, `GIT_CONFIG_COUNT`, and any `PI_*` key) are
+rejected with an error instead of being silently dropped. `value: null` is an
+explicit removal marker, so restoring an older state can both set a variable
+and unset one that did not exist then.
+
+Plugins that need to update their overlay outside restore can call
+`pi.stateResources.setEnvironment(providerId, entries)` while a session context
+(provider callback or plugin tool invocation) is active. Host-core exposes the
+stored entries through `stateResources.getEnvironment({ sessionId })`.
 
 The plugin owns its snapshot files under `storageDir` and is responsible for
-their retention. Host-core stores only the opaque `snapshotRef` and bounded
-summary in SQLite.
-
-Try it with a local development plugin folder and state-tree switching:
-
-1. Create a session in a project and add a `.env` file.
-2. Load this folder through **Extensions → Load development plugin**, grant
-   `state.resourceProvider`, and send a message so the root and next states are
-   captured.
-3. Change a variable, add a new one and delete an old one, send another
-   message, then hover/focus the state nodes. The preview shows the **Plugin
-   resources** section with the added/modified/deleted key names.
-4. Double-click an older state and confirm the resource drift prompt to see
-   `.env` restored with the state.
+their retention. Host-core stores only the opaque `snapshotRef`, bounded
+summary, SQLite rows/links, and overlay rows, and preserves overlay rows for
+forked sessions.
 
 Validate the package with the workspace devkit:
 

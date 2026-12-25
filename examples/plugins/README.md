@@ -46,10 +46,11 @@ capture, drift confirmation, switch, and fork. See
 
 ## env-resource-provider
 
-Second demo for `contributes.stateResourceProviders`: it snapshots the
-workspace `.env` file, reports drift as variable names only (added / modified /
-deleted keys, values never leave the snapshot), and restores the file on state
-switch or fork. See [env-resource-provider/README.md](env-resource-provider/README.md).
+Demo for the Phase 7 session environment overlay: `contributes.stateResourceProviders`
+snapshots the provider's overlay entries (never the host environment or a
+`.env` file), reports drift as variable names only, and returns target entries
+on restore so host-core replaces the provider's session overlay atomically. See
+[env-resource-provider/README.md](env-resource-provider/README.md).
 
 ## ui-slots-lab
 

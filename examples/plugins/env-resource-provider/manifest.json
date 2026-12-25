@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "demo.env-resource",
-  "name": "Env Vars State Resource",
+  "name": "Session Environment Overlay",
   "version": "0.1.0",
-  "description": "Demo plugin provider: snapshot the workspace .env file as a non-directory state-tree resource, reporting variable names only.",
+  "description": "Demo plugin provider: snapshot the session environment overlay, report variable-name-only drift, and restore overlay entries on state switch or fork.",
   "author": "PI-Desktop",
   "main": "main.js",
   "permissions": ["state.resourceProvider"],
@@ -11,7 +11,7 @@
     "stateResourceProviders": [
       {
         "id": "env",
-        "title": ".env variables",
+        "title": "Session environment",
         "capabilities": ["capture", "diff", "restore"]
       }
     ]
