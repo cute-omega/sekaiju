@@ -202,9 +202,11 @@ export function createPluginServices({
   const pluginSockets = new PluginWebSocketRegistry({
     onEvent: (pluginId, event) => plugins.deliverSocketEvent(pluginId, event),
   });
+  let syncStateResourceProviders: () => void = () => undefined;
   const plugins: PluginRuntime = new PluginRuntime({
     pluginShortcuts,
     pluginSockets,
+    onStateResourceProvidersChanged: () => syncStateResourceProviders(),
     providerOAuthPrompt: (pluginId, loginId, input) =>
       vendorOAuth.promptPluginOAuth(pluginId, loginId, input),
     providerOAuthNotify: (pluginId, loginId, event) =>
@@ -491,6 +493,17 @@ export function createPluginServices({
       sendToRenderer(IPC.event.pluginChanged,{ reason: "reload", pluginId });
     },
   });
+  syncStateResourceProviders = () => {
+    const host = getHost();
+    if (!host?.isAvailable()) return;
+    void host
+      .call("stateResources.configure", { providers: plugins.getStateResourceProviders() })
+      .catch((error) => {
+        logger.app("plugin", "warn", "state resource provider bridge update failed", {
+          data: String(error),
+        });
+      });
+  };
   let userMcp: UserMcpRuntime;
   const mcpOAuth: McpOAuthManager = new McpOAuthManager({
     call: async (method, params) => {
@@ -685,5 +698,6 @@ export function createPluginServices({
     pluginViews,
     browserHost,
     speech,
+    syncStateResourceProviders,
   };
 }

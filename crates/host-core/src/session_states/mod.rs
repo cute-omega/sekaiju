@@ -9,6 +9,7 @@ pub mod directory;
 mod fork;
 mod gc;
 mod legacy_import;
+pub(crate) mod providers;
 mod restore;
 
 pub use fork::{fork, StateForkRequest};
@@ -57,6 +58,44 @@ pub struct ResourceDelta {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderUnmanagedSummary {
+    #[serde(default)]
+    pub entries: Vec<String>,
+    #[serde(default)]
+    pub count: usize,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StateResourceProviderSummary {
+    /// Stable host key: `plugin:<pluginId>:<providerId>`.
+    pub provider: String,
+    pub plugin_id: String,
+    pub provider_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// `complete` (managed snapshot captured), `unmanaged` (runtime absent or
+    /// provider reported managed=false), or `incomplete` (active provider failed).
+    pub status: String,
+    pub managed: bool,
+    pub changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_ref: Option<String>,
+    #[serde(default)]
+    pub delta: ResourceDelta,
+    #[serde(default)]
+    pub unmanaged: ProviderUnmanagedSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ResourceSummary {
     #[serde(default)]
     pub changed: bool,
@@ -64,6 +103,9 @@ pub struct ResourceSummary {
     pub delta: ResourceDelta,
     #[serde(default)]
     pub unmanaged: UnmanagedReport,
+    /// Non-directory resources captured by plugin providers; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<StateResourceProviderSummary>,
 }
 
 /// Where a state came from when a state row is created by an explicit
@@ -140,7 +182,7 @@ pub struct StatePreview {
 }
 
 #[derive(Debug, Clone)]
-struct StateRow {
+pub(super) struct StateRow {
     id: String,
     parent_state_id: Option<String>,
     edge_kind: String,
@@ -198,7 +240,11 @@ fn current_state(db: &Database, session_id: &str) -> Result<Option<StateRow>> {
         .optional()?)
 }
 
-fn state_by_id(db: &Database, session_id: &str, state_id: &str) -> Result<Option<StateRow>> {
+pub(super) fn state_by_id(
+    db: &Database,
+    session_id: &str,
+    state_id: &str,
+) -> Result<Option<StateRow>> {
     let sql =
         format!("SELECT {STATE_COLUMNS} FROM session_states WHERE session_id = ?1 AND id = ?2");
     Ok(db
@@ -417,10 +463,23 @@ async fn capture_node(
     }
 
     let is_root = parent.is_none();
+    let state_id = Uuid::new_v4().to_string();
+    let root_result = input.root;
+    let (workspace_path, root_key) = match root_result.as_ref() {
+        Ok(root) => {
+            let canonical =
+                crate::workspace::simple_canonicalize(root).unwrap_or_else(|_| root.clone());
+            (
+                canonical.to_string_lossy().to_string(),
+                directory::root_key_for_path(&canonical),
+            )
+        }
+        Err(_) => (String::new(), String::new()),
+    };
     let snapshot_result = if input.remote {
         Err("remote session is read-only; directory snapshot is unavailable".to_string())
     } else {
-        match input.root {
+        match root_result {
             Err(reason) => Err(reason),
             Ok(root) => {
                 let git = GitRunner::default();
@@ -435,6 +494,7 @@ async fn capture_node(
         capture_errors.push(error);
     }
     let mut new_resource: Option<DirectorySnapshot> = None;
+    let mut directory_changed = false;
     let mut edge_kind = if is_root { "root" } else { "context" }.to_string();
     let mut resource_depth = parent.map(|row| row.resource_depth).unwrap_or(0);
     let mut resource_snapshot_id = parent
@@ -465,9 +525,7 @@ async fn capture_node(
                     .is_none_or(|(_, base_tree, _)| base_tree != &snapshot.tree_hash);
                 resource_summary.unmanaged = snapshot.unmanaged.clone();
                 if changed {
-                    resource_summary.changed = true;
-                    edge_kind = "resources".to_string();
-                    resource_depth = parent.map(|row| row.resource_depth).unwrap_or(0) + 1;
+                    directory_changed = true;
                     resource_tree_hash = snapshot.tree_hash.clone();
                     if let Some((_, base_tree, _)) = &base {
                         let git = GitRunner::default();
@@ -508,6 +566,29 @@ async fn capture_node(
         }
     }
 
+    let (provider_summaries, provider_errors) =
+        providers::capture_providers(providers::CaptureProvidersInput {
+            state,
+            session_id,
+            new_state_id: &state_id,
+            data_dir: &data_dir,
+            root_key: &root_key,
+            workspace_path: &workspace_path,
+            parent,
+            is_root,
+        })
+        .await;
+    capture_errors.extend(provider_errors);
+    let provider_changed = provider_summaries
+        .iter()
+        .any(|provider| provider.managed && provider.changed);
+    if !is_root && (directory_changed || provider_changed) {
+        edge_kind = "resources".to_string();
+        resource_depth = parent.map(|row| row.resource_depth).unwrap_or(0) + 1;
+    }
+    resource_summary.changed = !is_root && (directory_changed || provider_changed);
+    resource_summary.providers = provider_summaries;
+
     let capture_error = if capture_errors.is_empty() {
         None
     } else {
@@ -526,7 +607,6 @@ async fn capture_node(
         origin: None,
     };
     let summary_json = serde_json::to_string(&summary)?;
-    let state_id = Uuid::new_v4().to_string();
     let now = now_ms();
 
     let st = state.lock().await;
@@ -572,6 +652,14 @@ async fn capture_node(
             summary_json,
             now
         ],
+    )?;
+    providers::insert_provider_summaries(
+        &tx,
+        &state_id,
+        session_id,
+        &root_key,
+        &summary.resource.providers,
+        now,
     )?;
     tx.execute(
         "INSERT INTO session_state_heads (session_id, current_state_id, updated_at)
@@ -724,7 +812,9 @@ pub fn remove_session_files(db: &Database, session_id: &str, context_ids: &[Stri
         "DELETE FROM session_state_resources
          WHERE session_id = ?1
            AND NOT EXISTS(SELECT 1 FROM session_states s
-                          WHERE s.resource_snapshot_id = session_state_resources.id)",
+                          WHERE s.resource_snapshot_id = session_state_resources.id)
+           AND NOT EXISTS(SELECT 1 FROM session_state_provider_resources l
+                          WHERE l.resource_snapshot_id = session_state_resources.id)",
         params![session_id],
     ) {
         tracing::warn!(%session_id, %error, "state resource row cleanup skipped");

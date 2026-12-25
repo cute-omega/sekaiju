@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -3194,4 +3197,716 @@ async fn fork_survives_source_session_deletion_and_startup_gc() {
             .collect::<Vec<_>>(),
         vec!["u1", "a1"]
     );
+}
+
+#[derive(Clone)]
+struct MockProviderState {
+    live: String,
+    snapshots: HashMap<String, String>,
+    next_ref: u32,
+    managed: bool,
+    fail_capture: bool,
+    fail_diff: bool,
+    fail_restore: bool,
+    timeout_capture: bool,
+    calls: Vec<String>,
+}
+
+impl MockProviderState {
+    fn new(live: &str) -> Self {
+        Self {
+            live: live.to_string(),
+            snapshots: HashMap::new(),
+            next_ref: 0,
+            managed: true,
+            fail_capture: false,
+            fail_diff: false,
+            fail_restore: false,
+            timeout_capture: false,
+            calls: Vec::new(),
+        }
+    }
+}
+
+async fn mock_provider_response(
+    mock: Arc<StdMutex<MockProviderState>>,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let operation = params
+        .get("operation")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let timeout_capture = {
+        let mock = mock.lock().unwrap();
+        operation == "capture" && mock.timeout_capture
+    };
+    if timeout_capture {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        return Err("late capture".to_string());
+    }
+    let mut mock = mock.lock().unwrap();
+    let target = params
+        .get("targetSnapshotRef")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    mock.calls.push(format!("{operation}:{target}"));
+    match operation.as_str() {
+        "capture" if mock.fail_capture => return Err("mock capture failed".to_string()),
+        "diff" if mock.fail_diff => return Err("mock diff failed".to_string()),
+        "restore" if mock.fail_restore => return Err("mock restore failed".to_string()),
+        _ => {}
+    }
+    if !mock.managed {
+        return Ok(json!({
+            "managed": false,
+            "changed": false,
+            "unmanaged": { "entries": ["notes.log"], "note": "not managed" }
+        }));
+    }
+    match operation.as_str() {
+        "capture" => {
+            let parent = params
+                .get("parentSnapshotRef")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            let changed = parent
+                .as_ref()
+                .and_then(|reference| mock.snapshots.get(reference))
+                .is_none_or(|value| value != &mock.live);
+            mock.next_ref += 1;
+            let snapshot_ref = format!("notes-ref-{}", mock.next_ref);
+            let live = mock.live.clone();
+            mock.snapshots.insert(snapshot_ref.clone(), live);
+            Ok(json!({
+                "managed": true,
+                "changed": changed,
+                "snapshotRef": snapshot_ref,
+                "delta": if changed { json!({ "modified": ["notes:key"] }) } else { json!({}) },
+                "unmanaged": { "entries": ["notes.log"], "truncated": false }
+            }))
+        }
+        "diff" => {
+            let value = mock
+                .snapshots
+                .get(&target)
+                .cloned()
+                .ok_or_else(|| "missing target snapshot".to_string())?;
+            let changed = mock.live != value;
+            Ok(json!({
+                "managed": true,
+                "changed": changed,
+                "snapshotRef": target,
+                "delta": if changed { json!({ "modified": ["notes:key"] }) } else { json!({}) }
+            }))
+        }
+        "restore" => {
+            let value = mock
+                .snapshots
+                .get(&target)
+                .cloned()
+                .ok_or_else(|| "missing target snapshot".to_string())?;
+            mock.live = value;
+            Ok(json!({
+                "managed": true,
+                "changed": false,
+                "snapshotRef": target
+            }))
+        }
+        "classify" => Ok(json!({
+            "managed": true,
+            "changed": false,
+            "snapshotRef": target
+        })),
+        _ => Err(format!("unsupported mock operation {operation}")),
+    }
+}
+
+fn write_state_provider_manifest(root: &Path, plugin_id: &str, provider_id: &str) {
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("main.js"), "module.exports = {};\n").unwrap();
+    fs::write(
+        root.join("manifest.json"),
+        json!({
+            "schemaVersion": 1,
+            "id": plugin_id,
+            "name": "Notes Provider",
+            "version": "0.1.0",
+            "main": "main.js",
+            "permissions": ["state.resourceProvider"],
+            "contributes": {
+                "stateResourceProviders": [{
+                    "id": provider_id,
+                    "title": "Notes store",
+                    "capabilities": ["capture", "diff", "restore", "classify"]
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+async fn load_mock_provider_plugin(state: &Arc<Mutex<AppState>>, root: &Path) -> String {
+    write_state_provider_manifest(root, "demo.notes", "notes");
+    let mut st = state.lock().await;
+    st.plugins.load_dev(root.to_str().unwrap()).unwrap();
+    let declared = st.plugins.declared_state_resource_providers();
+    assert_eq!(declared.len(), 1);
+    let key = declared[0].key.clone();
+    assert_eq!(key, "plugin:demo.notes:notes");
+    key
+}
+
+async fn install_mock_provider_bridge(
+    state: &Arc<Mutex<AppState>>,
+    root: &Path,
+    mock: Arc<StdMutex<MockProviderState>>,
+    timeout_ms: u64,
+) -> String {
+    write_state_provider_manifest(root, "demo.notes", "notes");
+    let mut st = state.lock().await;
+    st.plugins.load_dev(root.to_str().unwrap()).unwrap();
+    let declared = st.plugins.declared_state_resource_providers();
+    assert_eq!(declared.len(), 1);
+    let key = declared[0].key.clone();
+    let accepted = st.state_resources.install_test_bridge(
+        &declared,
+        move |params: serde_json::Value| -> Pin<
+            Box<dyn Future<Output = Result<serde_json::Value, String>> + Send>,
+        > {
+            let mock = mock.clone();
+            Box::pin(async move { mock_provider_response(mock, params).await })
+        },
+        timeout_ms,
+    );
+    assert_eq!(accepted, vec![key.clone()]);
+    key
+}
+
+#[tokio::test]
+async fn state_resource_provider_capture_records_summary_rows_and_classifies_changes() {
+    let (dir, state, session_id, _project) = setup_repo_session().await;
+    let mock = Arc::new(StdMutex::new(MockProviderState::new("v1")));
+    let provider_key = install_mock_provider_bridge(
+        &state,
+        &dir.path().join("provider-plugin"),
+        mock.clone(),
+        1_000,
+    )
+    .await;
+
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.states.len(), 2);
+    let context = listed.states.last().unwrap();
+    assert_eq!(context.edge_kind, "context");
+    assert_eq!(context.summary.resource.providers.len(), 1);
+    let provider = &context.summary.resource.providers[0];
+    assert_eq!(provider.provider, provider_key);
+    assert_eq!(provider.status, "complete");
+    assert!(provider.managed);
+    assert!(!provider.changed);
+    assert!(provider.snapshot_ref.is_some());
+    assert_eq!(provider.unmanaged.entries, vec!["notes.log"]);
+    {
+        let st = state.lock().await;
+        let (provider_name, status, snapshot_ref, summary_json): (String, String, String, String) =
+            st.db
+                .conn()
+                .query_row(
+                    "SELECT r.provider, r.status, r.snapshot_ref, r.summary_json
+                 FROM session_state_provider_resources l
+                 JOIN session_state_resources r ON r.id = l.resource_snapshot_id
+                 WHERE l.state_id = ?1",
+                    params![context.id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap();
+        assert_eq!(provider_name, provider_key);
+        assert_eq!(status, "complete");
+        assert_eq!(snapshot_ref, provider.snapshot_ref.clone().unwrap());
+        let parsed: serde_json::Value = serde_json::from_str(&summary_json).unwrap();
+        assert_eq!(parsed["provider"], json!(provider_key));
+    }
+
+    // Context changes without directory changes; the provider reports change,
+    // so the state becomes a lower resources layer.
+    mock.lock().unwrap().live = "v2".to_string();
+    append_message(
+        &state,
+        &session_id,
+        message("u2", "user", "second", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let changed = listed.states.last().unwrap();
+    assert_eq!(changed.edge_kind, "resources");
+    assert_eq!(changed.resource_depth, context.resource_depth + 1);
+    assert!(changed.summary.resource.changed);
+    assert!(changed.summary.resource.delta.modified.is_empty());
+    let provider = &changed.summary.resource.providers[0];
+    assert!(provider.managed && provider.changed);
+    assert_eq!(provider.delta.modified, vec!["notes:key"]);
+    assert_eq!(provider.delta.modified_count, 1);
+
+    // Context-only transition again; the provider matches its parent snapshot.
+    append_message(
+        &state,
+        &session_id,
+        message("u3", "user", "third", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let context_only = listed.states.last().unwrap();
+    assert_eq!(context_only.edge_kind, "context");
+    assert_eq!(context_only.resource_depth, changed.resource_depth);
+    let provider = &context_only.summary.resource.providers[0];
+    assert!(provider.managed && !provider.changed);
+}
+
+#[tokio::test]
+async fn state_resource_provider_without_runtime_is_unmanaged_and_state_stays_complete() {
+    let (dir, state, session_id, _project) = setup_repo_session().await;
+    let provider_key = load_mock_provider_plugin(&state, &dir.path().join("provider-plugin")).await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let latest = listed.states.last().unwrap();
+    assert_eq!(latest.capture_status, "complete");
+    assert_eq!(latest.edge_kind, "context");
+    assert_eq!(latest.summary.resource.providers.len(), 1);
+    let provider = &latest.summary.resource.providers[0];
+    assert_eq!(provider.provider, provider_key);
+    assert_eq!(provider.status, "unmanaged");
+    assert!(!provider.managed && !provider.changed);
+    assert_eq!(provider.snapshot_ref, None);
+    assert!(provider
+        .unmanaged
+        .note
+        .as_deref()
+        .unwrap_or("")
+        .contains("unavailable"));
+    let st = state.lock().await;
+    let (status, snapshot_ref): (String, String) = st
+        .db
+        .conn()
+        .query_row(
+            "SELECT r.status, r.snapshot_ref
+             FROM session_state_provider_resources l
+             JOIN session_state_resources r ON r.id = l.resource_snapshot_id
+             WHERE l.state_id = ?1 AND l.provider = ?2",
+            params![latest.id, provider_key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(status, "unmanaged");
+    assert_eq!(snapshot_ref, "");
+}
+
+#[tokio::test]
+async fn state_resource_provider_failure_and_timeout_mark_provider_incomplete() {
+    let (dir, state, session_id, _project) = setup_repo_session().await;
+    let mock = Arc::new(StdMutex::new(MockProviderState::new("v1")));
+    let provider_key = install_mock_provider_bridge(
+        &state,
+        &dir.path().join("provider-plugin"),
+        mock.clone(),
+        80,
+    )
+    .await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    assert_eq!(
+        list(&state, &session_id)
+            .await
+            .states
+            .last()
+            .unwrap()
+            .capture_status,
+        "complete"
+    );
+
+    mock.lock().unwrap().fail_capture = true;
+    append_message(
+        &state,
+        &session_id,
+        message("u2", "user", "second", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let failed = listed.states.last().unwrap();
+    assert_eq!(failed.capture_status, "incomplete");
+    let provider = &failed.summary.resource.providers[0];
+    assert_eq!(provider.status, "incomplete");
+    assert!(provider
+        .error
+        .as_deref()
+        .unwrap_or("")
+        .contains("mock capture failed"));
+    assert!(failed
+        .summary
+        .capture_error
+        .as_deref()
+        .unwrap_or("")
+        .contains(&provider_key));
+
+    mock.lock().unwrap().fail_capture = false;
+    mock.lock().unwrap().timeout_capture = true;
+    let started = Instant::now();
+    append_message(
+        &state,
+        &session_id,
+        message("u3", "user", "third", Some("complete")),
+        "user",
+    )
+    .await;
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(60));
+    assert!(elapsed < Duration::from_secs(1));
+    let listed = list(&state, &session_id).await;
+    let timed_out = listed.states.last().unwrap();
+    assert_eq!(timed_out.capture_status, "incomplete");
+    assert!(timed_out.summary.resource.providers[0]
+        .error
+        .as_deref()
+        .unwrap_or("")
+        .contains("timed out"));
+
+    mock.lock().unwrap().timeout_capture = false;
+    append_message(
+        &state,
+        &session_id,
+        message("u4", "user", "fourth", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let recovered = listed.states.last().unwrap();
+    assert_eq!(recovered.capture_status, "complete");
+    assert_eq!(recovered.summary.resource.providers[0].status, "complete");
+}
+
+#[tokio::test]
+async fn state_resource_provider_switch_conflicts_restores_and_handles_failures() {
+    let (dir, state, session_id, _project) = setup_repo_session().await;
+    let mock = Arc::new(StdMutex::new(MockProviderState::new("v1")));
+    let provider_key = install_mock_provider_bridge(
+        &state,
+        &dir.path().join("provider-plugin"),
+        mock.clone(),
+        1_000,
+    )
+    .await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states.last().unwrap().id.clone();
+    let s1_ref = listed.states.last().unwrap().summary.resource.providers[0]
+        .snapshot_ref
+        .clone()
+        .unwrap();
+
+    mock.lock().unwrap().live = "v2".to_string();
+    append_message(
+        &state,
+        &session_id,
+        message("u2", "user", "second", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    assert_ne!(s1_id, s2_id);
+
+    let conflict = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    match conflict {
+        StateSwitchError::ResourceConflict(conflict) => {
+            assert!(conflict.paths.iter().any(|path| path == &provider_key));
+            assert!(conflict
+                .changed_paths
+                .modified
+                .iter()
+                .any(|path| path == "notes:key"));
+        }
+        other => panic!("expected provider resource conflict, got {other:?}"),
+    }
+    assert_eq!(mock.lock().unwrap().live, "v2");
+    assert_eq!(
+        list(&state, &session_id).await.current_state_id.as_deref(),
+        Some(s2_id.as_str())
+    );
+
+    // A provider restore failure must fail the switch and never publish target.
+    mock.lock().unwrap().fail_restore = true;
+    let error = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::Incomplete(_)));
+    assert_eq!(mock.lock().unwrap().live, "v2");
+    let after_failure = list(&state, &session_id).await;
+    let current_after_failure = after_failure.current_state_id.clone().unwrap();
+    assert_ne!(current_after_failure, s1_id);
+    assert!(after_failure
+        .states
+        .iter()
+        .any(|state| state.id == current_after_failure));
+
+    // Confirming retry restores the provider snapshot and transcript.
+    mock.lock().unwrap().fail_restore = false;
+    let switched = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: current_after_failure,
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched.current_state_id, s1_id);
+    assert!(switched.backup_state_id.is_some());
+    assert_eq!(mock.lock().unwrap().live, "v1");
+    assert_eq!(
+        current_messages(&state, &session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1"]
+    );
+    let s1_row = state_row(&state, &session_id, &s1_id).await;
+    assert_eq!(
+        s1_row.summary.resource.providers[0].snapshot_ref.as_deref(),
+        Some(s1_ref.as_str())
+    );
+
+    // Disabling the provider makes a state with its snapshot unrestorable.
+    state
+        .lock()
+        .await
+        .plugins
+        .set_enabled("demo.notes", false)
+        .unwrap();
+    let error = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s2_id.clone(),
+            expected_current_state_id: s1_id.clone(),
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, StateSwitchError::Incomplete(_)));
+    assert_eq!(mock.lock().unwrap().live, "v1");
+}
+
+#[tokio::test]
+async fn state_resource_provider_fork_conflicts_restores_and_shares_target_resources() {
+    let (dir, state, session_id, _project) = setup_repo_session().await;
+    let mock = Arc::new(StdMutex::new(MockProviderState::new("v1")));
+    let provider_key = install_mock_provider_bridge(
+        &state,
+        &dir.path().join("provider-plugin"),
+        mock.clone(),
+        1_000,
+    )
+    .await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states.last().unwrap().id.clone();
+    let s1_snapshot = listed.states.last().unwrap().summary.resource.providers[0]
+        .snapshot_ref
+        .clone()
+        .unwrap();
+
+    mock.lock().unwrap().live = "v2".to_string();
+    append_message(
+        &state,
+        &session_id,
+        message("u2", "user", "second", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    let sessions_before = session_count(&state.lock().await.db);
+
+    let conflict = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap_err();
+    match conflict {
+        StateSwitchError::ResourceConflict(conflict) => {
+            assert!(conflict.paths.iter().any(|path| path == &provider_key));
+        }
+        other => panic!("expected provider fork conflict, got {other:?}"),
+    }
+    assert_eq!(session_count(&state.lock().await.db), sessions_before);
+    assert_eq!(mock.lock().unwrap().live, "v2");
+
+    // A provider restore failure during a confirmed fork leaves no new session.
+    mock.lock().unwrap().fail_restore = true;
+    let failed = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(failed, StateSwitchError::Incomplete(_)));
+    assert_eq!(session_count(&state.lock().await.db), sessions_before);
+    assert_eq!(mock.lock().unwrap().live, "v2");
+    assert_eq!(
+        list(&state, &session_id).await.current_state_id.as_deref(),
+        Some(s2_id.as_str())
+    );
+
+    mock.lock().unwrap().fail_restore = false;
+    let forked = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(forked.backup_state_id.is_some());
+    assert_eq!(mock.lock().unwrap().live, "v1");
+    assert_eq!(
+        list(&state, &session_id).await.current_state_id.as_deref(),
+        Some(s2_id.as_str())
+    );
+    let new_listed = list(&state, &forked.session_id).await;
+    assert_eq!(new_listed.states.len(), 1);
+    let root = &new_listed.states[0];
+    assert_eq!(
+        root.summary.resource.providers[0].snapshot_ref.as_deref(),
+        Some(s1_snapshot.as_str())
+    );
+    assert_eq!(
+        current_messages(&state, &forked.session_id)
+            .await
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1"]
+    );
+    let st = state.lock().await;
+    let source_resource_id: String = st
+        .db
+        .conn()
+        .query_row(
+            "SELECT resource_snapshot_id FROM session_state_provider_resources
+             WHERE state_id = ?1 AND provider = ?2",
+            params![s1_id, provider_key],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let fork_resource_id: String = st
+        .db
+        .conn()
+        .query_row(
+            "SELECT resource_snapshot_id FROM session_state_provider_resources
+             WHERE state_id = ?1 AND provider = ?2",
+            params![root.id, provider_key],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(source_resource_id, fork_resource_id);
+    drop(st);
+
+    // Shared provider resource rows survive source deletion and GC while the
+    // fork references them, then become collectable with the last state.
+    assert!(sessions::delete_session(&state.lock().await.db, &session_id).unwrap());
+    super::gc::gc_for_test(&state).await;
+    {
+        let st = state.lock().await;
+        let still_exists: bool = st
+            .db
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_state_resources WHERE id = ?1)",
+                params![fork_resource_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(still_exists);
+    }
+    assert!(sessions::delete_session(&state.lock().await.db, &forked.session_id).unwrap());
+    super::gc::gc_for_test(&state).await;
+    let st = state.lock().await;
+    let still_exists: bool = st
+        .db
+        .conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_state_resources WHERE id = ?1)",
+            params![fork_resource_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!still_exists);
 }

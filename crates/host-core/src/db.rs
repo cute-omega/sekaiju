@@ -7,7 +7,7 @@ pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -25,6 +25,7 @@ mod schema;
 mod session_collaboration_migration;
 mod session_state_migration;
 mod session_title_source_migration;
+mod state_resource_provider_migration;
 mod worktree_migration;
 pub(crate) use messages_identity_migration::migrate_v25_to_v26;
 pub(crate) use migrations::{
@@ -48,6 +49,7 @@ pub(crate) use repositories::{
 pub(crate) use schema::{PLAN_APPROVALS_SCHEMA, SCHEMA_LATEST, SESSION_TODO_DDL};
 pub(crate) use session_state_migration::{migrate_v24_to_v25, SESSION_STATES_DDL};
 pub(crate) use session_title_source_migration::migrate_v22_to_v23;
+pub(crate) use state_resource_provider_migration::migrate_v26_to_v27;
 pub(crate) use worktree_migration::{migrate_v23_to_v24, WORKTREE_DDL};
 
 pub fn now_ms() -> i64 {

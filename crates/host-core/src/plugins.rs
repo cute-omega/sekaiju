@@ -29,6 +29,7 @@ mod providers;
 mod registry;
 mod renderer;
 mod resolve;
+mod state_resources;
 mod validation;
 
 pub use manifest::PluginManifest;
@@ -73,6 +74,7 @@ pub(crate) use providers::{
     set_plugin_providers_enabled, sync_plugin_providers, MAX_PLUGIN_PROVIDER_MODELS,
 };
 pub(crate) use renderer::validate_renderer;
+pub(crate) use state_resources::{state_resource_provider_key, DeclaredStateResourceProvider};
 pub(crate) use validation::{is_local_package_url, package_host_allowed, validate_contributions};
 
 #[cfg(test)]

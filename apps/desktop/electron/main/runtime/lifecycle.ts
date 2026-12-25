@@ -103,6 +103,20 @@ export function createRuntimeLifecycle({
     return null;
   };
 
+  const syncStateResourceProviders = async (): Promise<void> => {
+    const host = runtimeState.host;
+    if (!host?.isAvailable()) return;
+    try {
+      await host.call("stateResources.configure", {
+        providers: plugins.getStateResourceProviders(),
+      });
+    } catch (error) {
+      logger.app("runtime", "warn", "state resource provider bridge update failed", {
+        data: String(error),
+      });
+    }
+  };
+
   // The restart policy itself (backoff, window budget, single flight) is the
   // shared supervisor; everything renderer- or plugin-facing stays here.
   const supervisor = new RuntimeSupervisor({
@@ -116,6 +130,7 @@ export function createRuntimeLifecycle({
         // the language-dependent rows it draws have to be restored here:
         // nothing else re-applies settings after a crash.
         await syncPluginDisplayLocale(host, getDisplayLocale());
+        await syncStateResourceProviders();
       },
       sidecar: startSidecar,
     },
@@ -287,6 +302,7 @@ export function createRuntimeLifecycle({
         data: String(error),
       });
     }
+    await syncStateResourceProviders();
 
     // The user's MCP servers are only registered here; each one connects the
     // first time a session that can see it is assembled.

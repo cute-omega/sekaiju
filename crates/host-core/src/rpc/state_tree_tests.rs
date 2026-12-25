@@ -420,6 +420,84 @@ async fn session_states_fork_creates_independent_session_and_emits_event() {
 }
 
 #[tokio::test]
+async fn state_resources_configure_intersects_declared_manifests() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let plugin_dir = dir.path().join("provider-plugin");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(plugin_dir.join("main.js"), "module.exports = {};\n").unwrap();
+    std::fs::write(
+        plugin_dir.join("manifest.json"),
+        json!({
+            "schemaVersion": 1,
+            "id": "demo.notes",
+            "name": "Notes",
+            "version": "0.1.0",
+            "main": "main.js",
+            "permissions": ["state.resourceProvider"],
+            "contributes": {
+                "stateResourceProviders": [{
+                    "id": "notes",
+                    "title": "Notes store",
+                    "capabilities": ["capture", "diff"]
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut app_state = AppState::open(&data_dir).unwrap();
+    app_state.handshook = true;
+    app_state
+        .plugins
+        .load_dev(plugin_dir.to_str().unwrap())
+        .unwrap();
+    let state = Arc::new(Mutex::new(app_state));
+    let tx = || mpsc::unbounded_channel().0;
+    let configured = handle_request(
+        state.clone(),
+        "stateResources.configure",
+        json!({
+            "providers": [
+                {
+                    "pluginId": "demo.notes",
+                    "providerId": "notes",
+                    "capabilities": ["capture", "diff"]
+                },
+                {
+                    "pluginId": "demo.notes",
+                    "providerId": "notes",
+                    "capabilities": ["capture"]
+                },
+                {
+                    "pluginId": "demo.missing",
+                    "providerId": "other",
+                    "capabilities": ["capture"]
+                }
+            ]
+        }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(configured["accepted"], json!(["plugin:demo.notes:notes"]));
+    assert_eq!(
+        configured["ignored"],
+        json!(["plugin:demo.notes:notes", "plugin:demo.missing:other"])
+    );
+    let missing = handle_request(
+        state,
+        "stateResources.resolve",
+        json!({ "requestId": "not-pending", "ok": true, "result": null }),
+        tx(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing.data.unwrap()["errorCode"], json!("NOT_FOUND"));
+}
+
+#[tokio::test]
 async fn session_states_switch_reports_conflict_and_emits_host_event() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");

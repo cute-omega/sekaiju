@@ -239,7 +239,8 @@ fn v24_database_gains_session_state_tables() {
         let db = Database::open(&path).unwrap();
         db.conn()
             .execute_batch(
-                "DROP TABLE session_state_heads;
+                "DROP TABLE session_state_provider_resources;
+                 DROP TABLE session_state_heads;
                  DROP TABLE session_state_resources;
                  DROP TABLE session_states;
                  PRAGMA user_version = 24;",
@@ -405,6 +406,53 @@ fn v25_to_v26_migration_preserves_messages_and_allows_shared_ids() {
 }
 
 #[test]
+fn v26_to_v27_migration_adds_provider_columns_and_link_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pi.sqlite");
+    let session_id = {
+        let db = Database::open(&path).unwrap();
+        let session =
+            crate::sessions::create_session(&db, Some("v26".into()), None, None, None, None)
+                .unwrap();
+        db.conn()
+            .execute_batch(
+                "DROP TABLE session_state_provider_resources;
+                 ALTER TABLE session_state_resources DROP COLUMN summary_json;
+                 ALTER TABLE session_state_resources DROP COLUMN status;
+                 ALTER TABLE session_state_resources DROP COLUMN snapshot_ref;
+                 PRAGMA user_version = 26;",
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO session_state_resources
+                    (id, session_id, provider, root_key, commit_hash, tree_hash, created_at)
+                 VALUES ('resource-v26', ?1, 'directory-git', '/repo', 'commit', 'tree', 1)",
+                params![&session.id],
+            )
+            .unwrap();
+        session.id
+    };
+    let db = Database::open(&path).unwrap();
+    assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
+    assert!(migration_backup_path(&path, 26).exists());
+    let preserved: (String, String, String) = db
+        .conn()
+        .query_row(
+            "SELECT snapshot_ref, status, summary_json FROM session_state_resources
+             WHERE id = 'resource-v26' AND session_id = ?1",
+            params![session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        preserved,
+        (String::new(), "complete".to_string(), "{}".to_string())
+    );
+    assert!(table_exists(db.conn(), "session_state_provider_resources"));
+}
+
+#[test]
 fn v24_to_v25_migration_preserves_data_and_reopen_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");
@@ -421,7 +469,8 @@ fn v24_to_v25_migration_preserves_data_and_reopen_is_idempotent() {
         .unwrap();
         db.conn()
             .execute_batch(
-                "DROP TABLE session_state_heads;
+                "DROP TABLE session_state_provider_resources;
+                 DROP TABLE session_state_heads;
                  DROP TABLE session_state_resources;
                  DROP TABLE session_states;
                  PRAGMA user_version = 24;",

@@ -2087,7 +2087,9 @@ fn state_resource_providers_require_permission_and_valid_shape() {
         ),
         &[],
     );
-    assert!(read_manifest_err(&invalid_id).contains("state resource provider id is missing or invalid"));
+    assert!(
+        read_manifest_err(&invalid_id).contains("state resource provider id is missing or invalid")
+    );
 
     let missing_title = dir.path().join("missing-title");
     write_plugin(
@@ -2100,13 +2102,22 @@ fn state_resource_providers_require_permission_and_valid_shape() {
         ),
         &[],
     );
-    assert!(read_manifest_err(&missing_title).contains("state resource provider notes requires a title"));
+    assert!(read_manifest_err(&missing_title)
+        .contains("state resource provider notes requires a title"));
 
     for (name, capabilities, expected) in [
         ("missing", json!(null), "requires capabilities"),
         ("empty", json!([]), "requires capabilities"),
-        ("unsupported", json!(["capture", "write"]), "unsupported capability write"),
-        ("duplicate-cap", json!(["capture", "capture"]), "declares capability capture twice"),
+        (
+            "unsupported",
+            json!(["capture", "write"]),
+            "unsupported capability write",
+        ),
+        (
+            "duplicate-cap",
+            json!(["capture", "capture"]),
+            "declares capability capture twice",
+        ),
     ] {
         let root = dir.path().join(name);
         let mut entry = json!({ "id": "notes", "title": "Notes", "capabilities": capabilities });
@@ -2118,12 +2129,17 @@ fn state_resource_providers_require_permission_and_valid_shape() {
             capability_manifest(json!({ "stateResourceProviders": [entry] }), grant.clone()),
             &[],
         );
-        assert!(read_manifest_err(&root).contains(expected), "{name}: {expected}");
+        assert!(
+            read_manifest_err(&root).contains(expected),
+            "{name}: {expected}"
+        );
     }
 
     let too_many = dir.path().join("too-many");
     let providers: Vec<Value> = (0..9)
-        .map(|index| json!({ "id": format!("p{index}"), "title": "P", "capabilities": ["capture"] }))
+        .map(
+            |index| json!({ "id": format!("p{index}"), "title": "P", "capabilities": ["capture"] }),
+        )
         .collect();
     write_plugin(
         &too_many,

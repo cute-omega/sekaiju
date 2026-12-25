@@ -39,10 +39,12 @@ CREATE TABLE IF NOT EXISTS session_state_heads (
 );
 "#;
 
-/// Current (v26) state-tree schema shared by fresh databases. Resource rows
+/// Current (v27) state-tree schema shared by fresh databases. Resource rows
 /// remember the session that captured them for repository naming, but they are
 /// not cascaded on session deletion: a forked session can still reference the
-/// source snapshot and startup GC removes rows only once unreachable.
+/// source snapshot and startup GC removes rows only once unreachable. Plugin
+/// provider rows carry an opaque snapshot_ref and JSON summary, and are linked
+/// to states through `session_state_provider_resources`.
 pub(crate) const SESSION_STATES_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS session_states (
   id                    TEXT PRIMARY KEY,
@@ -68,10 +70,22 @@ CREATE TABLE IF NOT EXISTS session_state_resources (
   root_key        TEXT NOT NULL,
   commit_hash     TEXT NOT NULL,
   tree_hash       TEXT NOT NULL,
-  created_at      INTEGER NOT NULL
+  created_at      INTEGER NOT NULL,
+  snapshot_ref    TEXT NOT NULL DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'complete',
+  summary_json    TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_session_state_resources_session
   ON session_state_resources(session_id);
+
+CREATE TABLE IF NOT EXISTS session_state_provider_resources (
+  state_id             TEXT NOT NULL REFERENCES session_states(id) ON DELETE CASCADE,
+  provider             TEXT NOT NULL,
+  resource_snapshot_id TEXT NOT NULL REFERENCES session_state_resources(id) ON DELETE CASCADE,
+  PRIMARY KEY (state_id, provider)
+);
+CREATE INDEX IF NOT EXISTS idx_session_state_provider_resources_resource
+  ON session_state_provider_resources(resource_snapshot_id);
 
 CREATE TABLE IF NOT EXISTS session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,

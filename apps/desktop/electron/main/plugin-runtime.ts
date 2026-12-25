@@ -437,6 +437,8 @@ export type PluginHostServices = {
     /** Hex form for Windows hard-fault codes, when applicable. */
     exitCodeHex?: string;
   }) => void;
+  /** Reports that the live state-resource provider list changed. */
+  onStateResourceProvidersChanged?: () => void;
   /** Fired when a resident service changes supervision state. */
   onServiceChange?: (status: PluginServiceStatus) => void;
   /** Fired after a development plugin was reloaded from disk, or failed to. */
@@ -596,6 +598,8 @@ const HOST_API_ALLOWLIST = new Set([
   "keyboard.registerGlobalShortcut",
   "keyboard.unregisterGlobalShortcut",
   "keyboard.listGlobalShortcuts",
+  "stateResources.registerProvider",
+  "stateResources.unregisterProvider",
 ]);
 
 /** Load must finish (module eval + onLoad) inside this budget. */
@@ -623,6 +627,9 @@ export const PLUGIN_COMPLETE_TIMEOUT_MS = 90_000;
 const PLUGIN_PANEL_TIMEOUT_MS = 30_000;
 /** OAuth login may wait for browser or device approval by the user. */
 const PLUGIN_PROVIDER_OAUTH_TIMEOUT_MS = 5 * 60_000;
+/** Host-core and the broker share this bound for one state resource callback. */
+const PLUGIN_STATE_RESOURCE_PROVIDER_TIMEOUT_MS = 10_000;
+const PLUGIN_STATE_RESOURCE_PROVIDER_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 const PANEL_SKILL_CHANNELS = new Set([
   "skill.list",
   "skill.read",
@@ -782,6 +789,8 @@ type LoadedPlugin = {
   deletes: number[];
   /** Memory-only grants created by a real panel drop gesture. */
   dropGrants: Map<string, { fullPath: string; requestPath: string }>;
+  /** Registered state resource providers declared by this plugin's manifest. */
+  stateResourceProviders: Map<string, { capabilities: string[] }>;
   child?: PluginProcessHandle;
   pending: Map<string, PendingCall>;
   nextCallId: number;
@@ -1492,6 +1501,117 @@ export class PluginRuntime {
     return parseSpeechAdapterReply(reply);
   }
 
+  /** Live resources a loaded plugin can capture/diff/restore for the state tree. */
+  getStateResourceProviders(): Array<{
+    pluginId: string;
+    providerId: string;
+    title: string;
+    capabilities: string[];
+  }> {
+    const out: Array<{
+      pluginId: string;
+      providerId: string;
+      title: string;
+      capabilities: string[];
+    }> = [];
+    for (const loaded of this.loaded.values()) {
+      if (loaded.disposing || !loaded.permissions.has("state.resourceProvider")) continue;
+      for (const contribution of loaded.manifest.contributes?.stateResourceProviders ?? []) {
+        const registered = loaded.stateResourceProviders.get(contribution.id);
+        if (!registered) continue;
+        out.push({
+          pluginId: loaded.manifest.id,
+          providerId: contribution.id,
+          title: contribution.title,
+          capabilities: [...registered.capabilities],
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Host-core bridge: execute one provider callback inside the plugin process. */
+  async invokeStateResourceProvider(input: {
+    pluginId: string;
+    providerId: string;
+    operation: string;
+    input: Record<string, unknown>;
+    timeoutMs?: number;
+  }): Promise<unknown> {
+    const loaded = this.loaded.get(input.pluginId);
+    if (!loaded?.child || loaded.disposing) {
+      throw apiError("NOT_FOUND", `plugin not loaded: ${input.pluginId}`);
+    }
+    this.assertPermission(loaded, "state.resourceProvider");
+    const contribution = (loaded.manifest.contributes?.stateResourceProviders ?? []).find(
+      (item) => item.id === input.providerId,
+    );
+    if (!contribution) {
+      throw apiError("NOT_FOUND", `state resource provider not declared: ${input.pluginId}/${input.providerId}`);
+    }
+    if (!loaded.stateResourceProviders.has(input.providerId)) {
+      throw apiError("NOT_FOUND", `state resource provider not registered: ${input.pluginId}/${input.providerId}`);
+    }
+    if (
+      input.operation === "classify" ||
+      !(contribution.capabilities as readonly string[]).includes(input.operation)
+    ) {
+      throw apiError(
+        "UNSUPPORTED",
+        `state resource provider ${input.providerId} does not declare ${input.operation}`,
+      );
+    }
+    const timeoutMs = Math.max(
+      1,
+      Math.min(
+        Number(input.timeoutMs) || PLUGIN_STATE_RESOURCE_PROVIDER_TIMEOUT_MS,
+        PLUGIN_STATE_RESOURCE_PROVIDER_TIMEOUT_MS,
+      ),
+    );
+    const timestamp = Date.now();
+    try {
+      const value = await this.sendToChild(
+        loaded,
+        {
+          t: "call",
+          method: "stateResourceProvider.invoke",
+          payload: {
+            providerId: input.providerId,
+            operation: input.operation,
+            input: input.input,
+          },
+        },
+        timeoutMs,
+      );
+      this.services.audit?.({
+        pluginId: input.pluginId,
+        api: `state.resourceProvider.${input.operation}`,
+        ok: true,
+        providerId: input.providerId,
+        ts: timestamp,
+      });
+      return value;
+    } catch (error) {
+      this.services.audit?.({
+        pluginId: input.pluginId,
+        api: `state.resourceProvider.${input.operation}`,
+        ok: false,
+        providerId: input.providerId,
+        errorCode: (error as PluginApiError)?.code ?? "PROVIDER_FAILED",
+        ts: timestamp,
+      });
+      throw error;
+    }
+  }
+
+  private notifyStateResourceProvidersChanged(): void {
+    try {
+      this.services.onStateResourceProvidersChanged?.();
+    } catch {
+      // A notification failure must not fail the plugin call that changed it.
+    }
+  }
+
   /** ExtensionAPI modules from loaded plugins holding `agent.extension`. */
   getAgentExtensions(): RegisteredAgentExtension[] {
     return [...this.agentExtensions.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -2078,6 +2198,7 @@ export class PluginRuntime {
       pending: new Map(),
       nextCallId: 1,
       disposing: false,
+      stateResourceProviders: new Map(),
     };
     this.loaded.set(manifest.id, loaded);
 
@@ -2172,6 +2293,7 @@ export class PluginRuntime {
     }
     this.clearContributions(pluginId);
     this.loaded.delete(pluginId);
+    this.notifyStateResourceProvidersChanged();
     // A reload unloads before it loads; its watch has to outlive that, and so
     // does the permission ceiling it reloads against.
     if (!this.reloading.has(pluginId)) {
@@ -2919,6 +3041,57 @@ export class PluginRuntime {
         this.tools.delete(pluginToolName(pluginId, String(args[0] ?? "")));
         return { ok: true };
       }
+      case "stateResources.registerProvider": {
+        this.assertPermission(loaded, "state.resourceProvider");
+        const descriptor = (args[0] ?? {}) as { id?: unknown; capabilities?: unknown };
+        const id = typeof descriptor.id === "string" ? descriptor.id.trim() : "";
+        if (!PLUGIN_STATE_RESOURCE_PROVIDER_ID_PATTERN.test(id)) {
+          throw apiError("INVALID_ARGUMENT", "state resource provider id is invalid");
+        }
+        const contribution = (loaded.manifest.contributes?.stateResourceProviders ?? []).find(
+          (item) => item.id === id,
+        );
+        if (!contribution) {
+          throw apiError("INVALID_ARGUMENT", `state resource provider is not declared: ${id}`);
+        }
+        const callbacks = Array.isArray(descriptor.capabilities)
+          ? [
+              ...new Set(
+                descriptor.capabilities.filter((value): value is string => typeof value === "string"),
+              ),
+            ].sort()
+          : [];
+        const declared: string[] = [...new Set<string>(contribution.capabilities)].sort();
+        // classify is a declaration that capture/diff results classify resource
+        // changes; it does not need a separate callback.
+        const required = declared.filter((capability) => capability !== "classify");
+        const missing = required.filter((capability) => !callbacks.includes(capability));
+        const extra = callbacks.filter((capability) => !declared.includes(capability));
+        if (missing.length > 0 || extra.length > 0) {
+          throw apiError(
+            "INVALID_ARGUMENT",
+            `state resource provider ${id} callbacks must match declared capabilities`,
+          );
+        }
+        loaded.stateResourceProviders.set(id, { capabilities: [...declared] });
+        this.notifyStateResourceProvidersChanged();
+        this.services.audit?.({
+          pluginId,
+          api: "stateResources.registerProvider",
+          ok: true,
+          providerId: id,
+          ts: Date.now(),
+        });
+        return { ok: true };
+      }
+      case "stateResources.unregisterProvider": {
+        this.assertPermission(loaded, "state.resourceProvider");
+        const id = String(args[0] ?? "").trim();
+        if (loaded.stateResourceProviders.delete(id)) {
+          this.notifyStateResourceProvidersChanged();
+        }
+        return { ok: true };
+      }
       case "speech.registerAdapter": {
         this.assertPermission(loaded, "speech.adapter.register");
         const descriptor = (args[0] ?? {}) as {
@@ -3205,6 +3378,7 @@ export class PluginRuntime {
     );
     this.clearContributions(pluginId);
     this.loaded.delete(pluginId);
+    this.notifyStateResourceProvidersChanged();
     void this.services.closePanel(pluginId);
     this.services.audit?.({
       pluginId,

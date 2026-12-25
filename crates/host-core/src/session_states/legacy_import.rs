@@ -214,6 +214,7 @@ async fn import_legacy_revision_variants(
                 changed: false,
                 delta: ResourceDelta::default(),
                 unmanaged: root.summary.resource.unmanaged.clone(),
+                providers: Vec::new(),
             },
             capture_error: None,
             origin: None,

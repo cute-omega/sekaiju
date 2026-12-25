@@ -18,11 +18,12 @@ use uuid::Uuid;
 
 use super::context::{self, LoadedContext};
 use super::directory::{self, SnapshotBudget};
+use super::providers;
 use super::restore::{
-    classify_git_failure, create_backup_state, drift_conflict, git_or_internal,
-    load_target_resource, remove_journal, update_journal, validate_request_id,
-    verify_target_objects, write_journal, RestoreJournal, StateSwitchError, TargetRow,
-    JOURNAL_DIRECTORY_RESTORED, JOURNAL_PREPARED,
+    classify_git_failure, create_backup_state, git_or_internal, load_target_resource,
+    remove_journal, update_journal, validate_request_id, verify_target_objects, write_journal,
+    RestoreJournal, StateSwitchError, TargetRow, JOURNAL_DIRECTORY_RESTORED, JOURNAL_PREPARED,
+    JOURNAL_PROVIDERS_RESTORED,
 };
 use super::{
     current_state, resolve_root, session_exists, state_by_id, ResourceDelta, ResourceSummary,
@@ -81,9 +82,11 @@ async fn create_fork_session(
     new_session_id: &str,
     title: &str,
 ) -> Result<String, StateSwitchError> {
-    let data_dir = {
+    let (data_dir, root_provider_summaries) = {
         let st = state.lock().await;
-        st.data_dir.clone()
+        let summaries = providers::fork_root_provider_summaries(st.db.conn(), &target.state.id)
+            .map_err(StateSwitchError::Internal)?;
+        (st.data_dir.clone(), summaries)
     };
     let now = now_ms();
     let created_at = ms_to_ts(now);
@@ -113,6 +116,7 @@ async fn create_fork_session(
             changed: false,
             delta: ResourceDelta::default(),
             unmanaged: target.state.summary.resource.unmanaged.clone(),
+            providers: root_provider_summaries,
         },
         capture_error: None,
         origin: Some(StateOrigin {
@@ -197,6 +201,8 @@ async fn create_fork_session(
             ],
         )
         .map_err(|error| StateSwitchError::Internal(error.into()))?;
+        providers::copy_provider_links(&tx, &target.state.id, &root_state_id)
+            .map_err(StateSwitchError::Internal)?;
         tx.execute(
             "INSERT INTO session_state_heads (session_id, current_state_id, updated_at)
              VALUES (?1, ?2, ?3)",
@@ -286,7 +292,8 @@ pub async fn fork(
     let canonical = crate::workspace::simple_canonicalize(&root)
         .with_context(|| format!("resolve managed directory {}", root.display()))
         .map_err(StateSwitchError::Internal)?;
-    if directory::root_key_for_path(&canonical) != target.resource_root_key {
+    let root_key = directory::root_key_for_path(&canonical);
+    if root_key != target.resource_root_key {
         return Err(StateSwitchError::Invalid(
             "state snapshot belongs to a different managed directory".to_string(),
         ));
@@ -325,11 +332,24 @@ pub async fn fork(
     let target_tree = target.resource_tree.clone();
     let new_session_id = Uuid::new_v4().to_string();
     let title = forked_session_title(&source_summary.title);
+    let workspace_path = canonical.to_string_lossy().to_string();
+    let directory_drift = actual_tree != target_tree;
+    let provider_drifts = providers::check_target_provider_drift(
+        state,
+        &source_session_id,
+        &data_dir,
+        &target.state.id,
+        &root_key,
+        &workspace_path,
+        &current_head,
+    )
+    .await?;
+    let provider_drifted = provider_drifts.iter().any(|drift| drift.changed);
     let mut backup_state_id: Option<String> = None;
 
-    if actual_tree == target_tree {
-        // No directory restore needed, but journal the creation so a crash
-        // between transcript write and DB publication is rolled forward.
+    if !directory_drift && !provider_drifted {
+        // No directory or provider restore needed, but journal the creation so
+        // a crash between transcript write and DB publication rolls forward.
         let now = now_ms();
         let journal = RestoreJournal {
             session_id: source_session_id.clone(),
@@ -345,6 +365,7 @@ pub async fn fork(
             kind: "fork".to_string(),
             new_session_id: Some(new_session_id.clone()),
             new_session_title: Some(title.clone()),
+            provider_restores: false,
         };
         write_journal(&data_dir, &journal).map_err(StateSwitchError::Internal)?;
         let root_state_id = match create_fork_session(
@@ -373,18 +394,51 @@ pub async fn fork(
         });
     }
 
-    let conflict_delta = directory::diff_trees(
-        &git,
-        &data_dir,
-        &source_session_id,
-        &target_tree,
-        &actual_tree,
-    )
-    .await
-    .unwrap_or_default();
+    let conflict_delta = if directory_drift {
+        directory::diff_trees(
+            &git,
+            &data_dir,
+            &source_session_id,
+            &target_tree,
+            &actual_tree,
+        )
+        .await
+        .unwrap_or_default()
+    } else {
+        ResourceDelta::default()
+    };
     if !request.confirm_resource_restore {
-        return Err(StateSwitchError::ResourceConflict(Box::new(
-            drift_conflict(conflict_delta, actual_tree, target_tree),
+        let conflict = providers::build_provider_conflict(
+            if directory_drift {
+                Some(conflict_delta)
+            } else {
+                None
+            },
+            actual_tree,
+            target_tree,
+            &provider_drifts,
+        )
+        .expect("directory or provider drift produces a conflict");
+        return Err(StateSwitchError::ResourceConflict(Box::new(conflict)));
+    }
+
+    let backup_id = Uuid::new_v4().to_string();
+    let (backup_providers, backup_errors) =
+        providers::capture_providers(providers::CaptureProvidersInput {
+            state,
+            session_id: &source_session_id,
+            new_state_id: &backup_id,
+            data_dir: &data_dir,
+            root_key: &root_key,
+            workspace_path: &workspace_path,
+            parent: Some(&current_head),
+            is_root: false,
+        })
+        .await;
+    if !backup_errors.is_empty() {
+        return Err(StateSwitchError::Incomplete(format!(
+            "could not back up drifted resource providers: {}",
+            backup_errors.join("; ")
         )));
     }
     let snapshot = directory::snapshot_directory(
@@ -406,9 +460,14 @@ pub async fn fork(
         )
         .await
         .unwrap_or_default();
-        return Err(StateSwitchError::ResourceConflict(Box::new(
-            drift_conflict(fresh_delta, snapshot.tree_hash, target_tree),
-        )));
+        let conflict = providers::build_provider_conflict(
+            Some(fresh_delta),
+            snapshot.tree_hash,
+            target_tree,
+            &provider_drifts,
+        )
+        .expect("fresh directory drift produces a conflict");
+        return Err(StateSwitchError::ResourceConflict(Box::new(conflict)));
     }
     let head_tree = current_head.resource_tree_hash.clone();
     let backup_delta = if head_tree.is_empty() {
@@ -424,14 +483,16 @@ pub async fn fork(
         .await
         .unwrap_or_default()
     };
-    let backup_id = create_backup_state(
+    create_backup_state(
         state,
         &source_session_id,
+        &backup_id,
         &current_head,
         snapshot,
         backup_delta,
         &actual_tree,
         false,
+        &backup_providers,
     )
     .await?;
     backup_state_id = Some(backup_id.clone());
@@ -451,25 +512,46 @@ pub async fn fork(
         kind: "fork".to_string(),
         new_session_id: Some(new_session_id.clone()),
         new_session_title: Some(title.clone()),
+        provider_restores: provider_drifted,
     };
     write_journal(&data_dir, &journal).map_err(StateSwitchError::Internal)?;
-    directory::restore_tree(
-        &git,
-        &data_dir,
-        &source_session_id,
-        &canonical,
-        &actual_tree,
-        &target_tree,
-    )
-    .await
-    .map_err(|error| match classify_git_failure(&error) {
-        Some(failure) => failure,
-        None => StateSwitchError::Internal(anyhow!(
-            "restore managed directory failed (fork journal retained): {error}"
-        )),
-    })?;
+    if directory_drift {
+        directory::restore_tree(
+            &git,
+            &data_dir,
+            &source_session_id,
+            &canonical,
+            &actual_tree,
+            &target_tree,
+        )
+        .await
+        .map_err(|error| match classify_git_failure(&error) {
+            Some(failure) => failure,
+            None => StateSwitchError::Internal(anyhow!(
+                "restore managed directory failed (fork journal retained): {error}"
+            )),
+        })?;
+    }
     update_journal(&data_dir, &mut journal, JOURNAL_DIRECTORY_RESTORED)
         .map_err(StateSwitchError::Internal)?;
+    if provider_drifted {
+        if let Err(error) = providers::restore_providers(
+            state,
+            &source_session_id,
+            &data_dir,
+            &target.state.id,
+            &root_key,
+            &workspace_path,
+            &provider_drifts,
+        )
+        .await
+        {
+            let _ = remove_journal(&data_dir, &source_session_id);
+            return Err(error);
+        }
+        update_journal(&data_dir, &mut journal, JOURNAL_PROVIDERS_RESTORED)
+            .map_err(StateSwitchError::Internal)?;
+    }
 
     let root_state_id = match create_fork_session(
         state,
@@ -543,6 +625,11 @@ pub(super) async fn recover_fork_journal(
     if new_exists {
         remove_journal(&data_dir, &source_session_id)?;
         return Ok(());
+    }
+    if journal.provider_restores && journal.phase != JOURNAL_PROVIDERS_RESTORED {
+        return Err(anyhow!(
+            "fork provider restore journal requires the live plugin provider runtime; journal retained"
+        ));
     }
 
     let summary = {
@@ -638,6 +725,7 @@ pub(crate) fn write_fork_journal_for_test(
         kind: "fork".to_string(),
         new_session_id: Some(new_session_id.to_string()),
         new_session_title: Some(new_session_title.to_string()),
+        provider_restores: false,
     };
     write_journal(data_dir, &journal)
 }

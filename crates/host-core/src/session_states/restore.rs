@@ -21,9 +21,10 @@ use uuid::Uuid;
 
 use super::context;
 use super::directory::{self, DirectorySnapshot, SnapshotBudget};
+use super::providers;
 use super::{
     current_state, resolve_root, session_exists, state_by_id, ResourceDelta, ResourceSummary,
-    StateRow, StateSummary,
+    StateResourceProviderSummary, StateRow, StateSummary,
 };
 use crate::db::{now_ms, Database, REMOTE_PROJECT_PREFIX};
 use crate::session_worktrees::git::GitRunner;
@@ -32,6 +33,7 @@ use crate::state::AppState;
 
 pub(super) const JOURNAL_PREPARED: &str = "prepared";
 pub(super) const JOURNAL_DIRECTORY_RESTORED: &str = "directory-restored";
+pub(super) const JOURNAL_PROVIDERS_RESTORED: &str = "providers-restored";
 pub(super) const JOURNAL_TRANSCRIPT_RESTORED: &str = "transcript-restored";
 const DEFAULT_TRANSITION_KIND: &str = "switch-branch";
 
@@ -131,6 +133,11 @@ pub(super) struct RestoreJournal {
     pub(super) new_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) new_session_title: Option<String>,
+    /// True when provider callbacks must finish before the new head is
+    /// published. Startup recovery cannot invoke plugin callbacks and retains
+    /// such a journal until the phase is `providers-restored`.
+    #[serde(default)]
+    pub(super) provider_restores: bool,
 }
 
 fn restore_dir(data_dir: &Path) -> PathBuf {
@@ -197,31 +204,6 @@ pub(super) fn validate_request_id(value: &str, label: &str) -> Result<(), StateS
         return Err(StateSwitchError::Invalid(format!("{label} is invalid")));
     }
     Ok(())
-}
-
-pub(super) fn drift_conflict(
-    delta: ResourceDelta,
-    actual_tree_hash: String,
-    expected_tree_hash: String,
-) -> StateConflict {
-    let mut paths = Vec::new();
-    for path in delta
-        .added
-        .iter()
-        .chain(delta.modified.iter())
-        .chain(delta.deleted.iter())
-    {
-        if !paths.contains(path) {
-            paths.push(path.clone());
-        }
-    }
-    StateConflict {
-        kind: "resource_drift".to_string(),
-        paths,
-        changed_paths: delta,
-        tree_hash: actual_tree_hash,
-        expected_tree_hash,
-    }
 }
 
 pub(super) struct TargetRow {
@@ -330,15 +312,17 @@ pub(super) async fn verify_target_objects(
 pub(super) async fn create_backup_state(
     state: &Arc<Mutex<AppState>>,
     session_id: &str,
+    backup_id: &str,
     head: &StateRow,
     snapshot: DirectorySnapshot,
     delta: ResourceDelta,
     actual_tree_hash: &str,
     advance_head: bool,
+    provider_summaries: &[StateResourceProviderSummary],
 ) -> Result<String, StateSwitchError> {
     let resource_id = Uuid::new_v4().to_string();
-    let backup_id = Uuid::new_v4().to_string();
     let now = now_ms();
+    let root_key = snapshot.root_key.clone();
     let mut context_summary = head.summary.context.clone();
     context_summary.message_delta = 0;
     context_summary.compaction_delta = 0;
@@ -349,6 +333,7 @@ pub(super) async fn create_backup_state(
             changed: true,
             delta,
             unmanaged: snapshot.unmanaged.clone(),
+            providers: provider_summaries.to_vec(),
         },
         capture_error: None,
         origin: None,
@@ -399,6 +384,15 @@ pub(super) async fn create_backup_state(
         ],
     )
     .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    providers::insert_provider_summaries(
+        &tx,
+        backup_id,
+        session_id,
+        &root_key,
+        provider_summaries,
+        now,
+    )
+    .map_err(StateSwitchError::Internal)?;
     if advance_head {
         let updated = tx
             .execute(
@@ -416,7 +410,7 @@ pub(super) async fn create_backup_state(
     }
     tx.commit()
         .map_err(|error| StateSwitchError::Internal(error.into()))?;
-    Ok(backup_id)
+    Ok(backup_id.to_string())
 }
 
 async fn publish_head(
@@ -611,27 +605,68 @@ pub async fn switch(
     .await
     .map_err(|error| git_or_internal("scan managed directory failed", error))?;
     let expected_head_tree = current.resource_tree_hash.clone();
+    let directory_drift = actual_tree != expected_head_tree;
+    let directory_delta = if directory_drift && !expected_head_tree.is_empty() {
+        directory::diff_trees(
+            &git,
+            &data_dir,
+            &session_id,
+            &expected_head_tree,
+            &actual_tree,
+        )
+        .await
+        .unwrap_or_default()
+    } else {
+        ResourceDelta::default()
+    };
+    let workspace_path = canonical.to_string_lossy().to_string();
+    let provider_drifts = providers::check_target_provider_drift(
+        state,
+        &session_id,
+        &data_dir,
+        &target.state.id,
+        &root_key,
+        &workspace_path,
+        &current,
+    )
+    .await?;
+    let provider_drifted = provider_drifts.iter().any(|drift| drift.changed);
     let mut backup_state_id: Option<String> = None;
     let mut new_head_id = current.id.clone();
     let mut from_tree = expected_head_tree.clone();
 
-    if actual_tree != expected_head_tree {
-        let delta = if expected_head_tree.is_empty() {
-            ResourceDelta::default()
-        } else {
-            directory::diff_trees(
-                &git,
-                &data_dir,
-                &session_id,
-                &expected_head_tree,
-                &actual_tree,
-            )
-            .await
-            .unwrap_or_default()
-        };
+    if directory_drift || provider_drifted {
         if !request.confirm_resource_restore {
-            return Err(StateSwitchError::ResourceConflict(Box::new(
-                drift_conflict(delta, actual_tree, expected_head_tree),
+            let conflict = providers::build_provider_conflict(
+                if directory_drift {
+                    Some(directory_delta)
+                } else {
+                    None
+                },
+                actual_tree,
+                expected_head_tree,
+                &provider_drifts,
+            )
+            .expect("directory or provider drift produces a conflict");
+            return Err(StateSwitchError::ResourceConflict(Box::new(conflict)));
+        }
+        let backup_id = Uuid::new_v4().to_string();
+        let (backup_providers, backup_errors) =
+            providers::capture_providers(providers::CaptureProvidersInput {
+                state,
+                session_id: &session_id,
+                new_state_id: &backup_id,
+                data_dir: &data_dir,
+                root_key: &root_key,
+                workspace_path: &workspace_path,
+                parent: Some(&current),
+                is_root: false,
+            })
+            .await;
+        if !backup_errors.is_empty() {
+            return Err(StateSwitchError::Incomplete(format!(
+                "could not back up drifted resource providers: {}",
+                backup_errors.join("; ")
             )));
         }
         let snapshot = directory::snapshot_directory(
@@ -655,18 +690,30 @@ pub async fn switch(
             )
             .await
             .unwrap_or_default();
-            return Err(StateSwitchError::ResourceConflict(Box::new(
-                drift_conflict(delta, snapshot.tree_hash, expected_head_tree),
-            )));
+            let conflict = providers::build_provider_conflict(
+                Some(delta),
+                snapshot.tree_hash,
+                expected_head_tree,
+                &provider_drifts,
+            )
+            .expect("fresh directory drift produces a conflict");
+            return Err(StateSwitchError::ResourceConflict(Box::new(conflict)));
         }
-        let backup_id = create_backup_state(
+        let backup_delta = if directory_drift {
+            directory_delta.clone()
+        } else {
+            ResourceDelta::default()
+        };
+        create_backup_state(
             state,
             &session_id,
+            &backup_id,
             &current,
             snapshot,
-            delta.clone(),
+            backup_delta,
             &actual_tree,
             true,
+            &backup_providers,
         )
         .await?;
         backup_state_id = Some(backup_id.clone());
@@ -689,6 +736,7 @@ pub async fn switch(
         kind: "switch".to_string(),
         new_session_id: None,
         new_session_title: None,
+        provider_restores: provider_drifted,
     };
     write_journal(&data_dir, &journal).map_err(StateSwitchError::Internal)?;
 
@@ -709,6 +757,25 @@ pub async fn switch(
     })?;
     update_journal(&data_dir, &mut journal, JOURNAL_DIRECTORY_RESTORED)
         .map_err(StateSwitchError::Internal)?;
+
+    if provider_drifted {
+        if let Err(error) = providers::restore_providers(
+            state,
+            &session_id,
+            &data_dir,
+            &target.state.id,
+            &root_key,
+            &workspace_path,
+            &provider_drifts,
+        )
+        .await
+        {
+            let _ = remove_journal(&data_dir, &session_id);
+            return Err(error);
+        }
+        update_journal(&data_dir, &mut journal, JOURNAL_PROVIDERS_RESTORED)
+            .map_err(StateSwitchError::Internal)?;
+    }
 
     {
         let st = state.lock().await;
@@ -799,6 +866,16 @@ async fn recover_switch_one(state: &Arc<Mutex<AppState>>, journal: &RestoreJourn
         };
         remove_journal(&data_dir, &session_id)?;
         return Ok(());
+    }
+    if journal.provider_restores
+        && !matches!(
+            journal.phase.as_str(),
+            JOURNAL_PROVIDERS_RESTORED | JOURNAL_TRANSCRIPT_RESTORED
+        )
+    {
+        return Err(anyhow!(
+            "provider restore journal requires the live plugin provider runtime; journal retained"
+        ));
     }
 
     let root = {
@@ -939,6 +1016,7 @@ pub(crate) fn write_journal_for_test(
         kind: "switch".to_string(),
         new_session_id: None,
         new_session_title: None,
+        provider_restores: false,
     };
     write_journal(data_dir, &journal)
 }

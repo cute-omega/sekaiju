@@ -52,16 +52,17 @@ pub(super) fn validate(map: &Map<String, Value>, manifest: &PluginManifest) -> R
         let Some(capabilities) = obj.get("capabilities") else {
             bail!("PLUGIN_INVALID: state resource provider {id} requires capabilities");
         };
-        let capabilities = array_of(capabilities, "contributes.stateResourceProviders.capabilities")?;
+        let capabilities = array_of(
+            capabilities,
+            "contributes.stateResourceProviders.capabilities",
+        )?;
         if capabilities.is_empty() {
             bail!("PLUGIN_INVALID: state resource provider {id} requires capabilities");
         }
         let mut seen_capabilities: Vec<&str> = Vec::new();
         for capability in capabilities {
             let capability = capability.as_str().ok_or_else(|| {
-                anyhow!(
-                    "PLUGIN_INVALID: state resource provider {id} capabilities must be strings"
-                )
+                anyhow!("PLUGIN_INVALID: state resource provider {id} capabilities must be strings")
             })?;
             if !STATE_RESOURCE_PROVIDER_CAPABILITIES.contains(&capability) {
                 bail!(

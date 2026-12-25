@@ -151,6 +151,10 @@ function normalizeBytes(value) {
 const commands = new Map();
 const tools = new Map();
 const speechHandles = new Map();
+// State-tree resource provider callbacks declared in the manifest and
+// registered by this plugin. Functions stay in this process; the broker only
+// stores descriptors and proxies invocations back here.
+const stateResourceProviders = new Map();
 // Parent initiated OAuth callbacks can outlive the UI prompt. Their own
 // cancellation signal lets the plugin stop polling or clean up local state.
 const parentCallControllers = new Map();
@@ -238,6 +242,40 @@ function buildApi() {
       unregisterAdapter: async (protocol) => {
         speechHandles.delete(String(protocol ?? ""));
         await call("speech.unregisterAdapter", [protocol]);
+      },
+    },
+    stateResources: {
+      registerProvider: async (provider) => {
+        if (!provider || typeof provider !== "object" || Array.isArray(provider)) {
+          throw new Error("state resource provider must be an object");
+        }
+        if (typeof provider.id !== "string" || !provider.id) {
+          throw new Error("state resource provider id is required");
+        }
+        const callbacks = {};
+        for (const capability of ["capture", "diff", "restore", "classify"]) {
+          if (provider[capability] === undefined) continue;
+          if (typeof provider[capability] !== "function") {
+            throw new Error(`state resource provider ${provider.id} ${capability} must be a function`);
+          }
+          callbacks[capability] = provider[capability];
+        }
+        if (Object.keys(callbacks).length === 0) {
+          throw new Error(`state resource provider ${provider.id} needs at least one callback`);
+        }
+        stateResourceProviders.set(provider.id, callbacks);
+        try {
+          await call("stateResources.registerProvider", [
+            { id: provider.id, capabilities: Object.keys(callbacks) },
+          ]);
+        } catch (error) {
+          stateResourceProviders.delete(provider.id);
+          throw error;
+        }
+      },
+      unregisterProvider: async (id) => {
+        stateResourceProviders.delete(String(id ?? ""));
+        await call("stateResources.unregisterProvider", [id]);
       },
     },
     ui: {
@@ -569,6 +607,22 @@ async function handleParentCall(method, payload, invocationId, callId) {
       }
       return handle(payload ?? {});
     }
+    case "stateResourceProvider.invoke": {
+      const provider = stateResourceProviders.get(String(payload?.providerId ?? ""));
+      if (!provider) {
+        const error = new Error(`state resource provider not registered: ${payload?.providerId}`);
+        error.code = "STATE_RESOURCE_PROVIDER_NOT_REGISTERED";
+        throw error;
+      }
+      const operation = String(payload?.operation ?? "");
+      const handler = provider[operation];
+      if (typeof handler !== "function") {
+        const error = new Error(`state resource provider ${payload?.providerId} does not implement ${operation}`);
+        error.code = "STATE_RESOURCE_CAPABILITY_UNSUPPORTED";
+        throw error;
+      }
+      return handler(payload?.input ?? {});
+    }
     case "tool.execute": {
       if (typeof invocationId !== "string" || !invocationId || invocations.has(invocationId)) {
         throw toolAbortedError("A unique host tool invocation ID is required");
@@ -677,6 +731,7 @@ async function handleParentCall(method, payload, invocationId, callId) {
       commands.clear();
       tools.clear();
       speechHandles.clear();
+      stateResourceProviders.clear();
       services.clear();
       busHandlers.clear();
       eventListeners.clear();

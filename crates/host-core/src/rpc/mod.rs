@@ -290,6 +290,10 @@ fn spawn_stdout_writer(
 
 pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
     let (tx, rx) = mpsc::unbounded_channel::<String>();
+    {
+        let mut st = state.lock().await;
+        st.state_resources.set_notifier(tx.clone());
+    }
     // Keep request tasks bounded as well as tool executions. Tool calls have
     // their own class/session budgets below; this cap protects the host from
     // non-tool RPC bursts and prevents an unbounded tokio task fan-out.
@@ -1887,7 +1891,8 @@ async fn handle_request(
                 "version": HOST_VERSION,
                 "capabilities": [
                     "tools", "sessions", "providers", "secrets", "plugins", "permissions",
-                    "scheduled", "artifacts", "plans", "search", "turns", "notifications"
+                    "scheduled", "artifacts", "plans", "search", "turns", "notifications",
+                    "stateResources"
                 ]
             }))
         }
@@ -4829,6 +4834,38 @@ async fn handle_request(
             Ok(json!({ "requests": st.permissions.pending_requests(session_id) }))
         }
 
+        "stateResources.configure" => {
+            let providers = match params.get("providers") {
+                Some(value) => value
+                    .as_array()
+                    .cloned()
+                    .ok_or_else(|| rpc_err(1002, "providers must be an array", "INVALID_PARAMS"))?,
+                None => Vec::new(),
+            };
+            let mut st = state.lock().await;
+            let declared = st.plugins.declared_state_resource_providers();
+            let (accepted, ignored) = st
+                .state_resources
+                .configure(&declared, &providers)
+                .map_err(|error| rpc_err(1002, error, "INVALID_PARAMS"))?;
+            Ok(json!({ "accepted": accepted, "ignored": ignored }))
+        }
+        "stateResources.resolve" => {
+            let request_id = params
+                .get("requestId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "requestId required", "INVALID_PARAMS"))?;
+            let mut st = state.lock().await;
+            if st.state_resources.resolve(request_id, params.clone()) {
+                Ok(json!({ "ok": true }))
+            } else {
+                Err(rpc_err(
+                    1007,
+                    "provider request is unknown or expired",
+                    "NOT_FOUND",
+                ))
+            }
+        }
         "plugins.setLocale" => {
             // The desktop shell owns the app language — `settings.language`, or
             // the OS locale while that is `auto` — so it pushes the resolved

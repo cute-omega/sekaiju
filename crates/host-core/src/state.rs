@@ -77,6 +77,8 @@ pub struct AppState {
     pub hashline: crate::tools::HashlineStore,
     /// Per-session locks serializing state-tree capture around durable steps.
     pub state_tree_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    /// Runtime provider bridge and callback bookkeeping for Phase 6 resources.
+    pub(crate) state_resources: crate::session_states::providers::StateResourceRuntime,
 }
 
 impl AppState {
@@ -156,6 +158,7 @@ impl AppState {
             pending_bash_aborts: HashMap::new(),
             hashline: crate::tools::HashlineStore::new(),
             state_tree_locks: HashMap::new(),
+            state_resources: crate::session_states::providers::StateResourceRuntime::default(),
         })
     }
 
@@ -311,6 +314,7 @@ impl AppState {
         self.pending_bash_aborts.clear();
         self.plugin_execs.clear();
         self.remote_execs.clear();
+        self.state_resources.shutdown();
     }
 
     pub fn uptime_ms(&self) -> u64 {

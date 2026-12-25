@@ -86,6 +86,61 @@ export function createHostRuntime({
     // Notifications from a previous host generation must never reach the
     // current plugin/renderer bridge after a restart.
     if (runtimeState.host !== h) return;
+    if (method === "stateResources.invoke") {
+      const q = (params ?? {}) as Record<string, unknown>;
+      const requestId = typeof q.requestId === "string" ? q.requestId : "";
+      if (!requestId) return;
+      const providerInput: Record<string, unknown> = { operation: q.operation };
+      for (const key of [
+        "sessionId",
+        "pluginId",
+        "providerId",
+        "rootKey",
+        "workspacePath",
+        "storageDir",
+        "targetStateId",
+        "parentSnapshotRef",
+        "targetSnapshotRef",
+        "currentSnapshotRef",
+      ]) {
+        if (q[key] !== undefined) providerInput[key] = q[key];
+      }
+      void (async () => {
+        try {
+          const result = await plugins.invokeStateResourceProvider({
+            pluginId: String(q.pluginId ?? ""),
+            providerId: String(q.providerId ?? ""),
+            operation: String(q.operation ?? ""),
+            input: providerInput,
+            timeoutMs: typeof q.timeoutMs === "number" ? q.timeoutMs : undefined,
+          });
+          if (runtimeState.host !== h) return;
+          await h.call("stateResources.resolve", {
+            requestId,
+            ok: true,
+            result: result ?? null,
+          });
+        } catch (error) {
+          if (runtimeState.host !== h) return;
+          const code = (error as { code?: unknown } | null)?.code;
+          await h
+            .call("stateResources.resolve", {
+              requestId,
+              ok: false,
+              error: {
+                ...(typeof code === "string" ? { code } : {}),
+                message: error instanceof Error ? error.message : String(error),
+              },
+            })
+            .catch((resolveError) => {
+              logger.app("runtime", "warn", "state resource provider resolution failed", {
+                data: String(resolveError),
+              });
+            });
+        }
+      })();
+      return;
+    }
     if (method === "tools.remoteExecute") {
       void remoteTools.execute(params as RemoteWorkspaceToolRequest);
       return;

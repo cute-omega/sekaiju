@@ -144,7 +144,8 @@ fn load_retention_state(
     let mut commits_stmt = db.conn().prepare_cached(
         "SELECT r.session_id, r.commit_hash
          FROM session_state_resources r
-         WHERE EXISTS(SELECT 1 FROM session_states s
+         WHERE r.commit_hash != ''
+           AND EXISTS(SELECT 1 FROM session_states s
                       WHERE s.resource_snapshot_id = r.id)",
     )?;
     let mut commits: HashMap<String, HashSet<String>> = HashMap::new();
@@ -238,6 +239,9 @@ pub(super) async fn collect_garbage(state: &Arc<Mutex<AppState>>) {
              WHERE id NOT IN (
                SELECT resource_snapshot_id FROM session_states
                WHERE resource_snapshot_id != ''
+             )
+             AND id NOT IN (
+               SELECT resource_snapshot_id FROM session_state_provider_resources
              )",
             [],
         ) {
