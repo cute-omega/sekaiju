@@ -218,6 +218,23 @@ MCP 市场只接受无凭据的公网 HTTPS 源和目录端点。Main 在每一�
   JSON 请求体上限 64 KiB，校验 `Content-Type`，并返回 `Cache-Control: no-store`。
   参见 [23-session-state-tree](/zh-CN/spec/03-runtime/23-session-state-tree) §2.9。
 
+### 8.2 跨网中继边界
+
+- 可选中继是部署在用户自己 Cloudflare 账户中的 Worker（仓库不包含账户 ID 或密钥），
+  由 Durable Object 保存房间绑定与已签发的 client token。它只是传输层：转发上限
+  256 KiB 的帧，每个房间允许 1 个 host 与最多 8 个 client，对配对尝试限速，并且不
+  记录帧内容、URL、配对码或令牌。
+- Host 通过出站 WSS 连接并使用持久化 `deviceToken` 鉴权，该令牌与 LAN 令牌分开保存
+  在 `<data_dir>/web-access-relay.json`（`0600`）。配对使用 8 位 Crockford Base32
+  码（40 随机位），一次性、10 分钟 TTL，并对失败尝试限速；生成的 client token 可以
+  逐个或全部撤销，host 断开时会关闭并通知 client。远程中继地址必须使用
+  `https://`/`wss://`，明文 `http://`/`ws://` 仅限回环开发。
+- 中继请求在 host 上由与 LAN HTTP 相同的鉴权处理器执行，因此 LAN Bearer 令牌、
+  请求体/Content-Type 限制以及状态冲突语义仍然生效。Worker 无法访问 host RPC、
+  文件系统或凭据，只能看到帧流量。传输降级顺序为 LAN 直连 → P2P（阶段 8c 预留）
+  → 中继。参见 [23-session-state-tree](/zh-CN/spec/03-runtime/23-session-state-tree)
+  §2.9。Worker 部署与测试位于 `workers/web-access-relay/`。
+
 ## 9. 主机进程攻击面
 
 - host-core 在 stdio 上向 Electron 主进程讲述 NDJSON JSON-RPC

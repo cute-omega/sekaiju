@@ -632,6 +632,45 @@ switch.
   tunnel, keep the token secret, and protect the data directory. The settings
   UI exposes enable, port, and LAN controls, live status and errors, copy-link,
   and regenerate-token actions.
+- **Cross-network relay (Stage 8b)**: transport falls back in the order LAN
+  direct → P2P WebRTC (interface reserved for Stage 8c) → Cloudflare Worker
+  relay. The web client talks to one transport interface,
+  `request(method, path, body)` plus `subscribe(status)`, with `direct`,
+  `relay`, and reserved `p2p` kinds shown by the top connection badge. Direct
+  mode keeps same-origin fetch; relay mode uses versioned WSS frames
+  `{v: 1, id, type: "req" | "res" | "err" | "event", ...}` with auto-increment
+  ids and the same `{error, code}` errors (including `STATE_CONFLICT`). The new
+  setting `webAccess.relayUrl` is optional and defaults to empty (off); remote
+  relays require `https://` or `wss://`, with plain `http://`/`ws://` allowed
+  only for loopback development. When enabled with a relay URL, Electron main
+  opens an outbound
+  `wss://<relay>/ws?role=host&room=<roomId>&token=<deviceToken>` connection.
+  `roomId` and `deviceToken` are generated persistently in
+  `<data_dir>/web-access-relay.json` with owner-only permissions, separate from
+  the LAN access token, and neither is ever logged.
+- **Pairing and relay rooms**: the host generates an 8-character Crockford
+  Base32 pairing code (40 random bits, excluding I/L/O/U) with a 10-minute TTL.
+  Settings displays the relay address and code; `POST /pair {code}` on the
+  Worker exchanges it once for a `clientToken` (stored in browser
+  `localStorage`), which the browser uses on `/ws?role=client&room=…`. The
+  Worker keeps one host and at most 8 clients per room, enforces a 256 KiB
+  frame limit and 50 frames/second per client, rate-limits failed pairing
+  attempts, and disconnects clients with a `host_disconnected` event when the
+  host drops. The host can regenerate the pairing code without disturbing
+  clients, kick one client, or revoke all clients (a fresh code is issued and
+  existing client sockets are closed and tokens rejected). The Worker does not
+  log frame contents, URLs, pairing codes, or tokens; Durable Object storage
+  holds only the room binding and token state needed for relay routing.
+- **Relay execution stays on the host**: relayed `req` frames carry the
+  request headers, including the host bearer token granted to a paired client
+  after it joins, and are passed to the exact same
+  `WebAccessRequestHandler` as LAN HTTP. Token authentication, the 64 KiB JSON
+  body limit, content-type checks, RPC mapping, and conflict payloads therefore
+  cannot diverge between LAN and relay paths. The LAN listener remains
+  available while the relay tunnel is connected, reconnects with exponential
+  backoff capped at 30 seconds, and stops when disabled or when the app exits.
+  The Worker deployment, static-asset sync, and tests live in
+  `workers/web-access-relay/`.
 
 ## 3. Phased implementation plan
 

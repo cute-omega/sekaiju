@@ -325,6 +325,30 @@ host-core. They do not change the loopback-only rule above.
   `Content-Type`, and return `Cache-Control: no-store`. See
   [23-session-state-tree](../03-runtime/23-session-state-tree.md) §2.9.
 
+### 8.2 Cross-network relay boundary
+
+- The optional relay is a Cloudflare Worker deployed to the user's own
+  account (the repository contains no account ids or secrets) with a Durable
+  Object holding room bindings and issued client tokens. It is a transport:
+  it forwards 256 KiB-bounded frames, allows one host and at most 8 clients
+  per room, rate-limits pairing attempts, and does not log frame contents,
+  URLs, pairing codes, or tokens.
+- Host access is an outbound WSS connection authenticated by a persistent
+  `deviceToken` kept separately from the LAN token in
+  `<data_dir>/web-access-relay.json` (`0600`). Pairing uses an 8-character
+  Crockford Base32 code (40 random bits), one-time use, 10-minute TTL and
+  failed-attempt rate limiting; the resulting client tokens can be revoked
+  individually or all at once, and host disconnect closes and notifies
+  clients. Remote relay URLs require `https://`/`wss://`; plain `http://`/
+  `ws://` is limited to loopback development.
+- Relayed requests are executed on the host by the same authenticated handler
+  as LAN HTTP, so the LAN bearer token, body/content-type limits, and state
+  conflict semantics still apply. The Worker has no host RPC, filesystem, or
+  credential access; it only sees framed traffic. Transport fallback is LAN
+  direct → P2P (reserved for Stage 8c) → relay. See
+  [23-session-state-tree](../03-runtime/23-session-state-tree.md) §2.9.
+  Worker deployment and tests live in `workers/web-access-relay/`.
+
 ## 9. Host process attack surface
 
 - host-core speaks NDJSON JSON-RPC on stdio to the Electron main process
