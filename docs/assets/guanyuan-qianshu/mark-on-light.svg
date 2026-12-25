@@ -4,7 +4,7 @@
   <line x1="150" y1="86" x2="150" y2="182" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
   <line x1="150" y1="182" x2="94" y2="240" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
   <line x1="150" y1="182" x2="206" y2="240" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="150" cy="86" r="14" fill="#c98410"/>
+  <circle cx="150" cy="86" r="24" fill="#c98410"/>
   <circle cx="226" cy="86" r="14" fill="#f4efe3" stroke="#c98410" stroke-width="5"/>
   <circle cx="150" cy="182" r="24" fill="#16a85a"/>
   <circle cx="94" cy="240" r="14" fill="#f4efe3" stroke="#16a85a" stroke-width="5"/>
