@@ -1,12 +1,13 @@
 <svg viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
-<defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#16a85a" stop-opacity="0.34"/><stop offset="55%" stop-color="#16a85a" stop-opacity="0.12"/><stop offset="100%" stop-color="#16a85a" stop-opacity="0"/></radialGradient></defs><circle cx="150" cy="182" r="56" fill="url(#g)"/>
-  <line x1="150" y1="86" x2="226" y2="86" stroke="#0e9f77" stroke-width="6" stroke-linecap="round"/>
-  <line x1="150" y1="86" x2="150" y2="182" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
-  <line x1="150" y1="182" x2="94" y2="240" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
-  <line x1="150" y1="182" x2="206" y2="240" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="150" cy="86" r="24" fill="#c77c02"/>
-  <circle cx="226" cy="86" r="14" fill="#f4efe3" stroke="#14532d" stroke-width="5"/>
-  <circle cx="150" cy="182" r="24" fill="#16a85a"/>
-  <circle cx="94" cy="240" r="14" fill="#f4efe3" stroke="#14532d" stroke-width="5"/>
-  <circle cx="206" cy="240" r="14" fill="#f4efe3" stroke="#14532d" stroke-width="5"/>
+<defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#16a85a" stop-opacity="0.32"/><stop offset="55%" stop-color="#16a85a" stop-opacity="0.11"/><stop offset="100%" stop-color="#16a85a" stop-opacity="0"/></radialGradient></defs>
+<circle cx="176" cy="196" r="56" fill="url(#g)"/>
+<line x1="100" y1="92" x2="186" y2="92" stroke="#0e9f77" stroke-width="6" stroke-linecap="round"/>
+<line x1="100" y1="92" x2="176" y2="196" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
+<line x1="176" y1="196" x2="120" y2="252" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
+<line x1="176" y1="196" x2="238" y2="240" stroke="#7fa895" stroke-width="6" stroke-linecap="round"/>
+<circle cx="100" cy="92" r="24" fill="#c77c02"/>
+<circle cx="186" cy="92" r="14" fill="#f4efe3" stroke="#14532d" stroke-width="5"/>
+<circle cx="176" cy="196" r="24" fill="#16a85a"/>
+<circle cx="120" cy="252" r="14" fill="#f4efe3" stroke="#14532d" stroke-width="5"/>
+<circle cx="238" cy="240" r="14" fill="#f4efe3" stroke="#14532d" stroke-width="5"/>
 </svg>
