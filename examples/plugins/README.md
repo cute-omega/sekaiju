@@ -46,11 +46,21 @@ capture, drift confirmation, switch, and fork. See
 
 ## env-resource-provider
 
-Demo for the Phase 7 session environment overlay: `contributes.stateResourceProviders`
-snapshots the provider's overlay entries (never the host environment or a
-`.env` file), reports drift as variable names only, and returns target entries
-on restore so host-core replaces the provider's session overlay atomically. See
+Demo for the Phase 7 session environment overlay:
+`contributes.stateResourceProviders` snapshots the provider's overlay entries
+(never the host environment or a `.env` file), reports drift as variable names
+only, and returns target entries on restore so host-core replaces the provider's
+session overlay atomically. It also contributes the `session_env` agent tool,
+two command-palette commands, and a masked `env-panel` work-panel view. See
 [env-resource-provider/README.md](env-resource-provider/README.md).
+
+## sqlite-resource-provider
+
+Demo for a workspace-relative SQLite database resource provider. It reads the
+`databasePath` setting, snapshots with `node:sqlite` `VACUUM INTO` (falling back
+to a database + `-wal`/`-shm` file copy), reports added/deleted/modified drift,
+and restores the database after clearing stale WAL companions. See
+[sqlite-resource-provider/README.md](sqlite-resource-provider/README.md).
 
 ## ui-slots-lab
 
