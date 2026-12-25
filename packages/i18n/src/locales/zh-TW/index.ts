@@ -80,6 +80,10 @@ export const zhTW = {
     confirmRestore: "備份並還原",
     cancel: "取消",
     switchError: "無法切換至此狀態。",
+    forkFromSelected: "從此狀態新增會話",
+    forking: "正在派生…",
+    forked: "已派生新會話。",
+    forkError: "無法從此狀態派生會話。",
   },
   worktree: {
     newIsolatedSession: "新增隔離工作階段",

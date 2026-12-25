@@ -1,6 +1,7 @@
 import type {
   Result,
   SessionStateConflict,
+  SessionStateForkResult,
   SessionStateList,
   SessionStatePreview,
   SessionStateSwitchResult,
@@ -30,6 +31,11 @@ type RawStateTreeBridge = {
     expectedCurrentStateId: string,
     confirmResourceRestore?: boolean,
   ) => Promise<Result<SessionStateSwitchResult>>;
+  fork: (
+    sessionId: string,
+    stateId: string,
+    confirmResourceRestore?: boolean,
+  ) => Promise<Result<SessionStateForkResult>>;
   getLanguage: () => Promise<string>;
   onSessionsChanged: (listener: () => void) => () => void;
   platform: NodeJS.Platform;
@@ -45,6 +51,11 @@ export type StateTreeBridge = {
     expectedCurrentStateId: string,
     confirmResourceRestore?: boolean,
   ) => Promise<SessionStateSwitchResult>;
+  fork: (
+    sessionId: string,
+    stateId: string,
+    confirmResourceRestore?: boolean,
+  ) => Promise<SessionStateForkResult>;
   getLanguage: () => Promise<string>;
   onSessionsChanged: (listener: () => void) => () => void;
   platform: NodeJS.Platform;
@@ -79,6 +90,8 @@ export function stateTreeBridge(): StateTreeBridge {
       bridge
         .switch(sessionId, stateId, expectedCurrentStateId, confirmResourceRestore)
         .then(unwrapStateTreeResult),
+    fork: (sessionId, stateId, confirmResourceRestore) =>
+      bridge.fork(sessionId, stateId, confirmResourceRestore).then(unwrapStateTreeResult),
     getLanguage: () => bridge.getLanguage(),
     onSessionsChanged: (listener) => bridge.onSessionsChanged(listener),
     platform: bridge.platform,

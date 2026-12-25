@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  createStateForkRunner,
   createStateSwitchRunner,
+  isStateForkable,
   isStateSwitchable,
   stateSwitchGuardMessageKey,
 } from "../src/features/state-tree/state-tree-switch.ts";
@@ -308,4 +310,105 @@ test("concurrent switch attempts are deduplicated while one is in flight", async
   assert.equal(calls, 1);
   assert.equal(refreshes, 1);
   assert.equal(runner.isSwitching(), false);
+});
+
+function forkResult(sessionId, stateId, backupStateId) {
+  return {
+    sessionId,
+    stateId,
+    ...(backupStateId ? { backupStateId } : {}),
+  };
+}
+
+test("fork action requires a selected complete state and guarded session", () => {
+  const guard = { canSwitch: true, running: false, remote: false };
+  assert.equal(isStateForkable(node("s1", "root", "context", 0), guard, false), true);
+  // The current state can also be forked.
+  assert.equal(isStateForkable(node("s2", "s1", "resources", 1), guard, false), true);
+  assert.equal(isStateForkable(node("bad", "s2", "context", 1, "incomplete"), guard, false), false);
+  assert.equal(isStateForkable(undefined, guard, false), false);
+  assert.equal(isStateForkable(node("s1", "root", "context", 0), guard, true), false);
+  assert.equal(
+    isStateForkable(node("s1", "root", "context", 0), { ...guard, canSwitch: false }, false),
+    false,
+  );
+});
+
+test("fork sends only the selected state and resolves drift by explicit confirmation", async () => {
+  let state = list("s2");
+  const calls = [];
+  let refreshes = 0;
+  let conflictMode = true;
+  const runner = createStateForkRunner({
+    getList: () => state,
+    perform: async (sessionId, stateId, confirm) => {
+      calls.push({ sessionId, stateId, confirm });
+      if (conflictMode && !confirm) throw conflictError(["README.md"]);
+      conflictMode = false;
+      return forkResult("new-session", "new-root", confirm ? "backup-1" : undefined);
+    },
+    onRefresh: async () => {
+      refreshes += 1;
+      state = list("s2");
+    },
+  });
+
+  const first = await runner.attempt("s2");
+  assert.equal(first.kind, "conflict");
+  assert.deepEqual(first.conflict.paths, ["README.md"]);
+  assert.deepEqual(calls[0], { sessionId: "session-1", stateId: "s2", confirm: false });
+  assert.equal(refreshes, 0);
+
+  const confirmed = await runner.attempt("s2", true);
+  assert.equal(confirmed.kind, "forked");
+  assert.equal(confirmed.result.sessionId, "new-session");
+  assert.equal(confirmed.result.stateId, "new-root");
+  assert.equal(confirmed.result.backupStateId, "backup-1");
+  assert.deepEqual(calls[1], { sessionId: "session-1", stateId: "s2", confirm: true });
+  assert.equal(refreshes, 1);
+
+  // A later no-drift fork of the older state needs no backup.
+  const plain = await runner.attempt("s1");
+  assert.equal(plain.kind, "forked");
+  assert.equal(plain.result.backupStateId, undefined);
+  assert.deepEqual(calls[2], { sessionId: "session-1", stateId: "s1", confirm: false });
+});
+
+test("fork guards, incomplete targets, and duplicate requests never call the host", async () => {
+  let state = list("s2", { canSwitch: false, running: true, remote: false, readOnlyReason: "running" });
+  let calls = 0;
+  const runner = createStateForkRunner({
+    getList: () => state,
+    perform: async () => {
+      calls += 1;
+      return forkResult("new-session", "new-root");
+    },
+  });
+  assert.deepEqual(await runner.attempt("s1"), {
+    kind: "blocked",
+    messageKey: "stateTree.guardRunning",
+  });
+  state = list("s2", { canSwitch: true, running: false, remote: false });
+  assert.deepEqual(await runner.attempt("bad"), { kind: "incomplete" });
+  assert.deepEqual(await runner.attempt("missing"), {
+    kind: "failed",
+    message: "state not found",
+  });
+  let release;
+  const pending = new Promise((done) => {
+    release = done;
+  });
+  const slow = createStateForkRunner({
+    getList: () => state,
+    perform: async () => {
+      calls += 1;
+      await pending;
+      return forkResult("new-session", "new-root");
+    },
+  });
+  const first = slow.attempt("s1");
+  assert.deepEqual(await slow.attempt("s1"), { kind: "duplicate" });
+  release();
+  assert.equal((await first).kind, "forked");
+  assert.equal(calls, 1);
 });

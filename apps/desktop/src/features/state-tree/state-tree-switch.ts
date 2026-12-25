@@ -1,5 +1,6 @@
 import type {
   SessionStateConflict,
+  SessionStateForkResult,
   SessionStateList,
   SessionStateNode,
   SessionStateSwitchGuard,
@@ -59,6 +60,89 @@ export function isStateSwitchable(
   );
 }
 
+export type StateForkOutcome =
+  | { kind: "forked"; result: SessionStateForkResult }
+  | { kind: "blocked"; messageKey: string }
+  | { kind: "incomplete" }
+  | { kind: "conflict"; conflict: SessionStateConflict }
+  | { kind: "failed"; message: string }
+  | { kind: "duplicate" };
+
+export type StateForkRunner = {
+  isForking: () => boolean;
+  attempt: (stateId: string, confirm?: boolean) => Promise<StateForkOutcome>;
+};
+
+export function isStateForkable(
+  node: Pick<SessionStateNode, "captureStatus"> | undefined,
+  guard: SessionStateSwitchGuard | undefined,
+  busy: boolean,
+): boolean {
+  return (
+    !busy &&
+    Boolean(node) &&
+    stateSwitchGuardMessageKey(guard) === null &&
+    node?.captureStatus === "complete"
+  );
+}
+
+function classifyFailure(error: unknown):
+  | { kind: "conflict"; conflict: SessionStateConflict }
+  | { kind: "failed"; message: string; code?: string } {
+  const failure = error as Partial<StateSwitchFailure> & { message?: unknown };
+  const code = failure?.code ?? failure?.details?.errorCode;
+  const message =
+    typeof failure?.message === "string" ? failure.message : String(error);
+  if (code === "STATE_CONFLICT" && failure.details?.conflict) {
+    return { kind: "conflict", conflict: failure.details.conflict };
+  }
+  return { kind: "failed", message, code };
+}
+
+/** Guarded fork action: selected state -> independent session; same drift confirmation. */
+export function createStateForkRunner(deps: {
+  getList: () => SessionStateList | null;
+  perform: (
+    sessionId: string,
+    stateId: string,
+    confirmResourceRestore: boolean,
+  ) => Promise<SessionStateForkResult>;
+  onRefresh?: () => Promise<void> | void;
+}): StateForkRunner {
+  let inFlight = false;
+  return {
+    isForking: () => inFlight,
+    async attempt(stateId, confirm = false) {
+      if (inFlight) return { kind: "duplicate" };
+      const list = deps.getList();
+      if (!list) return { kind: "failed", message: "state list is not ready" };
+      const guardKey = stateSwitchGuardMessageKey(list.switchGuard);
+      if (guardKey) return { kind: "blocked", messageKey: guardKey };
+      const target = list.states.find((node) => node.id === stateId);
+      if (!target) return { kind: "failed", message: "state not found" };
+      if (target.captureStatus !== "complete") return { kind: "incomplete" };
+      inFlight = true;
+      try {
+        const result = await deps.perform(
+          list.sessionId,
+          stateId,
+          confirm === true,
+        );
+        try {
+          await deps.onRefresh?.();
+        } catch {
+          // Fork already succeeded on the host; the sessions event will refresh.
+        }
+        return { kind: "forked", result };
+      } catch (error) {
+        return classifyFailure(error);
+      } finally {
+        inFlight = false;
+      }
+    },
+  };
+}
+
 /**
  * Guarded switch action shared by double-click, Enter, and the explicit
  * toolbar button. Validates guards, incomplete targets, and the current cursor
@@ -106,22 +190,19 @@ export function createStateSwitchRunner(deps: {
         }
         return { kind: "switched", result };
       } catch (error) {
-        const failure = error as Partial<StateSwitchFailure> & { message?: unknown };
-        const code = failure?.code ?? failure?.details?.errorCode;
-        const message =
-          typeof failure?.message === "string" ? failure.message : String(error);
-        if (code === "STATE_CONFLICT" && failure.details?.conflict) {
-          return { kind: "conflict", conflict: failure.details.conflict };
+        const failure = classifyFailure(error);
+        if (failure.kind === "conflict") {
+          return failure;
         }
-        if (code === "STATE_CURRENT_CHANGED") {
+        if (failure.code === "STATE_CURRENT_CHANGED") {
           try {
             await deps.onRefresh?.();
           } catch {
             // Keep the cursor-mismatch outcome; the next refresh retries.
           }
-          return { kind: "cursor-changed", message };
+          return { kind: "cursor-changed", message: failure.message };
         }
-        return { kind: "failed", message };
+        return { kind: "failed", message: failure.message };
       } finally {
         inFlight = false;
       }

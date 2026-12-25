@@ -33,7 +33,9 @@ import {
   type StatePreviewEntry,
 } from "./preview-cache";
 import {
+  createStateForkRunner,
   createStateSwitchRunner,
+  isStateForkable,
   stateSwitchGuardMessageKey,
 } from "./state-tree-switch";
 
@@ -330,12 +332,14 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [forkingId, setForkingId] = useState<string | null>(null);
   const [switchMessage, setSwitchMessage] = useState<
     { kind: "info" | "error"; text: string } | null
   >(null);
   const [conflict, setConflict] = useState<{
     stateId: string;
     details: SessionStateConflict;
+    action: "switch" | "fork";
   } | null>(null);
   const loadGeneration = useRef(0);
   const listRef = useRef<SessionStateList | null>(null);
@@ -404,6 +408,8 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
     setHoveredId(null);
     setFocusedId(null);
     setSelectedId(null);
+    setSwitchingId(null);
+    setForkingId(null);
     setConflict(null);
     setSwitchMessage(null);
   }, [cache]);
@@ -431,11 +437,20 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
       }),
     [bridge, refresh],
   );
+  const forkRunner = useMemo(
+    () =>
+      createStateForkRunner({
+        getList: () => listRef.current,
+        perform: (sid, stateId, confirm) => bridge!.fork(sid, stateId, confirm),
+        onRefresh: refresh,
+      }),
+    [bridge, refresh],
+  );
 
   const attemptSwitch = useCallback(
     async (stateId: string, options?: { confirm?: boolean }) => {
       if (!bridge || !sessionId) return;
-      if (switchRunner.isSwitching()) return;
+      if (switchRunner.isSwitching() || forkRunner.isForking()) return;
       setSelectedId(stateId);
       setSwitchingId(stateId);
       setSwitchMessage(null);
@@ -463,7 +478,7 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
               : t("stateTree.switched"),
           });
         } else if (outcome.kind === "conflict") {
-          setConflict({ stateId, details: outcome.conflict });
+          setConflict({ stateId, details: outcome.conflict, action: "switch" });
         } else if (outcome.kind === "cursor-changed") {
           setSwitchMessage({ kind: "error", text: outcome.message });
         } else if (outcome.kind === "failed") {
@@ -476,7 +491,46 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
         setSwitchingId(null);
       }
     },
-    [bridge, sessionId, switchRunner, t],
+    [bridge, forkRunner, sessionId, switchRunner, t],
+  );
+
+  const attemptFork = useCallback(
+    async (stateId: string, options?: { confirm?: boolean }) => {
+      if (!bridge || !sessionId) return;
+      if (switchRunner.isSwitching() || forkRunner.isForking()) return;
+      setSelectedId(stateId);
+      setForkingId(stateId);
+      setSwitchMessage(null);
+      try {
+        const outcome = await forkRunner.attempt(stateId, options?.confirm === true);
+        if (outcome.kind === "blocked") {
+          setSwitchMessage({ kind: "error", text: t(outcome.messageKey) });
+        } else if (outcome.kind === "incomplete") {
+          setSwitchMessage({
+            kind: "error",
+            text: t("stateTree.incompleteTarget"),
+          });
+        } else if (outcome.kind === "forked") {
+          setConflict(null);
+          setSwitchMessage({
+            kind: "info",
+            text: outcome.result.backupStateId
+              ? `${t("stateTree.forked")} ${t("stateTree.backupSaved")}`
+              : t("stateTree.forked"),
+          });
+        } else if (outcome.kind === "conflict") {
+          setConflict({ stateId, details: outcome.conflict, action: "fork" });
+        } else if (outcome.kind === "failed") {
+          setSwitchMessage({
+            kind: "error",
+            text: `${t("stateTree.forkError")} ${outcome.message}`,
+          });
+        }
+      } finally {
+        setForkingId(null);
+      }
+    },
+    [bridge, forkRunner, sessionId, switchRunner, t],
   );
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -544,13 +598,15 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
   const guardBlocked = guardKey ? t(guardKey) : null;
   const selectedNode =
     selectedId && list ? list.states.find((node) => node.id === selectedId) : undefined;
+  const busy = switchingId !== null || forkingId !== null;
   const canActivateSelected =
     Boolean(selectedNode) &&
     Boolean(list) &&
     stateSwitchGuardMessageKey(guard) === null &&
     selectedNode?.captureStatus === "complete" &&
     selectedNode?.id !== list?.currentStateId &&
-    switchingId === null;
+    !busy;
+  const canForkSelected = Boolean(selectedNode) && isStateForkable(selectedNode, guard, busy);
 
   return (
     <main className="state-tree-window" data-surface="state-tree">
@@ -612,7 +668,7 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
               type="button"
               size="sm"
               variant="secondary"
-              disabled={switchingId !== null}
+              disabled={switchingId !== null || forkingId !== null}
               onClick={() => setConflict(null)}
             >
               {t("stateTree.cancel")}
@@ -621,12 +677,22 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
               type="button"
               size="sm"
               variant="primary"
-              disabled={switchingId !== null}
-              onClick={() => void attemptSwitch(conflict.stateId, { confirm: true })}
+              disabled={switchingId !== null || forkingId !== null}
+              onClick={() => {
+                if (conflict.action === "fork") {
+                  void attemptFork(conflict.stateId, { confirm: true });
+                } else {
+                  void attemptSwitch(conflict.stateId, { confirm: true });
+                }
+              }}
             >
-              {switchingId === conflict.stateId
-                ? t("stateTree.switching")
-                : t("stateTree.confirmRestore")}
+              {conflict.action === "fork"
+                ? forkingId === conflict.stateId
+                  ? t("stateTree.forking")
+                  : t("stateTree.confirmRestore")
+                : switchingId === conflict.stateId
+                  ? t("stateTree.switching")
+                  : t("stateTree.confirmRestore")}
             </Button>
           </div>
         </section>
@@ -684,7 +750,7 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
               type="button"
               size="sm"
               variant="primary"
-              disabled={!canActivateSelected || switchingId !== null}
+              disabled={!canActivateSelected}
               data-switch-action="true"
               onClick={() => {
                 if (selectedId) void attemptSwitch(selectedId);
@@ -693,6 +759,22 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
               {switchingId
                 ? t("stateTree.switching")
                 : t("stateTree.switchToSelected")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!canForkSelected}
+              aria-label={
+                forkingId ? t("stateTree.forking") : t("stateTree.forkFromSelected")
+              }
+              aria-busy={forkingId !== null}
+              data-fork-action="true"
+              onClick={() => {
+                if (selectedId) void attemptFork(selectedId);
+              }}
+            >
+              {forkingId ? t("stateTree.forking") : t("stateTree.forkFromSelected")}
             </Button>
             <span className="state-tree-pan-hint">{t("stateTree.panHint")}</span>
             <span className="state-tree-pan-hint">{t("stateTree.selectHint")}</span>
@@ -752,8 +834,8 @@ export function StateTreeWindow({ sessionId }: { sessionId: string | null }) {
                   activePreviewId={activePreviewId}
                   selectedId={selectedId}
                   previewEntry={activePreviewId === node.id ? previewEntry : undefined}
-                  canSwitch={!guardBlocked && switchingId === null}
-                  switchingId={switchingId}
+                  canSwitch={!guardBlocked && !busy}
+                  switchingId={busy ? (switchingId ?? forkingId ?? "busy") : null}
                   onSelect={setSelectedId}
                   onActivate={(id) => void attemptSwitch(id)}
                   onHover={setHoveredId}

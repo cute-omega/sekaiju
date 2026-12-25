@@ -80,6 +80,10 @@ export const tr = {
     confirmRestore: "Yedekle ve geri yükle",
     cancel: "İptal",
     switchError: "Bu duruma geçilemedi.",
+    forkFromSelected: "Bu durumdan yeni oturum oluştur",
+    forking: "Yeni oturum oluşturuluyor…",
+    forked: "Yeni bir çatallanmış oturum oluşturuldu.",
+    forkError: "Bu durumdan oturum oluşturulamadı.",
   },
   worktree: {
     newIsolatedSession: "Yeni yalıtılmış oturum",

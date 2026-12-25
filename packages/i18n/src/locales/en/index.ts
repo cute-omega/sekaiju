@@ -78,6 +78,10 @@ export const en = {
     confirmRestore: "Back up and restore",
     cancel: "Cancel",
     switchError: "Could not switch to this state.",
+    forkFromSelected: "Fork to new session",
+    forking: "Forking…",
+    forked: "Created a new forked session.",
+    forkError: "Could not fork this state.",
   },
   worktree: {
     newIsolatedSession: "New isolated session",

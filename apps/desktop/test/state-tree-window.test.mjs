@@ -131,6 +131,8 @@ test("state tree IPC is restricted to the main opener and the bound state-tree w
   assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesList/);
   assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesPreview/);
   assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesSwitch/);
+  assert.match(stateTreeIpc, /IPC\.invoke\.sessionStatesFork/);
+  assert.match(stateTreeIpc, /session\.states\.fork/);
   assert.match(stateTreeIpc, /expectedCurrentStateId/);
   assert.match(stateTreeIpc, /confirmResourceRestore/);
   assert.match(stateTreeIpc, /stateTreeWindows\.closeSession\(sessionId\)/);
@@ -149,6 +151,7 @@ test("state tree IPC is restricted to the main opener and the bound state-tree w
     '"pi-desktop/session/states/list"',
     '"pi-desktop/session/states/preview"',
     '"pi-desktop/session/states/switch"',
+    '"pi-desktop/session/states/fork"',
     '"pi-desktop/state-tree/getLanguage"',
     '"pi-desktop/session/event/changed"',
   ]) {
@@ -159,8 +162,11 @@ test("state tree IPC is restricted to the main opener and the bound state-tree w
   // preload returns the Result envelope and the renderer unwraps it.
   assert.doesNotMatch(preload, /details: error\?\.details/);
   assert.match(preload, /Promise<Result<SessionStateList>>/);
+  assert.match(preload, /Promise<Result<SessionStateForkResult>>/);
+  assert.match(preload, /CHANNELS\.fork/);
   assert.match(stateTreeBridgeSource, /unwrapStateTreeResult/);
   assert.match(stateTreeBridgeSource, /details: error\?\.details/);
+  assert.match(stateTreeBridgeSource, /fork: \(sessionId, stateId, confirmResourceRestore\)/);
   assert.doesNotMatch(preload, /channels:\s*IPC/);
 });
 
@@ -180,6 +186,7 @@ test("main window topbar and app menu open the separate state tree window", () =
   assert.match(protocol, /sessionStatesList: "pi-desktop\/session\/states\/list"/);
   assert.match(protocol, /sessionStatesPreview: "pi-desktop\/session\/states\/preview"/);
   assert.match(protocol, /sessionStatesSwitch: "pi-desktop\/session\/states\/switch"/);
+  assert.match(protocol, /sessionStatesFork: "pi-desktop\/session\/states\/fork"/);
   assert.match(protocol, /"openStateTree"/);
   assert.match(apiSource, /openStateTree:[\s\S]*IPC\.invoke\.stateTreeOpen/);
   assert.match(topbar, /t\("stateTree\.openWindow"\)/);
@@ -190,7 +197,11 @@ test("main window topbar and app menu open the separate state tree window", () =
   assert.match(appRuntime, /api\.openStateTree\(store\.activeSessionId\)/);
   assert.match(hostRuntime, /method === "session\.statesChanged"/);
   assert.match(hostRuntime, /reason: "session\.states\.switch"/);
+  assert.match(hostRuntime, /method === "session\.statesForked"/);
+  assert.match(hostRuntime, /reason: "session\.states\.fork"/);
+  assert.match(hostRuntime, /selectSessionId: payload\.sessionId/);
   assert.match(appRuntime, /refreshSessionTranscript\(event\.sessionId\)/);
+  assert.match(appRuntime, /selectSession\(event\.selectSessionId\)/);
   assert.match(transcriptSlice, /refreshSessionTranscript: async/);
 });
 
@@ -208,6 +219,15 @@ test("state tree UI previews on hover/focus and switches with guards and confirm
   assert.match(stateTreeWindow, /confirmResourceRestore|options\?\.confirm === true/);
   assert.match(stateTreeWindow, /createStateSwitchRunner/);
   assert.match(stateTreeWindow, /stateSwitchGuardMessageKey/);
+  assert.match(stateTreeWindow, /createStateForkRunner/);
+  assert.match(stateTreeWindow, /isStateForkable/);
+  assert.match(stateTreeWindow, /data-fork-action="true"/);
+  assert.match(stateTreeWindow, /t\("stateTree\.forkFromSelected"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.forking"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.forked"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.forkError"\)/);
+  assert.match(stateTreeWindow, /conflict\.action === "fork"/);
+  assert.match(stateTreeWindow, /\.fork\(sid, stateId, confirm\)/);
   assert.match(stateTreeWindow, /data-state-conflict/);
   assert.match(stateTreeWindow, /conflict\.details\.paths\.map/);
   assert.match(stateTreeWindow, /t\("stateTree\.confirmRestore"\)/);
@@ -220,4 +240,75 @@ test("state tree UI previews on hover/focus and switches with guards and confirm
   assert.match(stateTreeWindow, /panStateTreeViewport/);
   assert.match(stateTreeWindow, /buildStateTreeLayout/);
   assert.match(stateTreeWindow, /t\("stateTree\.openWindow"\)|t\("stateTree\.title"\)/);
+});
+
+test("host fork notification refreshes sessions and selects the new session in the main window", async () => {
+  const { IPC } = await import("@pi-desktop/shared");
+  const { createHostRuntime } = await import("../electron/main/runtime/host.ts");
+  const sent = [];
+  let notification = null;
+  const host = {
+    onNotification(handler) {
+      notification = handler;
+    },
+    onExit() {},
+    async call() {
+      return {};
+    },
+  };
+  const runtimeState = { host, sidecar: null, agentHostBridge: null };
+  const runtime = createHostRuntime({
+    runtimeState,
+    dataDir: "/tmp/pi-desktop-state-tree-fork-test",
+    logger: { app() {}, child: () => ({ app() {} }), flushChild() {} },
+    persistenceOutbox: { size: () => 0, flush: async () => undefined },
+    activeToolCalls: new Map(),
+    activeToolCallKey: (sessionId, toolCallId) => `${sessionId}:${toolCallId}`,
+    sessionProjects: new Map(),
+    plugins: { getTools: () => [], drainToasts: () => [] },
+    userMcp: { callTool: async () => null },
+    pluginActiveInProject: () => false,
+    sendToRenderer: (channel, payload) => sent.push({ channel, payload }),
+    emitAgentEvent() {},
+    togglePluginLauncher: async () => undefined,
+    finishTurn: async () => undefined,
+    finishApprovedExecution: async () => undefined,
+    isTurnDispatchable: () => false,
+    activeTurns: new Map(),
+    approvedExecutionIdsBySession: new Map(),
+    claimedExecutionSessions: new Map(),
+    importLegacyScheduled: async () => undefined,
+    superviseRestart: async () => undefined,
+    isQuitting: () => false,
+    ensureSystemProxyRelay: async () => "socks5://127.0.0.1:1",
+  });
+  runtime.wireHost(host);
+  assert.ok(notification, "host runtime must subscribe to host notifications");
+
+  notification("session.statesForked", {
+    sourceSessionId: "source-session",
+    sessionId: "forked-session",
+    stateId: "forked-root",
+    backupStateId: "backup-1",
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].channel, IPC.event.sessionsChanged);
+  assert.deepEqual(sent[0].payload, {
+    sourceSessionId: "source-session",
+    sessionId: "forked-session",
+    stateId: "forked-root",
+    backupStateId: "backup-1",
+    reason: "session.states.fork",
+    selectSessionId: "forked-session",
+  });
+  assert.match(appRuntime, /selectSession\(event\.selectSessionId\)/);
+
+  // A notification from a superseded host generation must not select a session.
+  runtimeState.host = {};
+  notification("session.statesForked", {
+    sourceSessionId: "source-session",
+    sessionId: "stale-session",
+    stateId: "stale-root",
+  });
+  assert.equal(sent.length, 1);
 });

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   Result,
+  SessionStateForkResult,
   SessionStateList,
   SessionStatePreview,
   SessionStateSwitchResult,
@@ -19,6 +20,7 @@ const CHANNELS = {
   list: "pi-desktop/session/states/list",
   preview: "pi-desktop/session/states/preview",
   switch: "pi-desktop/session/states/switch",
+  fork: "pi-desktop/session/states/fork",
   getLanguage: "pi-desktop/state-tree/getLanguage",
   sessionsChanged: "pi-desktop/session/event/changed",
 } as const;
@@ -31,10 +33,10 @@ function readOsLocale(): string | undefined {
 
 /**
  * Minimal preload for the separate 归元千树 window. It deliberately exposes
- * only the three state-tree operations and the language read; no generic
+ * only the four state-tree operations and the language read; no generic
  * invoke/channels or app-store/plugin bridge is reachable here.
  *
- * The three operations return the main-process `Result` envelope as-is
+ * The four operations return the main-process `Result` envelope as-is
  * instead of throwing: Electron flattens errors thrown across the context
  * bridge into a plain Error (no `code`, no `details`), and the switch dialog
  * needs the conflict payload. The renderer unwraps the envelope in
@@ -60,6 +62,12 @@ const api = {
       expectedCurrentStateId,
       confirmResourceRestore: confirmResourceRestore === true,
     }) as Promise<Result<SessionStateSwitchResult>>,
+  fork: (sessionId: string, stateId: string, confirmResourceRestore = false) =>
+    ipcRenderer.invoke(CHANNELS.fork, {
+      sessionId,
+      stateId,
+      confirmResourceRestore: confirmResourceRestore === true,
+    }) as Promise<Result<SessionStateForkResult>>,
   getLanguage: async (): Promise<string> => {
     const result = (await ipcRenderer.invoke(CHANNELS.getLanguage, {})) as Result<{
       language?: string;

@@ -152,4 +152,35 @@ export function registerStateTreeIpc({
       }
     },
   );
+
+  handleWithEvent(
+    IPC.invoke.sessionStatesFork,
+    async (event, input: unknown = {}) => {
+      const record = input as {
+        sessionId?: unknown;
+        stateId?: unknown;
+        confirmResourceRestore?: unknown;
+      };
+      const sessionId = requireStateTreeSession(
+        event,
+        stateTreeWindows,
+        record?.sessionId,
+      );
+      const stateId = normalizeStateTreeSessionId(record?.stateId);
+      if (!stateId) throw invalidArgument("stateId is required");
+      const confirmResourceRestore = record?.confirmResourceRestore === true;
+      const host = getHost();
+      if (!host) throw new Error("host unavailable");
+      try {
+        return await host.call("session.states.fork", {
+          sessionId,
+          stateId,
+          confirmResourceRestore,
+        });
+      } catch (error) {
+        if (isNotFound(error)) stateTreeWindows.closeSession(sessionId);
+        throw error;
+      }
+    },
+  );
 }

@@ -80,6 +80,10 @@ export const es = {
     "confirmRestore": "Respaldar y restaurar",
     "cancel": "Cancelar",
     "switchError": "No se pudo cambiar a este estado.",
+    "forkFromSelected": "Derivar a una sesión nueva",
+    "forking": "Derivando…",
+    "forked": "Se creó una nueva sesión derivada.",
+    "forkError": "No se pudo derivar una sesión desde este estado.",
   },
   "worktree": {
     "newIsolatedSession": "Nueva sesión aislada",

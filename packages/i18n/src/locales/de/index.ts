@@ -80,6 +80,10 @@ export const de = {
     "confirmRestore": "Sichern und wiederherstellen",
     "cancel": "Abbrechen",
     "switchError": "Der Wechsel zu diesem Zustand ist fehlgeschlagen.",
+    "forkFromSelected": "Aus diesem Zustand neue Sitzung ableiten",
+    "forking": "Leite ab…",
+    "forked": "Neue abgeleitete Sitzung wurde erstellt.",
+    "forkError": "Aus diesem Zustand konnte keine Sitzung abgeleitet werden.",
   },
   "worktree": {
     "newIsolatedSession": "Neue isolierte Sitzung",

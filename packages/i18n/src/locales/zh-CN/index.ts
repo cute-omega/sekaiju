@@ -80,6 +80,10 @@ export const zhCN = {
     confirmRestore: "备份并恢复",
     cancel: "取消",
     switchError: "无法切换到此状态。",
+    forkFromSelected: "从此状态新建会话",
+    forking: "正在派生…",
+    forked: "已派生新会话。",
+    forkError: "无法从此状态派生会话。",
   },
   worktree: {
     newIsolatedSession: "新建隔离会话",

@@ -80,6 +80,10 @@ export const ko = {
     confirmRestore: "백업 후 복원",
     cancel: "취소",
     switchError: "이 상태로 전환할 수 없습니다.",
+    forkFromSelected: "이 상태에서 새 세션 만들기",
+    forking: "새 세션 만드는 중…",
+    forked: "새 파생 세션을 만들었습니다.",
+    forkError: "이 상태에서 세션을 만들 수 없습니다.",
   },
   worktree: {
     newIsolatedSession: "새 격리 세션",

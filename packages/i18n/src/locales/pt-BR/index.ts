@@ -80,6 +80,10 @@ export const ptBR = {
     confirmRestore: "Fazer backup e restaurar",
     cancel: "Cancelar",
     switchError: "Não foi possível alternar para este estado.",
+    forkFromSelected: "Derivar para nova sessão",
+    forking: "Derivando…",
+    forked: "Nova sessão derivada criada.",
+    forkError: "Não foi possível derivar uma sessão deste estado.",
   },
   worktree: {
     newIsolatedSession: "Nova sessão isolada",

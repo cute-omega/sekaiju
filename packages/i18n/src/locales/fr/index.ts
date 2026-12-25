@@ -80,6 +80,10 @@ export const fr = {
     "confirmRestore": "Sauvegarder et restaurer",
     "cancel": "Annuler",
     "switchError": "Impossible de passer à cet état.",
+    "forkFromSelected": "Créer une session à partir de cet état",
+    "forking": "Création de la session…",
+    "forked": "Une nouvelle session dérivée a été créée.",
+    "forkError": "Impossible de créer une session depuis cet état.",
   },
   "worktree": {
     "newIsolatedSession": "Nouvelle session isolée",

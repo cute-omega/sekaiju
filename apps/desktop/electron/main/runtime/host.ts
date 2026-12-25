@@ -323,6 +323,20 @@ export function createHostRuntime({
           data: String(error),
         }),
       );
+    } else if (method === "session.statesForked") {
+      const payload = (params ?? {}) as {
+        sessionId?: string;
+        sourceSessionId?: string;
+        stateId?: string;
+        backupStateId?: string | null;
+      };
+      if (typeof payload.sessionId === "string" && payload.sessionId) {
+        sendToRenderer(IPC.event.sessionsChanged, {
+          ...payload,
+          reason: "session.states.fork",
+          selectSessionId: payload.sessionId,
+        });
+      }
     } else if (method === "session.statesChanged") {
       const payload = (params ?? {}) as {
         sessionId?: string;
