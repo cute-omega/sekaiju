@@ -60,27 +60,36 @@ const previewFor = (stateId) => ({
 });
 window.piStateTree = {
   platform: "win32",
-  async list() { return JSON.parse(JSON.stringify(listData)); },
-  async preview(sessionId, stateId) { previewCalls.push({ sessionId, stateId }); return previewFor(stateId); },
+  // Mirrors the real preload: raw Result envelopes, never thrown errors
+  // (contextBridge would strip code/details off a thrown Error).
+  async list() { return { ok: true, data: JSON.parse(JSON.stringify(listData)) }; },
+  async preview(sessionId, stateId) { previewCalls.push({ sessionId, stateId }); return { ok: true, data: previewFor(stateId) }; },
   async switch(sessionId, stateId, expectedCurrentStateId, confirmResourceRestore) {
     switchCalls.push({ sessionId, stateId, expectedCurrentStateId, confirmResourceRestore });
     if (conflictMode && !confirmResourceRestore) {
-      throw Object.assign(new Error("managed directory drifted (1 changed paths: README.md)"), {
-        code: "STATE_CONFLICT",
-        details: {
-          errorCode: "STATE_CONFLICT",
-          conflict: {
-            kind: "resource_drift", paths: ["README.md"], treeHash: "actual-tree", expectedTreeHash: "head-tree",
-            changedPaths: { added: [], modified: ["README.md"], deleted: [], addedCount: 0, modifiedCount: 1, deletedCount: 0, truncated: false },
+      return {
+        ok: false,
+        error: {
+          code: "STATE_CONFLICT",
+          message: "managed directory drifted (1 changed paths: README.md)",
+          details: {
+            errorCode: "STATE_CONFLICT",
+            conflict: {
+              kind: "resource_drift", paths: ["README.md"], treeHash: "actual-tree", expectedTreeHash: "head-tree",
+              changedPaths: { added: [], modified: ["README.md"], deleted: [], addedCount: 0, modifiedCount: 1, deletedCount: 0, truncated: false },
+            },
           },
         },
-      });
+      };
     }
     listData.currentStateId = stateId;
     return {
-      sessionId, previousStateId: expectedCurrentStateId, currentStateId: stateId, stateId,
-      restoredPaths: { added: [], modified: [], deleted: [], addedCount: 0, modifiedCount: 0, deletedCount: 0, truncated: false },
-      ...(confirmResourceRestore ? { backupStateId: "backup-1" } : {}),
+      ok: true,
+      data: {
+        sessionId, previousStateId: expectedCurrentStateId, currentStateId: stateId, stateId,
+        restoredPaths: { added: [], modified: [], deleted: [], addedCount: 0, modifiedCount: 0, deletedCount: 0, truncated: false },
+        ...(confirmResourceRestore ? { backupStateId: "backup-1" } : {}),
+      },
     };
   },
   async getLanguage() { return "en"; },
