@@ -11,6 +11,7 @@ import type { SpeechSettings } from "./speech.js";
 import type { ThinkingLevel } from "./models.js";
 import type { UpdatePreference } from "./platform.js";
 import type { LiveVoiceSettings } from "./live-voice.js";
+import type { WebAccessSettings } from "../web-access.js";
 
 export type ThemePreference = "system" | "light" | "dark" | `plugin:${string}`;
 
@@ -118,6 +119,11 @@ export type AppSettings = {
    * is set. See `network-proxy.ts`.
    */
   networkProxy?: NetworkProxySettings;
+  /**
+   * Opt-in browser access to the session state tree. Absent normalizes to
+   * disabled, loopback-only, default port 8378. See `web-access.ts`.
+   */
+  webAccess?: WebAccessSettings;
   /**
    * Trust policy for the network endpoints the user enters themselves: how a
    * user-supplied model base URL, MCP server, or market source is judged.

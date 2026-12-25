@@ -147,6 +147,7 @@ import type {
   TrustedExtensionUiPromptResponse,
   SessionTodoSnapshot,
   StorageInfo,
+  WebAccessStatus,
 } from "@pi-desktop/shared";
 import {
   defaultCommandShellForPlatform,
@@ -156,11 +157,13 @@ import {
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
+  normalizeWebAccessSettings,
   resolveFontScale,
   normalizeChatContentMaxWidth,
   validateNetworkPolicy,
   validateNetworkProxy,
   validateSpeechSettings,
+  validateWebAccessSettings,
   JEV_API_KEY_SECRET_REF,
 } from "@pi-desktop/shared";
 
@@ -410,6 +413,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     networkPolicy: normalizeNetworkPolicy(
       (settings as { networkPolicy?: unknown }).networkPolicy,
     ),
+    webAccess: normalizeWebAccessSettings(
+      (settings as { webAccess?: unknown }).webAccess,
+    ),
   };
 }
 
@@ -435,6 +441,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     lastNotifiedUpdateVersion?: unknown;
     networkProxy?: unknown;
     networkPolicy?: unknown;
+    webAccess?: unknown;
   };
   if (
     Object.prototype.hasOwnProperty.call(value, "defaultCommandShell") &&
@@ -529,6 +536,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       });
     }
     value.networkPolicy = policy.value;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "webAccess")) {
+    const webAccess = validateWebAccessSettings(value.webAccess);
+    if (!webAccess.ok) {
+      throw Object.assign(new Error(webAccess.error), {
+        errorCode: "INVALID_PARAMS",
+      });
+    }
+    value.webAccess = webAccess.value;
   }
   if (Object.prototype.hasOwnProperty.call(value, "speech")) {
     (value as AppSettings).speech = validateSpeechSettings(
@@ -724,6 +740,12 @@ export const api = {
     invoke<void>(IPC.invoke.storageRemoveBackup, input),
   setSettings: (settings: AppSettings) =>
     invoke(IPC.invoke.settingsSet, validateSettingsWrite(settings)),
+  getWebAccessStatus: () =>
+    invoke<WebAccessStatus>(IPC.invoke.webAccessStatus),
+  rotateWebAccessToken: () =>
+    invoke<WebAccessStatus>(IPC.invoke.webAccessRotateToken),
+  copyWebAccessLink: () =>
+    invoke<{ ok: boolean }>(IPC.invoke.webAccessCopyLink),
   /** Store the Jev key in Host secure storage; it is never returned to renderer state. */
   setJevApiKey: (value: string) =>
     invoke<void>(IPC.invoke.secretsSet, { secretRef: JEV_API_KEY_SECRET_REF, value }),

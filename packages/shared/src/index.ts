@@ -53,6 +53,7 @@ export * from "./provider-sync.js";
 export * from "./model-catalog.js";
 export * from "./github-feedback.js";
 export * from "./network-proxy.js";
+export * from "./web-access.js";
 export * from "./attachment-limits.js";
 export * from "./attachment-formats.js";
 export * from "./speech.js";
