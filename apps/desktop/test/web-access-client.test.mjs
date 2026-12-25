@@ -17,6 +17,12 @@ test("static web access client files exist and include the session tree controls
   assert.match(html, /id="fork-selected"/);
   assert.match(html, /id="guard"/);
   assert.match(html, /id="viewport"/);
+  assert.match(html, /id="transport-badge"/);
+  assert.match(html, /data-transport="direct"/);
+  assert.match(html, /id="pairing"/);
+  assert.match(html, /id="pair-form"/);
+  assert.match(html, /id="pair-code"/);
+  assert.match(html, /id="re-pair"/);
 });
 
 test("web client routes use the authenticated state-tree API and conflict retry", () => {
@@ -43,7 +49,20 @@ test("web client routes use the authenticated state-tree API and conflict retry"
   assert.match(js, /providers/);
   assert.match(js, /captureError/);
   assert.match(js, /lastAssistantPreview/);
-  assert.doesNotMatch(js, /localStorage|sessionStorage/);
+  assert.match(js, /RELAY_STORAGE_KEY = "pi-web-access-relay"/);
+  assert.match(js, /window\.localStorage/);
+  assert.doesNotMatch(js, /sessionStorage/);
+  assert.doesNotMatch(js, /localStorage\.setItem\([^)]*urlToken/);
+  assert.match(js, /TRANSPORT_KINDS[\s\S]*DIRECT: "direct"[\s\S]*RELAY: "relay"[\s\S]*P2P: "p2p"/);
+  assert.match(js, /dom\.transportBadge\.textContent = formatted\.label/);
+  assert.match(js, /dom\.transportBadge\.dataset\.transport = formatted\.kind/);
+  assert.match(js, /dom\.transportBadge\.dataset\.state = formatted\.state/);
+  assert.match(js, /function createDirectTransport/);
+  assert.match(js, /function createRelayTransport/);
+  assert.match(js, /RELAY_FRAME_VERSION = 1/);
+  assert.match(js, /type: "req"/);
+  assert.match(js, /Authorization = `Bearer \$\{accessToken\}`/);
+  assert.match(js, /event === "grant"/);
   assert.doesNotMatch(js, /innerHTML/);
 });
 

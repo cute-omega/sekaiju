@@ -31,6 +31,45 @@
         </button>
       </header>
 
+      <div class="connection-bar">
+        <span
+          id="transport-badge"
+          class="badge transport-badge"
+          data-transport="direct"
+          data-state="connected"
+          >Direct</span
+        >
+        <span id="transport-state" class="muted" data-state="connected"
+          >Connected</span
+        >
+        <span class="toolbar-spacer"></span>
+        <button id="re-pair" class="btn secondary small" type="button" hidden>
+          Pair again
+        </button>
+      </div>
+
+      <section id="pairing" class="pairing" hidden>
+        <h2 id="pair-title">Pair this browser</h2>
+        <p id="pair-desc">
+          Enter the 8-character pairing code shown in PI-Desktop settings.
+        </p>
+        <form id="pair-form" class="pair-form">
+          <input
+            id="pair-code"
+            class="pair-input"
+            type="text"
+            inputmode="text"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="12"
+            aria-label="Pairing code"
+          />
+          <button id="pair-submit" class="btn primary" type="submit">Pair</button>
+        </form>
+        <p id="pair-error" class="pair-error" role="alert" hidden></p>
+      </section>
+
       <div class="session-bar">
         <label id="i18n-session" for="session-select">Session</label>
         <select id="session-select" disabled></select>

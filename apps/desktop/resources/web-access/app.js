@@ -85,6 +85,26 @@
       forking: "Forking…",
       forked: "Created a new forked session.",
       forkError: "Could not fork this state.",
+      transportDirect: "Direct",
+      transportRelay: "Relay",
+      transportP2P: "P2P",
+      transportConnecting: "Connecting…",
+      transportConnected: "Connected",
+      transportDisconnected: "Disconnected",
+      pairTitle: "Pair this browser",
+      pairDesc:
+        "Enter the 8-character pairing code shown in PI-Desktop settings.",
+      pairPlaceholder: "ABCD-2345",
+      pairButton: "Pair",
+      pairAgain: "Pair again",
+      pairSubmitting: "Pairing…",
+      pairInvalid: "The pairing code is invalid or already used.",
+      pairExpired: "The pairing code expired. Generate a new code in PI-Desktop settings.",
+      pairRateLimited: "Too many attempts. Wait a minute and try again.",
+      hostDisconnected:
+        "The host disconnected. Wait for it to reconnect, then pair again.",
+      clientsRevoked:
+        "This browser was revoked. Pair again with a new code.",
     },
     zh: {
       windowTitle: "归元千树 — 会话状态树",
@@ -149,6 +169,23 @@
       forking: "正在新建…",
       forked: "已创建新的分支会话。",
       forkError: "无法从此状态新建会话。",
+      transportDirect: "直连",
+      transportRelay: "中继",
+      transportP2P: "P2P",
+      transportConnecting: "连接中…",
+      transportConnected: "已连接",
+      transportDisconnected: "已断开",
+      pairTitle: "配对浏览器",
+      pairDesc: "输入 PI-Desktop 设置中显示的 8 位配对码。",
+      pairPlaceholder: "ABCD-2345",
+      pairButton: "配对",
+      pairAgain: "重新配对",
+      pairSubmitting: "正在配对…",
+      pairInvalid: "配对码无效或已被使用。",
+      pairExpired: "配对码已过期，请在 PI-Desktop 设置中重新生成。",
+      pairRateLimited: "尝试次数过多，请等待一分钟后再试。",
+      hostDisconnected: "主机已断开。请等待主机重新连接后再配对。",
+      clientsRevoked: "此浏览器已被撤销访问，请使用新配对码重新配对。",
     },
   };
 
@@ -164,35 +201,623 @@
     return text;
   }
 
-  const urlToken = new URLSearchParams(window.location.search).get("t");
+  const TRANSPORT_KINDS = Object.freeze({
+    DIRECT: "direct",
+    RELAY: "relay",
+    // Reserved for Stage 8c WebRTC P2P; the UI label and status enum exist now.
+    P2P: "p2p",
+  });
+  const RELAY_STORAGE_KEY = "pi-web-access-relay";
+  const RELAY_FRAME_VERSION = 1;
 
-  const dom = {
-    html: document.documentElement,
-    title: document.getElementById("i18n-title"),
-    subtitle: document.getElementById("i18n-subtitle"),
-    refresh: document.getElementById("refresh"),
-    refreshLabel: document.getElementById("i18n-refresh"),
-    sessionLabel: document.getElementById("i18n-session"),
-    sessionSelect: document.getElementById("session-select"),
-    sessionPath: document.getElementById("session-path"),
-    guard: document.getElementById("guard"),
-    status: document.getElementById("status"),
-    conflict: document.getElementById("conflict"),
-    conflictTitle: document.getElementById("conflict-title"),
-    conflictBody: document.getElementById("conflict-body"),
-    conflictPaths: document.getElementById("conflict-paths"),
-    conflictCancel: document.getElementById("conflict-cancel"),
-    conflictConfirm: document.getElementById("conflict-confirm"),
-    selectHint: document.getElementById("select-hint"),
-    truncated: document.getElementById("truncated"),
-    switchSelected: document.getElementById("switch-selected"),
-    forkSelected: document.getElementById("fork-selected"),
-    viewport: document.getElementById("viewport"),
-    stage: document.getElementById("stage"),
-    edges: document.getElementById("edges"),
-    nodes: document.getElementById("nodes"),
-    empty: document.getElementById("empty"),
-  };
+  function transportKindLabel(kind, language = LANGUAGE) {
+    const strings = STRINGS[language] || STRINGS.en;
+    if (kind === TRANSPORT_KINDS.P2P) return strings.transportP2P;
+    if (kind === TRANSPORT_KINDS.RELAY) return strings.transportRelay;
+    return strings.transportDirect;
+  }
+
+  function transportStateLabel(state, language = LANGUAGE) {
+    const strings = STRINGS[language] || STRINGS.en;
+    if (state === "connecting") return strings.transportConnecting;
+    if (state === "disconnected") return strings.transportDisconnected;
+    return strings.transportConnected;
+  }
+
+  function formatTransportStatus(status, language = LANGUAGE) {
+    const kind = status && status.kind ? status.kind : TRANSPORT_KINDS.DIRECT;
+    const state = status && status.state ? status.state : "connected";
+    return {
+      kind,
+      state,
+      label: transportKindLabel(kind, language),
+      stateLabel: transportStateLabel(state, language),
+      reason: (status && status.reason) || null,
+    };
+  }
+
+  function transportError(message, code, status) {
+    const error = new Error(message || t("requestFailed"));
+    error.code = code;
+    error.status = status;
+    return error;
+  }
+
+  function parseResponseBody(text) {
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+
+  function relayStorage() {
+    try {
+      return typeof window !== "undefined" ? window.localStorage : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function readStoredRelayCredentials(storage = relayStorage()) {
+    if (!storage) return null;
+    try {
+      const raw = storage.getItem(RELAY_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = parseResponseBody(raw);
+      if (
+        parsed &&
+        typeof parsed.room === "string" &&
+        parsed.room &&
+        typeof parsed.clientToken === "string" &&
+        parsed.clientToken
+      ) {
+        return { room: parsed.room, clientToken: parsed.clientToken };
+      }
+    } catch {
+      // Ignore unavailable or malformed storage.
+    }
+    return null;
+  }
+
+  function storeRelayCredentials(credentials, storage = relayStorage()) {
+    if (!storage) return;
+    try {
+      storage.setItem(
+        RELAY_STORAGE_KEY,
+        JSON.stringify({
+          room: credentials.room,
+          clientToken: credentials.clientToken,
+        }),
+      );
+    } catch {
+      // Pairing still works for this page load when storage is unavailable.
+    }
+  }
+
+  function clearStoredRelayCredentials(storage = relayStorage()) {
+    if (!storage) return;
+    try {
+      storage.removeItem(RELAY_STORAGE_KEY);
+    } catch {
+      // Nothing to clear when storage is unavailable.
+    }
+  }
+
+  async function detectRelayHost(options = {}) {
+    const fetchImpl = options.fetchImpl || fetch;
+    try {
+      const response = await fetchImpl("/health", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) return false;
+      const data = parseResponseBody(await response.text());
+      return Boolean(data && data.service === "web-access-relay");
+    } catch {
+      return false;
+    }
+  }
+
+  async function pairWithRelayCode(code, options = {}) {
+    const fetchImpl = options.fetchImpl || fetch;
+    const storage = options.storage === undefined ? relayStorage() : options.storage;
+    let response;
+    try {
+      response = await fetchImpl("/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({ code }),
+      });
+    } catch {
+      throw transportError(t("pairInvalid"), "NETWORK_ERROR", 0);
+    }
+    const data = parseResponseBody(await response.text());
+    if (!response.ok) {
+      const error = new Error(
+        data && typeof data.error === "string" && data.error
+          ? data.error
+          : t("pairInvalid"),
+      );
+      error.status = response.status;
+      error.code = data && data.code;
+      throw error;
+    }
+    if (
+      !data ||
+      typeof data.clientToken !== "string" ||
+      !data.clientToken ||
+      typeof data.room !== "string" ||
+      !data.room
+    ) {
+      throw transportError(t("pairInvalid"), "INVALID_RESPONSE", 502);
+    }
+    const credentials = {
+      room: data.room,
+      clientToken: data.clientToken,
+    };
+    storeRelayCredentials(credentials, storage);
+    return credentials;
+  }
+
+  function createDirectTransport(options = {}) {
+    const fetchImpl = options.fetchImpl || fetch;
+    const urlToken =
+      options.urlToken !== undefined
+        ? options.urlToken
+        : new URLSearchParams(window.location.search).get("t");
+    const listeners = new Set();
+    const status = {
+      kind: TRANSPORT_KINDS.DIRECT,
+      state: "connected",
+      reason: null,
+    };
+    return {
+      kind: TRANSPORT_KINDS.DIRECT,
+      async request(method, path, body) {
+        const headers = {};
+        if (body !== undefined) {
+          headers["Content-Type"] = "application/json";
+        }
+        if (urlToken) {
+          headers.Authorization = `Bearer ${urlToken}`;
+        }
+        let response;
+        try {
+          response = await fetchImpl(path, {
+            method: method || "GET",
+            headers,
+            credentials: "same-origin",
+            cache: "no-store",
+            body: body === undefined ? undefined : JSON.stringify(body),
+          });
+        } catch {
+          const error = new Error(t("requestFailed"));
+          error.status = 0;
+          error.code = "NETWORK_ERROR";
+          throw error;
+        }
+        const data = parseResponseBody(await response.text());
+        if (!response.ok) {
+          const error = new Error(
+            data && typeof data.error === "string" && data.error
+              ? data.error
+              : `HTTP ${response.status}`,
+          );
+          error.status = response.status;
+          error.code = data && data.code;
+          error.conflict = data && data.conflict;
+          throw error;
+        }
+        return data;
+      },
+      subscribe(listener) {
+        listeners.add(listener);
+        listener({ ...status });
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      close() {},
+    };
+  }
+
+  function createRelayTransport(options = {}) {
+    const credentials = options.credentials || {};
+    const room =
+      typeof options.room === "string" ? options.room : credentials.room;
+    const clientToken =
+      typeof options.clientToken === "string"
+        ? options.clientToken
+        : credentials.clientToken;
+    const locationLike =
+      options.location ||
+      (typeof window !== "undefined"
+        ? window.location
+        : { protocol: "https:", host: "localhost" });
+    const WebSocketImpl =
+      options.WebSocketImpl ||
+      (typeof WebSocket !== "undefined" ? WebSocket : null);
+    const reconnectBaseMs =
+      options.reconnectBaseMs === undefined ? 1000 : options.reconnectBaseMs;
+    const reconnectMaxMs =
+      options.reconnectMaxMs === undefined ? 30000 : options.reconnectMaxMs;
+    const authTimeoutMs =
+      options.authTimeoutMs === undefined ? 15000 : options.authTimeoutMs;
+    const listeners = new Set();
+    const pending = new Map();
+    const readyWaiters = new Set();
+    let nextId = 1;
+    let socket = null;
+    let open = false;
+    let stopped = false;
+    let terminal = false;
+    let accessToken = null;
+    let attempt = 0;
+    let retryTimer = null;
+    let state = "connecting";
+    let reason = null;
+
+    function snapshot() {
+      return { kind: TRANSPORT_KINDS.RELAY, state, reason };
+    }
+
+    function setState(next, nextReason = null) {
+      state = next;
+      reason = nextReason;
+      const value = snapshot();
+      for (const listener of [...listeners]) {
+        try {
+          listener({ ...value });
+        } catch {
+          // Listener errors must not break the socket.
+        }
+      }
+    }
+
+    function rejectPending(error) {
+      for (const entry of [...pending.values()]) entry.reject(error);
+      pending.clear();
+    }
+
+    function resolveReady() {
+      for (const waiter of [...readyWaiters]) waiter.resolve();
+      readyWaiters.clear();
+    }
+
+    function rejectReady(error) {
+      for (const waiter of [...readyWaiters]) waiter.reject(error);
+      readyWaiters.clear();
+    }
+
+    function waitUntilAuthorized() {
+      if (accessToken && open && socket && socket.readyState === 1) {
+        return Promise.resolve();
+      }
+      if (stopped) {
+        return Promise.reject(
+          transportError(t("requestFailed"), "RELAY_DISCONNECTED", 503),
+        );
+      }
+      if (terminal) {
+        return Promise.reject(
+          transportError(t("requestFailed"), "RELAY_TERMINAL", 503),
+        );
+      }
+      return new Promise((resolve, reject) => {
+        const waiter = {};
+        let timer = null;
+        waiter.resolve = () => {
+          if (timer) clearTimeout(timer);
+          resolve();
+        };
+        waiter.reject = (error) => {
+          if (timer) clearTimeout(timer);
+          reject(error);
+        };
+        timer = setTimeout(() => {
+          readyWaiters.delete(waiter);
+          reject(
+            transportError(t("requestFailed"), "RELAY_AUTH_TIMEOUT", 503),
+          );
+        }, authTimeoutMs);
+        readyWaiters.add(waiter);
+      });
+    }
+
+    function handleTerminal(eventName) {
+      terminal = true;
+      const message = t(
+        eventName === "revoked" ? "clientsRevoked" : "hostDisconnected",
+      );
+      const error = transportError(
+        message,
+        eventName === "revoked" ? "RELAY_REVOKED" : "RELAY_HOST_DISCONNECTED",
+        503,
+      );
+      rejectPending(error);
+      rejectReady(error);
+      const ws = socket;
+      try {
+        if (ws) ws.close();
+      } catch {
+        // Already closed.
+      }
+      setState("disconnected", eventName);
+    }
+
+    function handleFrame(raw) {
+      let text = null;
+      if (typeof raw === "string") text = raw;
+      else if (raw instanceof ArrayBuffer) {
+        text = new TextDecoder().decode(new Uint8Array(raw));
+      }
+      if (text === null) return;
+      const frame = parseResponseBody(text);
+      if (!frame || frame.v !== RELAY_FRAME_VERSION) return;
+      if (frame.type === "event") {
+        if (
+          frame.event === "grant" &&
+          typeof frame.token === "string" &&
+          frame.token
+        ) {
+          accessToken = frame.token;
+          resolveReady();
+        } else if (
+          frame.event === "host_disconnected" ||
+          frame.event === "revoked"
+        ) {
+          handleTerminal(frame.event);
+        }
+        return;
+      }
+      if (frame.type !== "res" && frame.type !== "err") return;
+      const key = String(frame.id);
+      const entry = pending.get(key);
+      if (!entry) return;
+      pending.delete(key);
+      if (frame.type === "res") {
+        entry.resolve(frame.body === undefined ? null : frame.body);
+        return;
+      }
+      const error = new Error(
+        typeof frame.error === "string" && frame.error
+          ? frame.error
+          : t("requestFailed"),
+      );
+      error.code = typeof frame.code === "string" ? frame.code : "INTERNAL";
+      error.status = typeof frame.status === "number" ? frame.status : 500;
+      if (frame.conflict !== undefined) error.conflict = frame.conflict;
+      entry.reject(error);
+    }
+
+    function scheduleReconnect() {
+      if (stopped || terminal) return;
+      const delay = Math.min(
+        reconnectMaxMs,
+        reconnectBaseMs * 2 ** Math.min(attempt, 20),
+      );
+      attempt += 1;
+      setState("disconnected", "closed");
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (!stopped && !terminal) connect();
+      }, delay);
+      if (retryTimer && typeof retryTimer.unref === "function") {
+        retryTimer.unref();
+      }
+    }
+
+    function connect() {
+      if (stopped || terminal) return;
+      if (!WebSocketImpl || !room || !clientToken) {
+        setState("disconnected", "invalid");
+        return;
+      }
+      setState("connecting");
+      const protocol = locationLike.protocol === "https:" ? "wss:" : "ws:";
+      const url = `${protocol}//${locationLike.host}/ws?role=client&room=${encodeURIComponent(
+        room,
+      )}&token=${encodeURIComponent(clientToken)}`;
+      let ws;
+      try {
+        ws = new WebSocketImpl(url);
+      } catch {
+        handleDisconnect();
+        return;
+      }
+      socket = ws;
+      const listen = (type, handler) => {
+        if (typeof ws.addEventListener === "function") {
+          ws.addEventListener(type, handler);
+        } else {
+          ws[`on${type}`] = handler;
+        }
+      };
+      listen("open", () => {
+        if (socket !== ws) return;
+        open = true;
+        attempt = 0;
+        setState("connected");
+      });
+      listen("message", (event) => {
+        if (socket !== ws) return;
+        const raw =
+          event && typeof event === "object" && "data" in event
+            ? event.data
+            : event;
+        handleFrame(raw);
+      });
+      listen("close", () => {
+        if (socket !== ws) return;
+        socket = null;
+        open = false;
+        accessToken = null;
+        if (terminal || stopped) {
+          setState("disconnected", terminal ? reason : null);
+          return;
+        }
+        const error = transportError(
+          t("requestFailed"),
+          "RELAY_DISCONNECTED",
+          503,
+        );
+        rejectPending(error);
+        rejectReady(error);
+        scheduleReconnect();
+      });
+      listen("error", () => {
+        // The close event owns reconnection scheduling.
+      });
+    }
+
+    function handleDisconnect() {
+      if (stopped || terminal) return;
+      const error = transportError(
+        t("requestFailed"),
+        "RELAY_DISCONNECTED",
+        503,
+      );
+      rejectPending(error);
+      rejectReady(error);
+      scheduleReconnect();
+    }
+
+    const transport = {
+      kind: TRANSPORT_KINDS.RELAY,
+      request(method, path, body) {
+        if (stopped) {
+          return Promise.reject(
+            transportError(t("requestFailed"), "RELAY_DISCONNECTED", 503),
+          );
+        }
+        if (terminal) {
+          return Promise.reject(
+            transportError(t("requestFailed"), "RELAY_TERMINAL", 503),
+          );
+        }
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+          pending.set(String(id), { resolve, reject });
+          waitUntilAuthorized()
+            .then(() => {
+              if (!socket || socket.readyState !== 1) {
+                throw transportError(
+                  t("requestFailed"),
+                  "RELAY_DISCONNECTED",
+                  503,
+                );
+              }
+              const headers = {};
+              if (body !== undefined) {
+                headers["Content-Type"] = "application/json";
+              }
+              if (accessToken) {
+                headers.Authorization = `Bearer ${accessToken}`;
+              }
+              const frame = {
+                v: RELAY_FRAME_VERSION,
+                id,
+                type: "req",
+                method: method || "GET",
+                path,
+              };
+              if (Object.keys(headers).length > 0) frame.headers = headers;
+              if (body !== undefined) frame.body = body;
+              socket.send(JSON.stringify(frame));
+            })
+            .catch((error) => {
+              pending.delete(String(id));
+              reject(error);
+            });
+        });
+      },
+      subscribe(listener) {
+        listeners.add(listener);
+        listener(snapshot());
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      close() {
+        stopped = true;
+        terminal = false;
+        if (retryTimer) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        const error = transportError(
+          t("requestFailed"),
+          "RELAY_DISCONNECTED",
+          503,
+        );
+        rejectPending(error);
+        rejectReady(error);
+        const ws = socket;
+        socket = null;
+        open = false;
+        accessToken = null;
+        if (ws) {
+          try {
+            ws.close();
+          } catch {
+            // Already closed.
+          }
+        }
+        setState("disconnected", null);
+      },
+      status: snapshot,
+    };
+
+    connect();
+    return transport;
+  }
+
+  let dom = null;
+
+  function collectDom() {
+    return {
+      html: document.documentElement,
+      title: document.getElementById("i18n-title"),
+      subtitle: document.getElementById("i18n-subtitle"),
+      refresh: document.getElementById("refresh"),
+      refreshLabel: document.getElementById("i18n-refresh"),
+      sessionLabel: document.getElementById("i18n-session"),
+      sessionSelect: document.getElementById("session-select"),
+      sessionPath: document.getElementById("session-path"),
+      guard: document.getElementById("guard"),
+      status: document.getElementById("status"),
+      conflict: document.getElementById("conflict"),
+      conflictTitle: document.getElementById("conflict-title"),
+      conflictBody: document.getElementById("conflict-body"),
+      conflictPaths: document.getElementById("conflict-paths"),
+      conflictCancel: document.getElementById("conflict-cancel"),
+      conflictConfirm: document.getElementById("conflict-confirm"),
+      selectHint: document.getElementById("select-hint"),
+      truncated: document.getElementById("truncated"),
+      switchSelected: document.getElementById("switch-selected"),
+      forkSelected: document.getElementById("fork-selected"),
+      viewport: document.getElementById("viewport"),
+      stage: document.getElementById("stage"),
+      edges: document.getElementById("edges"),
+      nodes: document.getElementById("nodes"),
+      empty: document.getElementById("empty"),
+      transportBadge: document.getElementById("transport-badge"),
+      transportState: document.getElementById("transport-state"),
+      rePair: document.getElementById("re-pair"),
+      pairing: document.getElementById("pairing"),
+      pairTitle: document.getElementById("pair-title"),
+      pairDesc: document.getElementById("pair-desc"),
+      pairForm: document.getElementById("pair-form"),
+      pairCode: document.getElementById("pair-code"),
+      pairSubmit: document.getElementById("pair-submit"),
+      pairError: document.getElementById("pair-error"),
+    };
+  }
 
   let sessions = [];
   let sessionId = null;
@@ -206,6 +831,10 @@
   let switchingId = null;
   let forkingId = null;
   let conflict = null;
+  let transport = null;
+  let transportUnsubscribe = null;
+  let pairingBusy = false;
+  let relayMode = false;
 
   function describeError(error) {
     if (error && error.status === 401) return t("unauthorized");
@@ -215,50 +844,11 @@
     return t("requestFailed");
   }
 
-  async function apiRequest(path, options = {}) {
-    const headers = {};
-    if (options.body !== undefined) {
-      headers["Content-Type"] = "application/json";
+  async function apiRequest(method, path, body) {
+    if (!transport) {
+      throw transportError(t("requestFailed"), "TRANSPORT_UNAVAILABLE", 503);
     }
-    if (urlToken) {
-      headers.Authorization = `Bearer ${urlToken}`;
-    }
-    let response;
-    try {
-      response = await fetch(path, {
-        method: options.method || "GET",
-        headers,
-        credentials: "same-origin",
-        cache: "no-store",
-        body: options.body,
-      });
-    } catch {
-      const error = new Error(t("requestFailed"));
-      error.status = 0;
-      error.code = "NETWORK_ERROR";
-      throw error;
-    }
-    let data = null;
-    const text = await response.text();
-    if (text) {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = null;
-      }
-    }
-    if (!response.ok) {
-      const error = new Error(
-        data && typeof data.error === "string" && data.error
-          ? data.error
-          : `HTTP ${response.status}`,
-      );
-      error.status = response.status;
-      error.code = data && data.code;
-      error.conflict = data && data.conflict;
-      throw error;
-    }
-    return data;
+    return transport.request(method, path, body);
   }
 
   function makeElement(tag, className, text) {
@@ -349,9 +939,10 @@
 
   function updateControls() {
     const busy = isBusy();
-    dom.refresh.disabled = busy;
+    const unavailable = !transport;
+    dom.refresh.disabled = busy || unavailable;
     dom.refreshLabel.textContent = t("refresh");
-    dom.sessionSelect.disabled = sessions.length === 0 || busy;
+    dom.sessionSelect.disabled = sessions.length === 0 || busy || unavailable;
     dom.switchSelected.disabled = !canActivateSelected();
     dom.switchSelected.textContent = switchingId
       ? t("switching")
@@ -614,7 +1205,7 @@
     const requestSession = sessionId;
     const requestGeneration = loadGeneration;
     const params = new URLSearchParams({ sessionId, stateId });
-    apiRequest(`/api/states/preview?${params.toString()}`)
+    apiRequest("GET", `/api/states/preview?${params.toString()}`)
       .then((preview) => {
         if (requestGeneration !== loadGeneration || requestSession !== sessionId) return;
         previewCache.set(stateId, { status: "ready", preview });
@@ -905,7 +1496,7 @@
     setEmpty(t("loading"));
     try {
       const params = new URLSearchParams({ sessionId: requestSession });
-      const next = await apiRequest(`/api/states?${params.toString()}`);
+      const next = await apiRequest("GET", `/api/states?${params.toString()}`);
       if (generation !== loadGeneration || requestSession !== sessionId) return;
       list = next;
       previewCache = new Map();
@@ -938,7 +1529,7 @@
 
   async function loadSessions() {
     try {
-      const data = await apiRequest("/api/sessions");
+      const data = await apiRequest("GET", "/api/sessions");
       sessions = Array.isArray(data && data.sessions) ? data.sessions : [];
       const urlSession = new URLSearchParams(window.location.search).get("session");
       let nextSession = null;
@@ -1039,9 +1630,10 @@
     switchingId = stateId;
     updateControls();
     try {
-      const result = await apiRequest("/api/states/switch", {
-        method: "POST",
-        body: JSON.stringify({ sessionId, stateId, confirm }),
+      const result = await apiRequest("POST", "/api/states/switch", {
+        sessionId,
+        stateId,
+        confirm,
       });
       clearConflict();
       selectedId =
@@ -1083,9 +1675,10 @@
     forkingId = stateId;
     updateControls();
     try {
-      const result = await apiRequest("/api/states/fork", {
-        method: "POST",
-        body: JSON.stringify({ sessionId, stateId, confirm }),
+      const result = await apiRequest("POST", "/api/states/fork", {
+        sessionId,
+        stateId,
+        confirm,
       });
       clearConflict();
       await loadSessions();
@@ -1100,6 +1693,176 @@
     } finally {
       forkingId = null;
       updateControls();
+    }
+  }
+
+  const terminalTransports = new WeakSet();
+
+  function updateTransportIndicator(status) {
+    if (!dom || !dom.transportBadge) return;
+    const formatted = formatTransportStatus(status, LANGUAGE);
+    dom.transportBadge.textContent = formatted.label;
+    dom.transportBadge.dataset.transport = formatted.kind;
+    dom.transportBadge.dataset.state = formatted.state;
+    dom.transportState.textContent = formatted.stateLabel;
+    dom.transportState.dataset.state = formatted.state;
+  }
+
+  function showPairError(text) {
+    if (!dom) return;
+    if (!text) {
+      dom.pairError.hidden = true;
+      dom.pairError.textContent = "";
+      return;
+    }
+    dom.pairError.hidden = false;
+    dom.pairError.textContent = text;
+  }
+
+  function showPairingPanel(message = null) {
+    if (!dom) return;
+    dom.pairing.hidden = false;
+    dom.pairTitle.textContent = t("pairTitle");
+    dom.pairDesc.textContent = t("pairDesc");
+    dom.pairCode.placeholder = t("pairPlaceholder");
+    dom.pairCode.setAttribute("aria-label", t("pairTitle"));
+    dom.pairSubmit.textContent = t("pairButton");
+    dom.rePair.hidden = true;
+    if (message) showPairError(message);
+    dom.empty.hidden = false;
+    dom.empty.textContent = message || t("pairDesc");
+    dom.stage.hidden = true;
+    updateControls();
+  }
+
+  function hidePairingPanel() {
+    if (!dom) return;
+    dom.pairing.hidden = true;
+    showPairError(null);
+  }
+
+  function relayModeTerminal(active, reason) {
+    if (terminalTransports.has(active)) return;
+    terminalTransports.add(active);
+    clearStoredRelayCredentials();
+    if (transportUnsubscribe) {
+      transportUnsubscribe();
+      transportUnsubscribe = null;
+    }
+    transport = null;
+    try {
+      active.close();
+    } catch {
+      // Already closed.
+    }
+    sessions = [];
+    sessionId = null;
+    list = null;
+    selectedId = null;
+    previewCache = new Map();
+    nodeWraps = new Map();
+    renderSessionOptions();
+    const message = t(
+      reason === "revoked" ? "clientsRevoked" : "hostDisconnected",
+    );
+    setStatus("error", message);
+    showPairingPanel(message);
+  }
+
+  function setTransport(next) {
+    if (transportUnsubscribe) {
+      transportUnsubscribe();
+      transportUnsubscribe = null;
+    }
+    const previous = transport;
+    transport = next;
+    if (previous && previous !== next && typeof previous.close === "function") {
+      try {
+        previous.close();
+      } catch {
+        // Already closed.
+      }
+    }
+    if (!next) {
+      updateTransportIndicator({
+        kind: TRANSPORT_KINDS.RELAY,
+        state: "disconnected",
+        reason: null,
+      });
+      return;
+    }
+    transportUnsubscribe = next.subscribe((status) => {
+      if (transport !== next) return;
+      updateTransportIndicator(status);
+      if (
+        relayMode &&
+        status.kind === TRANSPORT_KINDS.RELAY &&
+        (status.reason === "host_disconnected" || status.reason === "revoked")
+      ) {
+        relayModeTerminal(next, status.reason);
+      }
+    });
+  }
+
+  async function connectRelayTransport(credentials) {
+    hidePairingPanel();
+    dom.rePair.hidden = false;
+    const next = createRelayTransport({
+      room: credentials.room,
+      clientToken: credentials.clientToken,
+    });
+    setTransport(next);
+    await loadSessions();
+  }
+
+  async function startRelayMode() {
+    relayMode = true;
+    const credentials = readStoredRelayCredentials();
+    if (credentials) {
+      await connectRelayTransport(credentials);
+      return;
+    }
+    transport = null;
+    updateTransportIndicator({
+      kind: TRANSPORT_KINDS.RELAY,
+      state: "disconnected",
+      reason: null,
+    });
+    showPairingPanel();
+    setStatus(null, "");
+  }
+
+  async function submitPairing(event) {
+    if (event) event.preventDefault();
+    if (pairingBusy || !dom) return;
+    const code = dom.pairCode.value.trim();
+    if (!code) {
+      showPairError(t("pairInvalid"));
+      return;
+    }
+    pairingBusy = true;
+    dom.pairSubmit.disabled = true;
+    dom.pairSubmit.textContent = t("pairSubmitting");
+    showPairError(null);
+    try {
+      const credentials = await pairWithRelayCode(code);
+      dom.pairCode.value = "";
+      if (transport) setTransport(null);
+      await connectRelayTransport(credentials);
+    } catch (error) {
+      const message =
+        error && error.code === "RATE_LIMITED"
+          ? t("pairRateLimited")
+          : error && error.code === "PAIR_CODE_EXPIRED"
+            ? t("pairExpired")
+            : t("pairInvalid");
+      showPairError(message);
+    } finally {
+      pairingBusy = false;
+      if (dom) {
+        dom.pairSubmit.disabled = false;
+        dom.pairSubmit.textContent = t("pairButton");
+      }
     }
   }
 
@@ -1119,9 +1882,15 @@
     dom.forkSelected.textContent = t("forkFromSelected");
     dom.empty.textContent = t("loadingSessions");
     dom.truncated.textContent = t("truncated");
+    dom.pairTitle.textContent = t("pairTitle");
+    dom.pairDesc.textContent = t("pairDesc");
+    dom.pairCode.placeholder = t("pairPlaceholder");
+    dom.pairSubmit.textContent = t("pairButton");
+    dom.rePair.textContent = t("pairAgain");
   }
 
   function init() {
+    dom = collectDom();
     applyStaticText();
     dom.sessionSelect.addEventListener("change", () => {
       const next = dom.sessionSelect.value;
@@ -1159,8 +1928,67 @@
       if (action === "fork") void attemptFork(stateId, true);
       else void attemptSwitch(stateId, true);
     });
-    void loadSessions();
+    dom.pairForm.addEventListener("submit", (event) => {
+      void submitPairing(event);
+    });
+    dom.rePair.addEventListener("click", () => {
+      clearStoredRelayCredentials();
+      if (transportUnsubscribe) {
+        transportUnsubscribe();
+        transportUnsubscribe = null;
+      }
+      const previous = transport;
+      transport = null;
+      if (previous && typeof previous.close === "function") {
+        try {
+          previous.close();
+        } catch {
+          // Already closed.
+        }
+      }
+      sessions = [];
+      sessionId = null;
+      list = null;
+      selectedId = null;
+      previewCache = new Map();
+      renderSessionOptions();
+      updateTransportIndicator({
+        kind: TRANSPORT_KINDS.RELAY,
+        state: "disconnected",
+        reason: null,
+      });
+      showPairingPanel();
+      setStatus(null, "");
+    });
+    void (async () => {
+      const relayHost = await detectRelayHost();
+      if (relayHost) {
+        await startRelayMode();
+      } else {
+        setTransport(createDirectTransport());
+        await loadSessions();
+      }
+    })();
   }
 
-  init();
+  globalThis.PiWebAccessTransports = {
+    TRANSPORT_KINDS,
+    createDirectTransport,
+    createRelayTransport,
+    transportKindLabel,
+    transportStateLabel,
+    formatTransportStatus,
+    pairWithRelayCode,
+    detectRelayHost,
+    readStoredRelayCredentials,
+    storeRelayCredentials,
+    clearStoredRelayCredentials,
+  };
+
+  if (
+    typeof document !== "undefined" &&
+    document.getElementById("session-select")
+  ) {
+    init();
+  }
 })();

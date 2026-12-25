@@ -161,6 +161,76 @@ select {
   flex: 1 1 160px;
 }
 
+.connection-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.transport-badge[data-transport="relay"] {
+  background: color-mix(in oklab, var(--accent) 22%, var(--bg-chip));
+  color: var(--text);
+}
+
+.transport-badge[data-state="disconnected"] {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+#transport-state[data-state="disconnected"] {
+  color: var(--warning);
+}
+
+.pairing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 18px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.pairing h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.pairing p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.pair-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pair-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pair-error {
+  color: var(--error);
+}
+
 .guard,
 .status {
   padding: 8px 18px;
