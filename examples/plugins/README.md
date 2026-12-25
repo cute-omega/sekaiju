@@ -36,6 +36,14 @@ Panel chrome contract:
   `top: var(--pi-plugin-titlebar-height, 46px)`. The plugin owns that UI and
   should add `-webkit-app-region: no-drag` to its interactive controls.
 
+## state-resource-provider
+
+Demo plugin demonstrating `contributes.stateResourceProviders` and the
+`state.resourceProvider` permission. It snapshots a workspace `notes.json` file
+under the host-supplied provider storage directory and participates in state
+capture, drift confirmation, switch, and fork. See
+[state-resource-provider/README.md](state-resource-provider/README.md).
+
 ## ui-slots-lab
 
 Test plugin for the renderer UI slots (`docs/plugin-plan/`). It puts one
