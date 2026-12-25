@@ -311,6 +311,20 @@ Those specifications require an authenticated Gateway/Agent Host link,
 session-scoped authorization, event replay controls, and no network access to
 host-core. They do not change the loopback-only rule above.
 
+### 8.1 Web access to the state tree
+
+- Opt-in (`settings.webAccess.enabled`, default `false`) and loopback-only by
+  default (`127.0.0.1`); enabling LAN binds `0.0.0.0` over plain HTTP with no
+  TLS, so it is intended only for a trusted LAN or a tunnel.
+- Every page and `/api/*` request requires a token of at least 32 random bytes
+  kept in `<data_dir>/web-access.json` with owner-only permissions. Rotation
+  invalidates old credentials; tokens are never logged and missing or invalid
+  credentials return a uniform `401`.
+- Endpoints only proxy the existing state-tree read, switch, and fork host
+  RPCs (no new host capability), cap JSON bodies at 64 KiB, validate
+  `Content-Type`, and return `Cache-Control: no-store`. See
+  [23-session-state-tree](../03-runtime/23-session-state-tree.md) §2.9.
+
 ## 9. Host process attack surface
 
 - host-core speaks NDJSON JSON-RPC on stdio to the Electron main process

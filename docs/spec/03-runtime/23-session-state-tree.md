@@ -1,6 +1,6 @@
 # 23. 归元千树 — Session State Tree (Design Capture and Gap Analysis)
 
-- Status: **Phases 1–7 implemented**
+- Status: **Phases 1–7 and Stage 8a web access implemented**
 - Date: 2026-12-25
 - Product name: **归元千树** (Guiyuan Qianshu; English/technical identifiers
   keep using `state tree`, `session_states`, `session.tree`, etc.)
@@ -580,6 +580,58 @@ switch.
    tree. A subsequent durable agent step creates a new child of the target
    state and classifies its edge again. Any failure reports the stage and
    leaves a recoverable, observable journal state.
+
+### 2.9 Web access to the state tree (Stage 8a)
+
+- **Opt-in and binding**: settings `webAccess.enabled` defaults to `false`, so
+  no listener or token is created until the user enables it. `webAccess.port`
+  defaults to `8378`. `webAccess.lan` defaults to `false`; the server binds
+  `127.0.0.1` only. Enabling `lan` binds `0.0.0.0` so devices on the same
+  network can reach the page. If the port is occupied, Settings shows a
+  readable startup error while the persisted `enabled` value remains intact.
+  Disabling stops the listener immediately.
+- **Token authentication**: on first start the server generates a random token
+  of at least 32 bytes (base64url) and stores it in
+  `<data_dir>/web-access.json` with owner-only permissions (`0600` where POSIX
+  bits apply). The token is never written to logs. Rotating the token
+  (Settings button) replaces the file and invalidates every old link, cookie,
+  and bearer header. The tree page and every `/api/*` endpoint require the
+  token: the page accepts `?t=` or the session cookie set after a valid `?t=`,
+  while API requests accept `Authorization: Bearer` or `?t=` (the same-origin
+  cookie is also honored). Invalid or missing credentials always produce a
+  generic `401` with no detail, compared in constant time.
+- **HTTP surface**: `GET /` serves the static state-tree client;
+  `GET /api/sessions` lists `{id, title, projectPath}` from `session.list`;
+  `GET /api/states?sessionId=` proxies `session.states.list`;
+  `GET /api/states/preview?sessionId=&stateId=` proxies
+  `session.states.preview`; `POST /api/states/switch {sessionId, stateId,
+  confirm?}` fills `expectedCurrentStateId` from the current list (or accepts
+  it explicitly) and calls `session.states.switch`; `POST /api/states/fork
+  {sessionId, stateId, title?, confirm?}` calls `session.states.fork` and
+  applies an optional `title` through `session.rename`. Existing host-core RPC
+  contracts are unchanged. Error bodies are `{error, code}` and preserve host
+  codes (`STATE_CONFLICT` returns the conflict object unchanged so the client
+  can confirm a retry, `AGENT_BUSY`, `STATE_INCOMPLETE`, `PERMISSION_DENIED`,
+  `NOT_FOUND`, and so on). JSON bodies must use `Content-Type:
+  application/json` and are limited to 64 KiB; every response carries
+  `Cache-Control: no-store`.
+- **Browser client**: static vanilla JS/CSS assets ship in
+  `resources/web-access/` with no build step or external dependencies. A top
+  session selector supports `?session=` direct links; the tree reproduces the
+  state-tree layout rules (`y = resourceDepth`, root at the top, layer
+  columns); hover/focus previews show the bounded summary, changed paths, and
+  plugin provider summaries; double-click or Enter switches with the same
+  guard and conflict-confirm-then-retry flow; a Fork button creates an
+  independent session from the selected state. The page uses Chinese when the
+  browser language starts with `zh` and English otherwise, and adapts to narrow
+  screens. Styling follows the dark rounded cards and `prefers-color-scheme`
+  of the desktop state tree.
+- **Security boundary**: loopback-only is the default because the endpoint can
+  switch states and fork sessions with the local user's authority. LAN mode
+  serves plain HTTP with no TLS, so enable it only on a trusted LAN or behind a
+  tunnel, keep the token secret, and protect the data directory. The settings
+  UI exposes enable, port, and LAN controls, live status and errors, copy-link,
+  and regenerate-token actions.
 
 ## 3. Phased implementation plan
 

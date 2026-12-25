@@ -206,6 +206,18 @@ MCP 市场只接受无凭据的公网 HTTPS 源和目录端点。Main 在每一�
 保护用户数据目录和 token；该端点不面向不受信任的本地用户或远程客户端。
 `confirm: true` 不会向可见桌面请求批准。
 
+### 8.1 状态树网页访问
+
+- 默认关闭（`settings.webAccess.enabled`，默认 `false`），默认仅绑定回环地址
+  `127.0.0.1`；启用 LAN 会在没有 TLS 的明文 HTTP 下绑定 `0.0.0.0`，因此仅适用于
+  可信局域网或隧道。
+- 状态树页面和所有 `/api/*` 请求都需要至少 32 随机字节的令牌，令牌保存在
+  `<data_dir>/web-access.json` 并仅授予所有者权限。轮换令牌会使旧凭据立即失效；
+  令牌绝不写入日志，缺失或无效凭据统一返回 `401`。
+- 端点只代理既有状态树读取、切换与 fork 的 host RPC（不增加新的 host 能力），
+  JSON 请求体上限 64 KiB，校验 `Content-Type`，并返回 `Cache-Control: no-store`。
+  参见 [23-session-state-tree](/zh-CN/spec/03-runtime/23-session-state-tree) §2.9。
+
 ## 9. 主机进程攻击面
 
 - host-core 在 stdio 上向 Electron 主进程讲述 NDJSON JSON-RPC

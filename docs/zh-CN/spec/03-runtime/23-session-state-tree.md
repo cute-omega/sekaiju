@@ -2,7 +2,7 @@
 
 > **翻译说明：** 本页是与 [英文源规格](/spec/03-runtime/23-session-state-tree) 一一对应的文档。代码、协议字段和标识符保持原文；如翻译与英文源事实有歧义，以英文版本为准。
 
-- 状态：**阶段 1–7 已实现**
+- 状态：**阶段 1–7 与阶段 8a 网页访问已实现**
 - 日期：2026-12-25
 - 产品名：**归元千树**（Guiyuan Qianshu；英文/技术标识继续使用 `state tree`、`session_states`、`session.tree` 等）
 - 范围：把用户的原始状态机设计与当前 `feat/session-tree` 实现逐项比对，并记录分期实现方案。
@@ -236,6 +236,14 @@ CREATE TABLE session_state_heads (
 3. Host 按 provider 恢复受管资源：先恢复内置 `directory-git` provider（对比当前与目标 git tree，只对变更路径从 git blob 通过临时文件 + rename 写入/替换/删除，并保留恢复前的镜像日志用于崩溃恢复），目录恢复后再对每个漂移的插件资源 provider 调用 `restore`。provider 冲突计入 `STATE_CONFLICT`，provider 恢复失败报告为 incomplete 而不是成功。
 4. Host 用同一套 host 管理的重写原语把实时转录/索引重写为目标上下文快照，然后在同一次发布步骤中更新 `session_state_heads.current_state_id`。携带 `environment` 的 provider 恢复结果会在发布 head 前原子替换该 provider 的会话覆盖层；替换失败会使 switch/fork 以 incomplete 失败。
 5. 目标状态快照保持不可变，旧状态仍在树中；之后新的持久 agent 步骤以目标为父节点创建子节点并重新判定边类型。任何阶段失败都报告阶段并留下可观察、可恢复的日志状态。
+
+### 2.9 状态树网页访问（阶段 8a）
+
+- **按需启用与绑定**：设置 `webAccess.enabled` 默认为 `false`，因此在用户启用之前不会启动监听器或创建令牌。`webAccess.port` 默认为 `8378`。`webAccess.lan` 默认为 `false`，服务器只绑定 `127.0.0.1`；启用 `lan` 后绑定 `0.0.0.0`，让同一网络中的设备可以访问该页面。若端口被占用，设置页会显示可读的启动错误，同时保留已持久化的 `enabled` 值。禁用后立即停止监听。
+- **令牌认证**：首次启动时服务器生成至少 32 随机字节（base64url）的令牌，并保存到 `<data_dir>/web-access.json`，仅授予所有者权限（POSIX 位可用时为 `0600`）。令牌绝不写入日志。轮换令牌（设置页按钮）会替换文件，并使所有旧链接、Cookie 与 Bearer 头立即失效。状态树页面和所有 `/api/*` 端点都需要令牌：页面接受 `?t=` 或通过合法 `?t=` 后设置的会话 Cookie，API 请求接受 `Authorization: Bearer` 或 `?t=`（同源 Cookie 同样有效）。缺失或无效凭据始终返回不带细节的通用 `401`，比较采用常量时间。
+- **HTTP 接口**：`GET /` 提供静态状态树客户端；`GET /api/sessions` 从 `session.list` 返回 `{id, title, projectPath}`；`GET /api/states?sessionId=` 代理 `session.states.list`；`GET /api/states/preview?sessionId=&stateId=` 代理 `session.states.preview`；`POST /api/states/switch {sessionId, stateId, confirm?}` 从当前列表填入 `expectedCurrentStateId`（也接受显式传入）并调用 `session.states.switch`；`POST /api/states/fork {sessionId, stateId, title?, confirm?}` 调用 `session.states.fork`，并在提供 `title` 时通过 `session.rename` 应用。既有 host-core RPC 契约保持不变。错误体为 `{error, code}` 并保留宿主错误码（`STATE_CONFLICT` 原样返回冲突对象，供客户端确认后重试；以及 `AGENT_BUSY`、`STATE_INCOMPLETE`、`PERMISSION_DENIED`、`NOT_FOUND` 等）。JSON 请求体必须使用 `Content-Type: application/json`，大小上限 64 KiB；所有响应都带 `Cache-Control: no-store`。
+- **浏览器客户端**：静态原生 JS/CSS 资源随 `resources/web-access/` 发布，无构建步骤或外部依赖。顶部会话选择器支持 `?session=` 直达链接；树布局复现状态树规则（`y = resourceDepth`、根在顶端、按层分列）；悬浮/聚焦预览显示有界摘要、变更路径和插件 provider 摘要；双击或按 Enter 切换，沿用同样的守卫与冲突确认后重试流程；Fork 按钮从选中状态创建独立会话。浏览器语言以 `zh` 开头时页面使用中文，否则使用英文，并适配窄屏。样式沿用桌面状态树的深色圆角卡片与 `prefers-color-scheme`。
+- **安全边界**：端点能够以本地用户权限切换状态并 fork 会话，因此默认只监听回环地址。LAN 模式在没有任何 TLS 的明文 HTTP 下提供服务，仅应在可信局域网或隧道后启用，妥善保管令牌并保护数据目录。设置界面提供启用、端口、LAN 开关、实时状态与错误、复制链接和重新生成令牌操作。
 
 ## 3. 分期实现计划
 
