@@ -2,6 +2,7 @@ use super::*;
 mod composer_transforms;
 mod contribution_ids;
 mod provider_catalog;
+mod state_resources;
 
 use contribution_ids::is_contrib_id;
 
@@ -15,6 +16,7 @@ pub(crate) fn validate_contributions(root: &Path, manifest: &PluginManifest) -> 
     let Some(map) = contributes.as_object() else {
         bail!("PLUGIN_INVALID: contributes must be an object");
     };
+    state_resources::validate(map, manifest)?;
 
     if let Some(settings) = map.get("settings") {
         let entries = array_of(settings, "contributes.settings")?;

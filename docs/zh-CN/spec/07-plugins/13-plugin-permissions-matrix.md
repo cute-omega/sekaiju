@@ -58,6 +58,7 @@
 | `usage.read` | 中等 | `pi.usage.listTurns` | 安装时确认 | 已完成 turn 事实行的只读列举（每回合 token 计数与标识符，keyset 分页）；不含消息正文，无写路径 |
 | `agent.complete` | 高 | `pi.agent.complete` | 安装时确认 | 宿主代发一次性补全；消耗用户额度；`includeSessionContext` 还需要 `session.read` |
 | `speech.adapter.register` | 高 | `pi.speech.registerAdapter` / `unregisterAdapter` | 安装时确认 | 注册语音协议。handle 留在插件进程；HTTP 计划由宿主用绑定密钥代发且必须同 origin |
+| `state.resourceProvider` | 高 | `contributes.stateResourceProviders` 与 `pi.stateResources.registerProvider` 回调，由 host-core 在状态捕获、切换与 fork 时调用 | 安装时确认 | 回调运行在插件宿主进程中，并在宿主提供的 `storageDir` 下自行保管资源快照；宿主为每次调用设超时，provider 不可用或失败只记 unmanaged/incomplete，绝不假装成功。每个插件最多 8 个 provider |
 
 ## 2A. 权限是开关，manifest 承载范围
 
@@ -161,6 +162,7 @@ Agent，在 Plan 中不可见。主机返回 `PLUGIN_DISABLED_IN_PLAN`
 | `audio.playback.background` | Play audio in the background | 后台播放声音 |
 | `keyboard.globalShortcut` | Register system-wide shortcuts | 注册系统级快捷键 |
 | `net.websocket` | Open real-time connections | 建立实时双向连接 |
+| `state.resourceProvider` | 捕获并恢复非目录资源以用于状态切换 | 捕获并恢复非目录资源以用于状态切换 |
 
 ## 5. 添加升级权限
 

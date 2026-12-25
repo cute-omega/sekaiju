@@ -2029,6 +2029,112 @@ fn global_shortcut_entries_are_validated() {
 }
 
 #[test]
+fn state_resource_providers_require_permission_and_valid_shape() {
+    let dir = tempdir().unwrap();
+    let provider = json!({
+        "id": "notes",
+        "title": "Notes database",
+        "capabilities": ["capture", "diff", "restore", "classify"]
+    });
+    let grant = json!(["state.resourceProvider"]);
+
+    let valid = dir.path().join("valid");
+    write_plugin(
+        &valid,
+        capability_manifest(
+            json!({ "stateResourceProviders": [provider.clone()] }),
+            grant.clone(),
+        ),
+        &[],
+    );
+    let manifest = PluginManager::read_manifest(&valid).unwrap();
+    assert_eq!(
+        manifest.contributes.as_ref().unwrap()["stateResourceProviders"],
+        json!([provider])
+    );
+
+    let no_permission = dir.path().join("no-permission");
+    write_plugin(
+        &no_permission,
+        capability_manifest(json!({ "stateResourceProviders": [provider] }), json!([])),
+        &[],
+    );
+    assert!(read_manifest_err(&no_permission)
+        .contains("state resource providers require the state.resourceProvider permission"));
+
+    let duplicate = dir.path().join("duplicate");
+    write_plugin(
+        &duplicate,
+        capability_manifest(
+            json!({ "stateResourceProviders": [
+                { "id": "notes", "title": "One", "capabilities": ["capture"] },
+                { "id": "notes", "title": "Two", "capabilities": ["capture"] }
+            ] }),
+            grant.clone(),
+        ),
+        &[],
+    );
+    assert!(read_manifest_err(&duplicate).contains("duplicate state resource provider id notes"));
+
+    let invalid_id = dir.path().join("invalid-id");
+    write_plugin(
+        &invalid_id,
+        capability_manifest(
+            json!({ "stateResourceProviders": [
+                { "id": "1notes", "title": "Notes", "capabilities": ["capture"] }
+            ] }),
+            grant.clone(),
+        ),
+        &[],
+    );
+    assert!(read_manifest_err(&invalid_id).contains("state resource provider id is missing or invalid"));
+
+    let missing_title = dir.path().join("missing-title");
+    write_plugin(
+        &missing_title,
+        capability_manifest(
+            json!({ "stateResourceProviders": [
+                { "id": "notes", "title": " ", "capabilities": ["capture"] }
+            ] }),
+            grant.clone(),
+        ),
+        &[],
+    );
+    assert!(read_manifest_err(&missing_title).contains("state resource provider notes requires a title"));
+
+    for (name, capabilities, expected) in [
+        ("missing", json!(null), "requires capabilities"),
+        ("empty", json!([]), "requires capabilities"),
+        ("unsupported", json!(["capture", "write"]), "unsupported capability write"),
+        ("duplicate-cap", json!(["capture", "capture"]), "declares capability capture twice"),
+    ] {
+        let root = dir.path().join(name);
+        let mut entry = json!({ "id": "notes", "title": "Notes", "capabilities": capabilities });
+        if capabilities.is_null() {
+            entry.as_object_mut().unwrap().remove("capabilities");
+        }
+        write_plugin(
+            &root,
+            capability_manifest(json!({ "stateResourceProviders": [entry] }), grant.clone()),
+            &[],
+        );
+        assert!(read_manifest_err(&root).contains(expected), "{name}: {expected}");
+    }
+
+    let too_many = dir.path().join("too-many");
+    let providers: Vec<Value> = (0..9)
+        .map(|index| json!({ "id": format!("p{index}"), "title": "P", "capabilities": ["capture"] }))
+        .collect();
+    write_plugin(
+        &too_many,
+        capability_manifest(json!({ "stateResourceProviders": providers }), grant),
+        &[],
+    );
+    assert!(read_manifest_err(&too_many)
+        .contains("contributes.stateResourceProviders allows at most 8 entries"));
+}
+
+#[test]
 fn composer_transforms_require_permission_and_localized_titles() {
     let dir = tempdir().unwrap();
     let transform = json!({

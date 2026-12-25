@@ -39,6 +39,7 @@ export const HIGH_RISK_PERMISSIONS = [
   "renderer.extension",
   "provider.register",
   "provider.oauth",
+  "state.resourceProvider",
   "desktop.control",
   "project.create",
   "session.read",
@@ -98,6 +99,7 @@ const PERMISSION_API_HINTS: Record<string, string[]> = {
     "keyboard.listGlobalShortcuts",
   ],
   "net.websocket": ["net.websocket.connect", "net.websocket.send", "net.websocket.close"],
+  "state.resourceProvider": ["stateResources.registerProvider"],
   "shell.openExternal": ["shell.openExternal"],
   "browser.cdp": [
     "browser.navigate",

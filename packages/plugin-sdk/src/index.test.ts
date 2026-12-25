@@ -11,9 +11,11 @@ import {
   MAX_GLOBAL_SHORTCUTS_PER_PLUGIN,
   MAX_RENDERER_ACTIONS_PER_PLUGIN,
   MAX_RENDERER_CALL_METHODS_PER_PLUGIN,
+  MAX_STATE_RESOURCE_PROVIDERS_PER_PLUGIN,
   PLUGIN_PERMISSIONS,
   PLUGIN_VIEW_ICONS,
   type PluginProviderContrib,
+  type PluginStateResourceProviderContrib,
 } from "./index.js";
 
 const base = { schemaVersion: 1, id: "demo.x", name: "X", version: "0.1.0", main: "main.js" };
@@ -308,6 +310,65 @@ describe("validateContributions", () => {
         contributes: { composerTransforms: [transform] },
       }).ok,
     ).toBe(true);
+  });
+
+  it("validates state resource provider declarations and their permission", () => {
+    const provider: PluginStateResourceProviderContrib = {
+      id: "notes",
+      title: "Notes database",
+      capabilities: ["capture", "diff", "restore", "classify"],
+    };
+    expect(
+      validateContributions({ stateResourceProviders: [provider] }),
+    ).toBeUndefined();
+    expect(
+      validateManifest({ ...base, contributes: { stateResourceProviders: [provider] } }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("state.resourceProvider permission"),
+    });
+    expect(
+      validateManifest({
+        ...base,
+        permissions: ["state.resourceProvider"],
+        contributes: { stateResourceProviders: [provider] },
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateContributions({ stateResourceProviders: [provider, provider] }),
+    ).toMatch(/duplicate state resource provider id/);
+    expect(
+      validateContributions({
+        stateResourceProviders: [{ ...provider, id: "1bad" }],
+      }),
+    ).toMatch(/state resource provider id/);
+    expect(
+      validateContributions({
+        stateResourceProviders: [{ ...provider, title: " " }],
+      }),
+    ).toMatch(/requires a title/);
+    expect(
+      validateContributions({
+        stateResourceProviders: [{ ...provider, capabilities: [] }],
+      }),
+    ).toMatch(/requires capabilities/);
+    expect(
+      validateContributions({
+        stateResourceProviders: [{ ...provider, capabilities: ["capture", "capture"] as never }],
+      }),
+    ).toMatch(/declares capability "capture" twice/);
+    expect(
+      validateContributions({
+        stateResourceProviders: [{ ...provider, capabilities: ["restore", "read"] as never }],
+      }),
+    ).toMatch(/unsupported capability/);
+    const tooMany: PluginStateResourceProviderContrib[] = Array.from(
+      { length: MAX_STATE_RESOURCE_PROVIDERS_PER_PLUGIN + 1 },
+      (_, index) => ({ ...provider, id: `provider${index}` }),
+    );
+    expect(
+      validateContributions({ stateResourceProviders: tooMany }),
+    ).toMatch(new RegExp(`limited to ${MAX_STATE_RESOURCE_PROVIDERS_PER_PLUGIN} entries`));
   });
 
   it("reports a null or malformed command entry instead of throwing", () => {
@@ -677,6 +738,7 @@ describe("PLUGIN_PERMISSIONS", () => {
       "speech.adapter.register",
       "keyboard.globalShortcut",
       "net.websocket",
+      "state.resourceProvider",
     ]) {
       expect(PLUGIN_PERMISSIONS).toContain(permission);
     }

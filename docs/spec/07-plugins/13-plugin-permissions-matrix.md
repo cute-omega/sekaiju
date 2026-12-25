@@ -55,6 +55,7 @@ Provide a permission–capability–risk–default-policy reference table for re
 | `usage.read` | medium | `pi.usage.listTurns` | Confirm at install | Read-only listing of completed-turn facts (per-turn token counters and identifiers, keyset-paginated); no message body and no write path |
 | `agent.complete` | high | `pi.agent.complete` | Confirm at install | Host-owned one-shot; spends user quota; `includeSessionContext` also needs `session.read` |
 | `speech.adapter.register` | high | `pi.speech.registerAdapter` / `unregisterAdapter` | Confirm at install | Registers a speech protocol. Handles stay in the guest; HTTP plans are executed by the host with the bound provider key and must stay on that origin. Built-in protocol ids are reserved |
+| `state.resourceProvider` | high | `contributes.stateResourceProviders` and `pi.stateResources.registerProvider` callbacks invoked by host-core during state capture, switching, and fork | Confirm at install | Callbacks run in the plugin host process and own their resource snapshot storage under the host-supplied `storageDir`; the host bounds each invocation with a timeout and treats unavailable/failed providers as unmanaged or incomplete, never silent success. At most 8 providers per plugin |
 
 ## 2A. A permission is the switch; the manifest carries the range
 
@@ -164,6 +165,7 @@ so "Modify the files it lists" is followed by the list.
 | `audio.playback.background` | Play audio in the background | 后台播放声音 |
 | `keyboard.globalShortcut` | Register system-wide shortcuts | 注册系统级快捷键 |
 | `net.websocket` | Open real-time connections | 建立实时双向连接 |
+| `state.resourceProvider` | Capture and restore a non-directory resource for state switching | 捕获并恢复非目录资源以用于状态切换 |
 
 ## 5. Adding permissions on upgrade
 

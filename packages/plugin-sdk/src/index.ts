@@ -185,6 +185,11 @@ export type PluginManifest = {
     globalShortcuts?: PluginGlobalShortcutContrib[];
     /** User-invoked text actions beside the Composer controls. */
     composerTransforms?: PluginComposerTransformContrib[];
+    /**
+     * Non-directory resources captured and restored by this plugin's state
+     * tree provider callbacks. Requires `state.resourceProvider`.
+     */
+    stateResourceProviders?: PluginStateResourceProviderContrib[];
   };
   permissions?: string[];
   /**
@@ -1111,6 +1116,78 @@ export type PluginThemeSummary = {
   base: "light" | "dark";
 };
 
+export const MAX_STATE_RESOURCE_PROVIDERS_PER_PLUGIN = 8;
+export const STATE_RESOURCE_PROVIDER_CAPABILITIES = [
+  "capture",
+  "diff",
+  "restore",
+  "classify",
+] as const;
+export type StateResourceProviderCapability =
+  (typeof STATE_RESOURCE_PROVIDER_CAPABILITIES)[number];
+
+/** One non-directory resource provider declared by a plugin manifest. */
+export type PluginStateResourceProviderContrib = {
+  /** Plugin-local provider id: [a-zA-Z][a-zA-Z0-9_-]{0,63}. */
+  id: string;
+  /** Author-language display name shown in previews and conflict paths. */
+  title: string;
+  capabilities: StateResourceProviderCapability[];
+};
+
+export type PluginStateResourceOperation = StateResourceProviderCapability;
+
+export type PluginStateResourceDelta = {
+  added?: string[];
+  modified?: string[];
+  deleted?: string[];
+  truncated?: boolean;
+};
+
+export type PluginStateResourceUnmanaged = {
+  entries?: string[];
+  truncated?: boolean;
+  note?: string;
+};
+
+/** Required result shape returned by every state resource provider callback. */
+export type PluginStateResourceResult = {
+  managed: boolean;
+  changed: boolean;
+  /** Opaque plugin-owned snapshot reference; required when managed is true. */
+  snapshotRef?: string | null;
+  delta?: PluginStateResourceDelta;
+  unmanaged?: PluginStateResourceUnmanaged;
+};
+
+/** Input passed from host-core through the broker to a provider callback. */
+export type PluginStateResourceInput = {
+  operation: PluginStateResourceOperation;
+  sessionId: string;
+  pluginId: string;
+  providerId: string;
+  rootKey: string;
+  workspacePath: string;
+  /** Plugin-owned snapshot directory under the host data dir. */
+  storageDir: string;
+  targetStateId?: string;
+  parentSnapshotRef?: string;
+  targetSnapshotRef?: string;
+  currentSnapshotRef?: string;
+};
+
+export type PluginStateResourceCallback = (
+  input: PluginStateResourceInput,
+) => Promise<PluginStateResourceResult> | PluginStateResourceResult;
+
+export type PluginStateResourceProvider = {
+  id: string;
+  capture?: PluginStateResourceCallback;
+  diff?: PluginStateResourceCallback;
+  restore?: PluginStateResourceCallback;
+  classify?: PluginStateResourceCallback;
+};
+
 export type PluginHostApi = {
   app: {
     getVersion: () => Promise<string>;
@@ -1144,6 +1221,11 @@ export type PluginHostApi = {
   speech: {
     registerAdapter: (adapter: PluginSpeechAdapter) => Promise<void>;
     unregisterAdapter: (protocol: string) => Promise<void>;
+  };
+  /** Non-directory resource provider callbacks for the state tree (`state.resourceProvider`). */
+  stateResources: {
+    registerProvider: (provider: PluginStateResourceProvider) => Promise<void>;
+    unregisterProvider: (id: string) => Promise<void>;
   };
   ui: {
     openPanel: (opts?: { title?: string }) => Promise<void>;
@@ -1426,6 +1508,7 @@ export const PLUGIN_PERMISSIONS = [
   "renderer.extension",
   "provider.register",
   "provider.oauth",
+  "state.resourceProvider",
   "desktop.control",
   "models.list",
   "project.create",
@@ -1585,6 +1668,16 @@ export function validateManifest(raw: unknown): {
     return {
       ok: false,
       error: "contributes.composerTransforms requires the composer.transform permission",
+    };
+  }
+  if (
+    !contributesError &&
+    (m.contributes?.stateResourceProviders?.length ?? 0) > 0 &&
+    !(m.permissions ?? []).includes("state.resourceProvider")
+  ) {
+    return {
+      ok: false,
+      error: "contributes.stateResourceProviders requires the state.resourceProvider permission",
     };
   }
   if (contributesError) {
@@ -2104,6 +2197,49 @@ export function validateContributions(
     }
     // `icon` is intentionally unchecked: an unknown token degrades to a letter
     // tile, so rejecting one would break a plugin over a cosmetic detail.
+  }
+
+  const resourceProviders = contributes.stateResourceProviders ?? [];
+  if (!Array.isArray(resourceProviders)) {
+    return "contributes.stateResourceProviders must be an array";
+  }
+  if (resourceProviders.length > MAX_STATE_RESOURCE_PROVIDERS_PER_PLUGIN) {
+    return `contributes.stateResourceProviders is limited to ${MAX_STATE_RESOURCE_PROVIDERS_PER_PLUGIN} entries`;
+  }
+  const stateResourceProviderIds = new Set<string>();
+  for (const provider of resourceProviders) {
+    if (!provider || typeof provider !== "object" || Array.isArray(provider)) {
+      return "contributes.stateResourceProviders entries must be objects";
+    }
+    if (
+      typeof provider.id !== "string" ||
+      !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(provider.id)
+    ) {
+      return "state resource provider id must match [a-zA-Z][a-zA-Z0-9_-]{0,63}";
+    }
+    if (stateResourceProviderIds.has(provider.id)) {
+      return `duplicate state resource provider id "${provider.id}"`;
+    }
+    stateResourceProviderIds.add(provider.id);
+    if (typeof provider.title !== "string" || !provider.title.trim()) {
+      return `state resource provider "${provider.id}" requires a title`;
+    }
+    if (!Array.isArray(provider.capabilities) || provider.capabilities.length === 0) {
+      return `state resource provider "${provider.id}" requires capabilities`;
+    }
+    const capabilities = new Set<string>();
+    for (const capability of provider.capabilities) {
+      if (
+        typeof capability !== "string" ||
+        !(STATE_RESOURCE_PROVIDER_CAPABILITIES as readonly string[]).includes(capability)
+      ) {
+        return `state resource provider "${provider.id}" has an unsupported capability`;
+      }
+      if (capabilities.has(capability)) {
+        return `state resource provider "${provider.id}" declares capability "${capability}" twice`;
+      }
+      capabilities.add(capability);
+    }
   }
 
   const sessionSourceIds = new Set<string>();
