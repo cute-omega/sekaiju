@@ -730,3 +730,48 @@ Naming:
 before the trusted desktop executes the request. Plan/Goal remain denied even
 under Auto. See [image generation](21-image-generation.md) for cancellation,
 limits and result semantics.
+
+## 13. Computer use
+
+`Computer` is the single host-core desktop-control tool. It is high risk and
+opt-in: `settings.computerUse.enabled` defaults to `false`, and while disabled
+every call fails with `CAPABILITY_UNAVAILABLE` before any approval prompt or
+execution. `settings.computerUse.emergencyStopShortcut` defaults to `true` and
+registers the global `CommandOrControl+Alt+Escape` shortcut.
+
+Coordinates are whole virtual-desktop pixels with the primary monitor's
+top-left at `(0,0)`; monitors left of or above the primary use negative
+coordinates. Actions are `screenshot { display?: number | "all", region?: { x,
+y, w, h } }`, `list_windows {}`, `move { x, y }`, `click { x?, y?, button?:
+left|right|middle, count?: 1|2|3 }` (no coordinates clicks the current cursor),
+`drag { fromX, fromY, toX, toY, button? }`, `scroll { x?, y?, deltaY }` (positive
+`deltaY` scrolls up), `type { text }` (Unicode, at most 2,000 characters, sent
+with `SendInput` Unicode events, never clipboard paste), `key { combo }`
+(whitelisted chord, e.g. `ctrl+shift+s`, `Enter`, `alt+Tab`, `win+r`), and
+`wait { ms }` (at most 10,000 ms).
+
+`screenshot` returns `{ text, images: [{ data, mimeType: "image/png" }] }` plus
+dimensions, display and scratch path; the original PNG is also written under
+the session scratch directory. Inline output respects the shared
+`MAX_INLINE_IMAGE_BYTES` (10,000,000 bytes): an oversized PNG is decoded,
+scaled to width at most 1,280 (further reduced if still over budget), and
+re-encoded instead of failing.
+
+`screenshot`, `list_windows`, and `wait` are plan-safe actions. In Agent mode
+they auto-allow without prompting; in Plan/Goal host-core derives the
+`planSafeActions` admission from those three actions only and denies other
+Computer actions in contract modes. `move`, `click`, `drag`, `scroll`, `type`,
+and `key` always require the normal approval flow in Agent mode; the permission
+card carries an action summary and masked arguments rather than raw text.
+
+Every result includes an audit summary in `text` with the action, coordinates
+or key names, typed-text length and first/last three-character mask (never the
+raw typed text), success/failure, error code, and elapsed time. Permission
+previews and transcript tool rows apply the same masking. Execution goes
+through host-core's injected executor boundary to Electron main and the
+persistent Windows PowerShell helper (`resources/cua/win-cua.ps1`). A locked
+workstation returns `SCREEN_LOCKED`; non-Windows platforms return
+`NOT_SUPPORTED` except that `list_windows` may return an empty list. The
+emergency stop cancels active and queued actions, disables computer use in
+settings until re-enabled, and appends the system notice
+`计算机使用已被急停` to affected session transcripts.

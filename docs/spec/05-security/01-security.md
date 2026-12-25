@@ -425,3 +425,40 @@ the parent's session directory (fsync, then a no-clobber hardlink to the final
 name); cleanup removes only files whose device/inode and content still match
 what this operation created, and unexpected filesystem failures cross the
 preload boundary only as a path-free classified error.
+
+## 13. Computer use (CUA) input boundary
+
+Computer use is an opt-in, high-risk capability that injects real user input
+into the local Windows desktop. It is disabled by default and every call is
+refused with `CAPABILITY_UNAVAILABLE` until the user enables it in Settings.
+The feature runs only on Windows; other platforms return `NOT_SUPPORTED`
+(`list_windows` may return an empty list).
+
+- **Threat:** prompt injection in workspace content, web pages, or model output
+  can direct the agent to click, type, or navigate on the user's desktop,
+  reaching applications and data outside the workspace sandbox. **Boundary:**
+  inspect-only actions (`screenshot`, `list_windows`, `wait`) are auto-allowed;
+  every input action (`move`, `click`, `drag`, `scroll`, `type`, `key`) requires
+  the normal host approval card in Agent mode and is denied in Plan/Goal. The
+  card shows only an action summary and masked text, never raw typed content.
+- **Input injection:** Unicode typing uses `SendInput` with
+  `KEYEVENTF_UNICODE`; text is never pasted through the clipboard. The helper
+  validates key names against a whitelist. Screenshots are bounded and scaled
+  after capture, and all results carry an audit summary; raw typed text is
+  excluded from transcripts, permission previews, and audit rows.
+- **Workstation lock:** every action is refused with `SCREEN_LOCKED` while the
+  input desktop is locked or unavailable.
+- **Emergency stop:** the global `CommandOrControl+Alt+Escape` shortcut (enabled
+  by default) cancels active and queued actions, terminates the helper process,
+  disables computer use in settings until the user re-enables it, and appends a
+  system notice to affected session transcripts.
+- **Known limitation — UIPI:** the helper runs at the desktop user's normal
+  integrity level using standard `SendInput`/`mouse_event`/`keybd_event`.
+  Windows User Interface Privilege Isolation silently rejects input aimed at
+  elevated (administrator) or otherwise higher-integrity windows, and input
+  cannot cross a locked or secure desktop. Do not treat simulated input as proof
+  that an elevated dialog was operated. The helper reports the failure when the
+  API signals it; a silently ignored input remains a known limitation because
+  ordinary-integrity processes cannot drive elevated windows by design.
+- **Logging:** helper stderr and application logs never include typed text,
+  clipboard data, or screenshot contents.

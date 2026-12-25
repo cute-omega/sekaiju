@@ -622,3 +622,38 @@ sidecar 不附加覆盖，委托使用会话的有效权限模式；因此父会
 ## 图片生成与编辑
 
 `GenerateImages` 是仅供 Agent 使用的高风险能力，可信桌面执行请求前必须由 host-core 授权。即使处于 Auto，Plan/Goal 仍被拒绝。取消、限制和结果语义见[图片生成规格](/zh-CN/spec/03-runtime/21-image-generation)。
+
+## 13. 计算机使用
+
+`Computer` 是 host-core 唯一的桌面控制工具，风险为高，并且默认按需开启：
+`settings.computerUse.enabled` 默认为 `false`，关闭时每个调用都会在任何审批或
+执行之前直接返回 `CAPABILITY_UNAVAILABLE`。`settings.computerUse.emergencyStopShortcut`
+默认为 `true`，注册全局 `CommandOrControl+Alt+Escape` 快捷键。
+
+坐标使用整个虚拟桌面的像素坐标，主屏左上角为 `(0,0)`；位于主屏左侧或上方的
+显示器使用负坐标。动作包括：`screenshot { display?: number | "all", region?: { x, y, w, h } }`、
+`list_windows {}`、`move { x, y }`、`click { x?, y?, button?: left|right|middle, count?: 1|2|3 }`
+（不提供坐标时点击当前光标位置）、`drag { fromX, fromY, toX, toY, button? }`、
+`scroll { x?, y?, deltaY }`（`deltaY` 为正表示向上滚动）、`type { text }`（Unicode，
+最多 2,000 个字符，使用 `SendInput` Unicode 事件直接输入，禁止通过剪贴板粘贴）、
+`key { combo }`（白名单组合键，如 `ctrl+shift+s`、`Enter`、`alt+Tab`、`win+r`）以及
+`wait { ms }`（最多 10,000 毫秒）。
+
+`screenshot` 返回 `{ text, images: [{ data, mimeType: "image/png" }] }`，并附带尺寸、
+显示器与临时目录路径；原始 PNG 会同时写入会话 scratch 目录。内联图片遵守共享的
+`MAX_INLINE_IMAGE_BYTES`（10,000,000 字节）：超限 PNG 会先解码、缩到宽度不超过
+1,280（仍然超出时继续缩小）再重新编码，而不是直接失败。
+
+`screenshot`、`list_windows` 和 `wait` 属于 plan-safe 动作。在 Agent 模式下它们自动
+放行且不弹审批；在 Plan/Goal 模式下 host-core 只根据这三个动作推导 `planSafeActions`
+准入，其他 Computer 动作在契约模式下被拒绝。`move`、`click`、`drag`、`scroll`、`type`
+和 `key` 在 Agent 模式下始终走现有权限审批流程；权限卡展示动作摘要与掩码参数，不回显
+原始文本。
+
+每次结果都在 `text` 中包含可审计摘要：动作、坐标或按键名、文本长度与首尾三个字符的
+掩码（绝不包含原始输入文本）、成功或失败、错误码与耗时。权限预览和 transcript 工具行
+使用同样的掩码规则。执行通过 host-core 可注入的执行器边界转交 Electron 主进程和常驻
+Windows PowerShell 助手（`resources/cua/win-cua.ps1`）。锁屏时返回 `SCREEN_LOCKED`；
+非 Windows 平台返回 `NOT_SUPPORTED`，但 `list_windows` 可以返回空列表。急停会立即取消
+进行中和排队的动作，在设置中关闭计算机使用直到用户重新开启，并向受影响会话的
+transcript 写入系统提示 `计算机使用已被急停`。
