@@ -179,6 +179,8 @@ export const IPC = {
     webAccessStatus: "pi-desktop/web-access/status",
     webAccessRotateToken: "pi-desktop/web-access/rotateToken",
     webAccessCopyLink: "pi-desktop/web-access/copyLink",
+    webAccessRelayRegenerateCode: "pi-desktop/web-access/relay/regenerateCode",
+    webAccessRelayRevokeClients: "pi-desktop/web-access/relay/revokeClients",
     configSyncGetState: "pi-desktop/configSync/getState",
     configSyncConfigure: "pi-desktop/configSync/configure",
     configSyncTest: "pi-desktop/configSync/test",

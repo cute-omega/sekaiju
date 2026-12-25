@@ -746,6 +746,10 @@ export const api = {
     invoke<WebAccessStatus>(IPC.invoke.webAccessRotateToken),
   copyWebAccessLink: () =>
     invoke<{ ok: boolean }>(IPC.invoke.webAccessCopyLink),
+  regenerateWebAccessPairingCode: () =>
+    invoke<WebAccessStatus>(IPC.invoke.webAccessRelayRegenerateCode),
+  revokeWebAccessRelayClients: () =>
+    invoke<WebAccessStatus>(IPC.invoke.webAccessRelayRevokeClients),
   /** Store the Jev key in Host secure storage; it is never returned to renderer state. */
   setJevApiKey: (value: string) =>
     invoke<void>(IPC.invoke.secretsSet, { secretRef: JEV_API_KEY_SECRET_REF, value }),

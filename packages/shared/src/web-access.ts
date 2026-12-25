@@ -1,9 +1,9 @@
 /**
- * LAN web access to the state tree (Stage 8a).
+ * LAN web access to the state tree (Stage 8a) and optional cross-network
+ * relay configuration (Stage 8b).
  *
  * The settings section stays opt-in: off by default, loopback-only unless the
- * user explicitly enables LAN access. The HTTP server and token store live in
- * Electron main; this module owns the shared settings and status contracts.
+ * user explicitly enables LAN access, and relay off unless a relay URL is set.
  */
 
 export const DEFAULT_WEB_ACCESS_PORT = 8378;
@@ -17,12 +17,33 @@ export type WebAccessSettings = {
   port: number;
   /** Bind 0.0.0.0 instead of 127.0.0.1. Default false. */
   lan: boolean;
+  /** Optional Cloudflare Worker relay URL; absent/empty disables relay. */
+  relayUrl?: string;
 };
 
 export const DEFAULT_WEB_ACCESS_SETTINGS: WebAccessSettings = {
   enabled: false,
   port: DEFAULT_WEB_ACCESS_PORT,
   lan: false,
+};
+
+export type WebAccessRelayConnectionState =
+  | "disabled"
+  | "connecting"
+  | "connected"
+  | "disconnected";
+
+export type WebAccessRelayStatus = {
+  /** True when a relay URL is configured (even if the feature is disabled). */
+  configured: boolean;
+  relayUrl: string;
+  state: WebAccessRelayConnectionState;
+  connected: boolean;
+  /** Last relay connection failure; never contains tokens. */
+  error: string | null;
+  /** Current one-time pairing code, or null when unavailable/expired. */
+  pairingCode: string | null;
+  pairingExpiresAt: number | null;
 };
 
 export type WebAccessStatus = {
@@ -38,7 +59,85 @@ export type WebAccessStatus = {
   urls: string[];
   /** Human-readable listen failure; the enabled setting is preserved. */
   error: string | null;
+  /** Read-only outbound relay tunnel state. */
+  relay: WebAccessRelayStatus;
 };
+
+export const DEFAULT_WEB_ACCESS_RELAY_STATUS: WebAccessRelayStatus = {
+  configured: false,
+  relayUrl: "",
+  state: "disabled",
+  connected: false,
+  error: null,
+  pairingCode: null,
+  pairingExpiresAt: null,
+};
+
+const LOOPBACK_HOSTNAMES = new Set([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "[::1]",
+]);
+
+type RelayUrlResult =
+  | { ok: true; value: string }
+  | { ok: false; error: string };
+
+/**
+ * Normalize an optional relay URL. Empty means relay off. Remote relays must
+ * use TLS (`https:`/`wss:`); plaintext is accepted only for loopback dev.
+ */
+export function normalizeRelayUrl(value: unknown): RelayUrlResult {
+  if (value === undefined || value === null) {
+    return { ok: true, value: "" };
+  }
+  if (typeof value !== "string") {
+    return { ok: false, error: "webAccess.relayUrl must be a string" };
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return { ok: true, value: "" };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "webAccess.relayUrl must be a valid URL" };
+  }
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      error: "webAccess.relayUrl must not contain credentials",
+    };
+  }
+  if (
+    parsed.protocol !== "https:" &&
+    parsed.protocol !== "wss:" &&
+    parsed.protocol !== "http:" &&
+    parsed.protocol !== "ws:"
+  ) {
+    return {
+      ok: false,
+      error: "webAccess.relayUrl must use https or wss",
+    };
+  }
+  if (parsed.search || parsed.hash || (parsed.pathname && parsed.pathname !== "/")) {
+    return {
+      ok: false,
+      error: "webAccess.relayUrl must be an origin without a path or query",
+    };
+  }
+  const loopback = LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase());
+  if (
+    (parsed.protocol === "http:" || parsed.protocol === "ws:") &&
+    !loopback
+  ) {
+    return {
+      ok: false,
+      error: "webAccess.relayUrl must use https or wss outside localhost",
+    };
+  }
+  return { ok: true, value: `${parsed.protocol}//${parsed.host}` };
+}
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -56,13 +155,16 @@ export function isValidWebAccessPort(value: unknown): value is number {
 /** Fill omitted or unusable fields with the documented defaults. */
 export function normalizeWebAccessSettings(value: unknown): WebAccessSettings {
   const record = isObjectRecord(value) ? value : {};
-  return {
+  const settings: WebAccessSettings = {
     enabled: record.enabled === true,
     port: isValidWebAccessPort(record.port)
       ? record.port
       : DEFAULT_WEB_ACCESS_PORT,
     lan: record.lan === true,
   };
+  const relay = normalizeRelayUrl(record.relayUrl);
+  if (relay.ok && relay.value) settings.relayUrl = relay.value;
+  return settings;
 }
 
 export type ValidateWebAccessSettingsResult =
@@ -90,6 +192,10 @@ export function validateWebAccessSettings(
       ok: false,
       error: `webAccess.port must be an integer between ${WEB_ACCESS_PORT_MIN} and ${WEB_ACCESS_PORT_MAX}`,
     };
+  }
+  if (value.relayUrl !== undefined) {
+    const relay = normalizeRelayUrl(value.relayUrl);
+    if (!relay.ok) return relay;
   }
   return { ok: true, value: normalizeWebAccessSettings(value) };
 }

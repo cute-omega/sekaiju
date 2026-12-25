@@ -69,9 +69,17 @@ describe("Plan protocol contracts", () => {
       "pi-desktop/web-access/rotateToken",
     );
     expect(IPC.invoke.webAccessCopyLink).toBe("pi-desktop/web-access/copyLink");
+    expect(IPC.invoke.webAccessRelayRegenerateCode).toBe(
+      "pi-desktop/web-access/relay/regenerateCode",
+    );
+    expect(IPC.invoke.webAccessRelayRevokeClients).toBe(
+      "pi-desktop/web-access/relay/revokeClients",
+    );
     expect(IPC_WHITELIST.has(IPC.invoke.webAccessStatus)).toBe(true);
     expect(IPC_WHITELIST.has(IPC.invoke.webAccessRotateToken)).toBe(true);
     expect(IPC_WHITELIST.has(IPC.invoke.webAccessCopyLink)).toBe(true);
+    expect(IPC_WHITELIST.has(IPC.invoke.webAccessRelayRegenerateCode)).toBe(true);
+    expect(IPC_WHITELIST.has(IPC.invoke.webAccessRelayRevokeClients)).toBe(true);
     expect(IPC.invoke.modelConfigImportScan).toBe("pi-desktop/modelConfig/importScan");
     expect(IPC.invoke.modelConfigImportRun).toBe("pi-desktop/modelConfig/importRun");
     expect(IPC_WHITELIST.has(IPC.invoke.modelConfigImportScan)).toBe(true);
