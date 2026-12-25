@@ -744,6 +744,7 @@ const AGENT_CORE_TOOL_NAMES = new Set([
   "Write",
   "Edit",
   "Bash",
+  "Computer",
   ASK_TOOL_NAME,
   // The slash menu answers a user-invoked `/skill:<skill-id>` with an instruction to
   // call `Skill { id }` on the first turn (ADR 0219), and a capability the
@@ -1386,6 +1387,24 @@ function requireAliasedParams(toolName: string, params: unknown): void {
  * a validation error the model cannot see. Returns `params` unchanged when
  * there is nothing to rewrite so the common path allocates nothing.
  */
+/**
+ * Tool-row arguments must never retain raw `Computer` typed text. The model
+ * still receives the original call; only transcript/audit-facing args are
+ * replaced with the same length + 3+3 mask summary host-core records.
+ */
+function sanitizeComputerTranscriptArgs(args: unknown): unknown {
+  if (!isRecord(args) || args.action !== "type" || typeof args.text !== "string") {
+    return args;
+  }
+  const chars = [...args.text];
+  const mask =
+    chars.length <= 6
+      ? "***"
+      : `${chars.slice(0, 3).join("")}…${chars.slice(-3).join("")}`;
+  const { text: _text, ...rest } = args;
+  return { ...rest, textLength: chars.length, textMask: mask };
+}
+
 function normalizeToolParams(toolName: string, params: unknown): unknown {
   if (!isRecord(params)) return params;
   const aliases = TOOL_PARAM_ALIASES[toolName];
@@ -3236,6 +3255,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       switch (toolName) {
         case "BrowserPreview":
           return "Open an HTML file in PI-Desktop's built-in browser panel. `path` may be relative to a project folder or this session's scratch directory, or an absolute path inside those roots. No project is required for scratch previews. The preview live-reloads on later edits to the file or its sibling assets, so call once per page.";
+        case "Computer":
+          return (
+            "Control the local Windows desktop. Coordinates are whole virtual-desktop pixels with the primary monitor's top-left at (0,0); other monitors can have negative coordinates. " +
+            "Actions: `screenshot {display?: monitor index or \"all\", region?: {x,y,w,h}}` returns a PNG image and writes it to the session scratch directory; `list_windows {}` lists visible top-level windows; " +
+            "`move {x,y}`; `click {x?,y?,button?:left|right|middle,count?:1|2|3}` (no coordinates clicks the current cursor); `drag {fromX,fromY,toX,toY,button?}`; `scroll {x?,y?,deltaY}` (positive deltaY scrolls up); " +
+            "`type {text}` types Unicode text directly without the clipboard (at most 2000 characters); `key {combo}` sends a whitelisted chord such as ctrl+shift+s, Enter, alt+Tab, or win+r; `wait {ms}` pauses (at most 10000 ms). " +
+            "screenshot, list_windows, and wait run without an approval prompt; move, click, drag, scroll, type, and key require approval. Disabled by default in Settings; disabled returns CAPABILITY_UNAVAILABLE, a locked workstation returns SCREEN_LOCKED, and non-Windows hosts return NOT_SUPPORTED. " +
+            "Every result includes an audit summary (action, coordinates, keys, text length plus a 3+3 character mask, outcome, duration); typed text is never written to transcripts or audit records."
+          );
         case "Read":
           return (
             "Read a bounded window from an existing regular text file, never a directory. " +
@@ -3288,6 +3316,44 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const parameters: Record<string, Parameters<typeof Type.Object>[0]> = {
       GenerateImages: imageGenerationParameters,
       TodoWrite: todoWriteParameters,
+      Computer: {
+        action: Type.Union([
+          Type.Literal("screenshot"),
+          Type.Literal("list_windows"),
+          Type.Literal("move"),
+          Type.Literal("click"),
+          Type.Literal("drag"),
+          Type.Literal("scroll"),
+          Type.Literal("type"),
+          Type.Literal("key"),
+          Type.Literal("wait"),
+        ]),
+        display: Type.Optional(
+          Type.Union([Type.Number({ minimum: 0 }), Type.Literal("all")]),
+        ),
+        region: Type.Optional(
+          Type.Object({
+            x: Type.Number(),
+            y: Type.Number(),
+            w: Type.Number({ minimum: 1 }),
+            h: Type.Number({ minimum: 1 }),
+          }),
+        ),
+        x: Type.Optional(Type.Number()),
+        y: Type.Optional(Type.Number()),
+        button: Type.Optional(
+          Type.Union([Type.Literal("left"), Type.Literal("right"), Type.Literal("middle")]),
+        ),
+        count: Type.Optional(Type.Number({ minimum: 1, maximum: 3 })),
+        fromX: Type.Optional(Type.Number()),
+        fromY: Type.Optional(Type.Number()),
+        toX: Type.Optional(Type.Number()),
+        toY: Type.Optional(Type.Number()),
+        deltaY: Type.Optional(Type.Number()),
+        text: Type.Optional(Type.String({ maxLength: 2000 })),
+        combo: Type.Optional(Type.String()),
+        ms: Type.Optional(Type.Number({ minimum: 0, maximum: 10000 })),
+      },
       Read: {
         path: pathParam(
           "Existing regular file only, never a directory; workspace-relative or explicitly approved.",
@@ -3458,7 +3524,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             })
           : undefined;
         const abort = () => {
-          if ((!isBash && toolName !== "GenerateImages") || abortRequested || settled) return;
+          if ((!isBash && toolName !== "GenerateImages" && toolName !== "Computer") || abortRequested || settled) return;
           abortRequested = true;
           abortPromise = this.host
             .call("tools.abort", {
@@ -3846,10 +3912,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             "Glob",
             "Grep",
             "BrowserPreview",
+            "Computer",
             "PluginCheck",
             "TodoWrite",
           ]
-        : ["Read", "Glob", "Grep", "BrowserPreview", "Bash", "Write", "Edit"];
+        : ["Read", "Glob", "Grep", "BrowserPreview", "Computer", "Bash", "Write", "Edit"];
     if (this.mode === "agent") {
       tools.push("PluginScaffold", "PluginPack", "GenerateImages", ...Object.keys(scheduledToolParameters));
     }
@@ -4034,6 +4101,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       "Glob",
       "Grep",
       "BrowserPreview",
+      "Computer",
       "Bash",
       ASK_TOOL_NAME,
       CONTEXT_COMPACTION_TOOL_NAME,
@@ -4062,6 +4130,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               "Grep",
               "Bash",
               "BrowserPreview",
+              "Computer",
               ASK_TOOL_NAME,
             ]).has(name) || this.isPlanSafePluginTool(name)
           : CHAT_CORE_TOOL_NAMES.has(name))
@@ -8416,16 +8485,20 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       case "tool_execution_start": {
         const startedAt = Date.now();
         this.clearAgentActivity();
+        const displayArgs =
+          event.toolName === "Computer"
+            ? sanitizeComputerTranscriptArgs(event.args)
+            : event.args;
         this.activeToolCalls.set(event.toolCallId, {
           toolName: event.toolName,
-          args: event.args,
+          args: displayArgs,
           startedAt,
         });
         this.emit({
           type: "tool_start",
           toolCallId: event.toolCallId,
           toolName: event.toolName,
-          args: event.args,
+          args: displayArgs,
         }, undefined, startedAt);
         break;
       }

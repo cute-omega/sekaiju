@@ -2293,6 +2293,7 @@ describe("DesktopAgentRuntime deferred tool catalog", () => {
       "Write",
       "Glob",
       "Grep",
+      "Computer",
       "asktool",
       "Skill",
       "EnterPlanMode",
