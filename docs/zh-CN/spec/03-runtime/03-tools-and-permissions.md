@@ -180,19 +180,6 @@ Electron 主要低于 `<data_dir>/scratch/<sessionId>/pasted/` 之前的
   在系统提示中公布。相对刀具路径始终解析
   反对工作区。 `Bash` 还导出 `PI_SCRATCH_DIR`。POSIX shell（包括 Windows 上的
   Git Bash）收到提示中展示的正斜杠路径；PowerShell 和 cmd 保留原生路径格式。
-- **工作区 `.env`。** 每次 `Bash` 生成子进程都会读取 `<workspace>/.env`（若存在）
-  并合入子进程环境，因此写在里面的变量对 agent 运行的命令真正生效；宿主进程
-  本身和已在运行的进程不受影响。支持空行、`#` 注释、可选 `export ` 前缀和
-  成对引号，同名后者覆盖前者；`.env` 覆盖继承来的进程变量，但宿主注入的环境
-  （worktree / 委派环境、`PI_SCRATCH_DIR`、登录 `PATH`）仍然优先。加载器与
-  解释器相关键直接忽略（`PATH`、`PATHEXT`、`COMSPEC`、`SYSTEMROOT`、`WINDIR`、
-  `HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`、`TMPDIR`、
-  `SHELL`、`LD_PRELOAD`、`LD_LIBRARY_PATH`、`DYLD_INSERT_LIBRARIES`、
-  `DYLD_LIBRARY_PATH`、`NODE_OPTIONS`、`BASH_ENV`、`ENV`、`PS4`、
-  `PROMPT_COMMAND`、`PYTHONSTARTUP`、`PYTHONPATH`、`RUBYOPT`、`PERL5OPT`、
-  `GIT_CONFIG_GLOBAL`、`GIT_CONFIG_SYSTEM`、`GIT_CONFIG_COUNT`）以及宿主的
-  `PI_*` 命名空间。`.env` 超过 64 KiB、变量超过 256 个或单个值超过 8 KiB 时
-  跳过该项，不截断。
 - **遏制。** `resolve_tool_path` 首先尝试工作空间根目录，然后
   暂存根，应用相同的两层防御（词汇 `..`
   规范化+规范化祖先符号链接检查）到每个。符号链接

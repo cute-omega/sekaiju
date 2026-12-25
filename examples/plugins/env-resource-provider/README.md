@@ -42,10 +42,6 @@ matching single or double quotes are unquoted. Multi-line values and variable
 expansion are out of scope for this demo; the raw file bytes are what gets
 snapshotted and restored.
 
-Host note: the `Bash` tool itself merges `<workspace>/.env` into each child
-process environment (see `docs/spec/03-runtime/03-tools-and-permissions.md`),
-so restoring `.env` from a state actually changes what the next command sees.
-
 The plugin owns its snapshot files under `storageDir` and is responsible for
 their retention. Host-core stores only the opaque `snapshotRef` and bounded
 summary in SQLite.
