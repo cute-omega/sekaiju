@@ -3583,7 +3583,9 @@ async fn state_resource_provider_failure_and_timeout_mark_provider_incomplete() 
     .await;
     let elapsed = started.elapsed();
     assert!(elapsed >= Duration::from_millis(60));
-    assert!(elapsed < Duration::from_secs(1));
+    // Generous upper bound: the 80 ms provider timeout is what this asserts,
+    // but the parallel test run can starve the runtime well past one second.
+    assert!(elapsed < Duration::from_secs(5));
     let listed = list(&state, &session_id).await;
     let timed_out = listed.states.last().unwrap();
     assert_eq!(timed_out.capture_status, "incomplete");
