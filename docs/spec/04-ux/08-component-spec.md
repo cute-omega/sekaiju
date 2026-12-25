@@ -4396,8 +4396,11 @@ generic IPC bridge.
 - **Hover / focus preview**: hovering or focusing a node lazily calls
   `session.states.preview`, caches the result per immutable state id, shows
   loading/error states with retry, and discards stale responses after cache
-  invalidation. The preview is anchored as a `role="tooltip"` referenced by the
-  node's `aria-describedby`.
+  invalidation. The preview includes a localized **Plugin resources** section
+  when `resource.providers` is present: each provider's title,
+  managed/unmanaged/incomplete badge, changed/unchanged state, bounded delta
+  paths, unmanaged entries/note, and error. The preview is anchored as a
+  `role="tooltip"` referenced by the node's `aria-describedby`.
 - **Switch**: double-clicking a node, pressing Enter on it, or activating the
   explicit "Switch to selected state" button calls `session.states.switch`
   with the current state as `expectedCurrentStateId`. The list's `switchGuard`
@@ -4408,11 +4411,13 @@ generic IPC bridge.
   the main window reloads the session transcript. Continuing creates a new
   child state with the appropriate `edgeKind` and `resourceDepth`.
 - **Drift confirmation**: `STATE_CONFLICT` opens a confirmation panel listing
-  the differing paths; cancelling leaves the workspace untouched, and
+  the differing paths (including `plugin:<pluginId>:<providerId>` keys for
+  drifted plugin resources); cancelling leaves the workspace untouched, and
   confirming retries with `confirmResourceRestore: true` so host-core saves the
-  drift as a new backup state before restoring. The same panel confirms drift
-  for fork. Incomplete captures show warning styling and their `captureError` in the preview; empty, loading,
-  error, and truncated states are rendered.
+  drift as a new backup state before restoring the directory and then each
+  drifted provider. The same panel confirms drift for fork. Incomplete captures
+  or provider errors show warning styling and their `captureError` in the
+  preview; empty, loading, error, and truncated states are rendered.
 - **Fork**: selecting a complete state enables the "Fork to new session"
   toolbar button (same running/remote/read-only guards; incomplete targets
   stay disabled). Activating it calls `session.states.fork` and, on drift,

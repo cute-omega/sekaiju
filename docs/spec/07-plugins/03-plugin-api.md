@@ -192,6 +192,66 @@ The handle stays in the plugin process. Built-in protocol ids `openai_audio`
 and `openai_chat_audio` are reserved. HTTP plans are executed by the host with
 the bound provider key and must stay on that origin.
 
+### state resource providers (`state.resourceProvider`)
+```ts
+type StateResourceProviderCapability = "capture" | "diff" | "restore" | "classify";
+
+pi.stateResources.registerProvider(provider: {
+  id: string
+  capture?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+  diff?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+  restore?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+  classify?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+}): Promise<void>
+pi.stateResources.unregisterProvider(id: string): Promise<void>
+
+type PluginStateResourceInput = {
+  operation: "capture" | "diff" | "restore" | "classify"
+  sessionId: string
+  pluginId: string
+  providerId: string
+  rootKey: string
+  workspacePath: string
+  storageDir: string
+  targetStateId?: string
+  parentSnapshotRef?: string
+  targetSnapshotRef?: string
+  currentSnapshotRef?: string
+}
+
+type PluginStateResourceResult = {
+  managed: boolean
+  changed: boolean
+  snapshotRef?: string | null
+  delta?: { added?: string[]; modified?: string[]; deleted?: string[]; truncated?: boolean }
+  unmanaged?: { entries?: string[]; truncated?: boolean; note?: string }
+}
+```
+
+Registers non-directory resource callbacks for a provider declared in
+`contributes.stateResourceProviders` (at most 8 per plugin, capability subset
+`capture/diff/restore/classify`). Requires the high-risk
+`state.resourceProvider` permission. Callback keys must be declared
+capabilities, and each declared `capture`/`diff`/`restore` capability requires
+its callback; `classify` may be declared without a separate callback because
+capture/diff results report classification through `changed` and bounded
+`delta` (a declared `classify` callback is accepted). `capture` records each
+state under the host-supplied `storageDir`
+(`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`), `diff`
+reports whether the live resource differs from `targetSnapshotRef` during
+switch/fork drift checks, and `restore` restores that snapshot after the
+directory has been restored. `managed: true` requires a non-empty opaque
+`snapshotRef`; invalid result shapes, callback errors, or host-core's 10-second
+per-call timeout mark the provider/state `incomplete` (capture still keeps the
+state) and fail switch/fork restores instead of reporting success. Unavailable
+providers, including a headless host without the desktop plugin runtime, are
+recorded `unmanaged` without changing existing directory state behavior. The
+plugin owns snapshot files under `storageDir`; host-core owns only the opaque
+`snapshotRef`, bounded summary, SQLite rows/links, and GC reachability. Result
+caps: 1 MB serialized, delta paths 64 per list and 512 chars each, unmanaged
+entries 64 and 512 chars each, snapshot references 2048 chars. See
+[23-session-state-tree.md](../03-runtime/23-session-state-tree.md) §2.5.
+
 ### ui
 
 ```ts
@@ -1344,6 +1404,7 @@ Any of the following calls must be logged for audit:
 - session.getLlmContext (session id, message count, truncated flag — never transcript text)
 - agent.complete (model key, sizes, usage — never prompt or completion text)
 - provider.oauth (plugin id, declared provider id, operation, result/error code — never credential contents)
+- state.resourceProvider.<operation> (plugin id, provider id, operation, ok/error code — never snapshot contents or workspace files)
 
 Log fields:
 - pluginId
@@ -1371,6 +1432,9 @@ The desktop plugin runtime now implements the MVP host API surface used by local
   bounded by `manifest.fs` (ADR 0088)
 - `agent.registerTool` / `unregisterTool` / `agent.complete`
 - `speech.registerAdapter` / `unregisterAdapter` (`speech.adapter.register`)
+- `stateResources.registerProvider` / `unregisterProvider`
+  (`state.resourceProvider`; host-core invokes `capture` / `diff` / `restore`
+  through the Electron bridge, bounded by timeout)
 - `models.list`, `session.getLlmContext`
 - `onProviderOAuth` and `pi.providers.oauth.prompt` / `notify` (`provider.oauth`)
 - `clipboard.*`, `shell.openExternal`, `net.fetch`
@@ -1393,8 +1457,8 @@ they do not create durable rows in the task notification inbox and do not
 activate a session on click.
 
 Declarative contributions have no `pi.*` counterpart on purpose: skills, themes,
-and MCP servers are read from the manifest by the host, so a plugin cannot add
-one at runtime.
+MCP servers, and state resource provider declarations are read from the
+manifest by the host, so a plugin cannot add one at runtime.
 
 All high-risk entry points assert declared+granted permissions and emit audit log lines.
 Plugin panels no longer receive the full `pi` object; they use `window.pluginBridge.invoke`.

@@ -130,6 +130,7 @@ type HandshakeResult = {
   host: "rust-host-core"
   hostVersion: string
   features: string[]
+  capabilities: string[] // 不含 "a2a"；承载 provider RPC 时含 "stateResources"
 }
 ```
 
@@ -154,9 +155,10 @@ type HandshakeResult = {
 9. 版本 11 撤回 A2A 协议栈（ADR 0165 / D326）。`a2a.*` 方法和通知
    已移除，握手不再声明 `a2a`；v10 主机或客户端必须在 UI 交互前拒绝。
 
-协议 v11 与 host-core 存储架构 v26 配对。v14 增加插件会话来源 sidecar
+协议 v11 与 host-core 存储架构 v27 配对。v14 增加插件会话来源 sidecar
 和软删除字段；v23 增加 `sessions.title_source`，持久记录默认、手动和插件生成标题的归属；
-v25 增加会话状态树，v26 将不可变消息 ID 的唯一性限定到会话内，并让共享资源快照行不再随源会话删除而级联消失以支持状态 fork。
+v25 增加会话状态树，v26 将不可变消息 ID 的唯一性限定到会话内，并让共享资源快照行不再随源会话删除而级联消失以支持状态 fork；
+v27 在 `session_state_resources` 增加插件状态资源列（`snapshot_ref`、`status`、`summary_json`）和按状态关联的 `session_state_provider_resources` 表。
 架构版本是内部持久性不变量，而不是额外的 JSON-RPC 字段，
 检查点架构仍然由主机拥有。
 
@@ -304,9 +306,11 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
   文件，`revision_live` 变体来自实时后缀）。只读且纯追加：不改变转录、索引或
   变体状态。
 - `session.states.list({sessionId})` — 归元千树只读状态树索引：`{ sessionId, currentStateId, states: [{ id, parentId, edgeKind, resourceDepth, captureStatus, createdAt, summary }], truncated, switchGuard }`。没有状态记录的旧会话会在首次 list/switch 时从当前转录与受管目录惰性生成根状态；可在前缀可解析时把已归档重生成变体映射为 context 边子状态；导入失败留下 incomplete 根状态，不阻塞普通会话读取。`edgeKind` 为 `root | context | resources`；`context` 边是平行边，`resources` 边增加 `resourceDepth`。`switchGuard` 为 `{ canSwitch, running, remote, readOnlyReason? }`，由实时会话状态推导，供独立窗口禁用切换。捕获发生在持久的 `session.appendMessage` 提交（用户消息、完成的助手消息、工具结果）和 `session.appendCompaction` 之后；远程会话只读，捕获失败的 `captureStatus` 为 `"incomplete"` 且 `summary.captureError` 写明原因。
-- `session.states.preview({sessionId, stateId})` — 只读的有界状态预览：`{ sessionId, stateId, parentId, edgeKind, resourceDepth, captureStatus, createdAt, transitionKind, context, resource, captureError? }`。`context` 是消息/压缩预览摘要；`resource` 包含 `changed`、有界的 git tree 差异计数/路径与 `unmanaged` 报告（忽略项、submodule gitlink、LFS 指针）。不返回文件 payload。
-- `session.states.switch({sessionId, stateId, expectedCurrentStateId, confirmResourceRestore?})` — 切换到完整不可变状态的事务式操作。拒绝远程或运行中的会话、不完整目标与过期的 `expectedCurrentStateId`（`STATE_CURRENT_CHANGED`）。在每会话状态迁移锁内清空 hashline 缓存，比较受管目录当前 git tree 哈希与 head 状态的 `resource_tree_hash`；若漂移则返回 `STATE_CONFLICT`，`data.conflict = { kind, paths, changedPaths, treeHash, expectedTreeHash }`，不写文件或状态。带 `confirmResourceRestore: true` 时先把漂移目录保存为新的完整备份子状态（`edgeKind: "resources"`），再从 host 快照仓库按 git diff 通过临时文件+重命名写入与删除恢复（绝不触碰 `.git`、忽略文件或范围外路径）。转录和索引由目标上下文快照重写，会话的模型/模式上下文列跟随快照（权限/安全策略永不恢复），并在同一次发布中更新 `session_state_heads`。`state-snapshots/restore/` 下的恢复日志会在进程中途退出后的下次启动被前滚恢复。返回 `{ sessionId, previousStateId, currentStateId, stateId, restoredPaths, backupStateId? }`，并发出包含会话与光标 ID 的 `session.statesChanged` host 通知。
-- `session.states.fork({sessionId, stateId, confirmResourceRestore?})` — 从一个完整不可变状态派生独立新会话，返回 `{ sessionId, stateId, backupStateId? }`（新会话 id + 新根状态 id；只有显式确认漂移恢复时才带 `backupStateId`）。对远程或运行中的源会话、不完整目标与缺失状态沿用 `session.states.switch` 的错误语义。在源会话迁移锁内，把受管目录当前 tree 哈希与**目标状态**的 `resource_tree_hash` 比较：漂移返回同形带路径的 `STATE_CONFLICT`（`data.conflict`）；`confirmResourceRestore: true` 时先把漂移保存为源会话当前 head 的子备份状态（不移动源 `session_state_heads`），再用 switch 恢复原语恢复目录。新会话复制源会话的项目绑定（同 cwd）、当前 `permission_mode` 与目标捕获的 provider/model/thinking/mode 上下文配置；存库标题规则为源标题加 `" (branch)"`。转录与消息索引保留目标上下文快照的不可变消息 ID；schema v26 将 `messages.id` 唯一性限定在会话内以支持这种共享身份。根状态为 `edgeKind: "root"`、`resourceDepth: 0`、`captureStatus: "complete"`、`transitionKind: "fork"`，直接复用目标的 `contextSnapshotId`、`resourceSnapshotId` 与 `resourceTreeHash`，并记录 `summary.origin = { kind: "fork", sessionId, stateId }`（源会话与源状态）；`session_state_heads` 指向它。源会话转录与 head 不变；确认恢复后源目录可能与 head 不同，在源会话下次切换时表现为漂移。新会话行、索引、根状态与 head 在一个 SQLite 事务中落库（转录文件先写并在失败时清理），`state-snapshots/restore/` 下 `kind: "fork"` 的日志会在启动时前滚中断的 fork。共享的源会话上下文/资源数据会在源会话删除后保留到最后一个引用状态消失，派生会话的仓库通过相对 git alternate 链接源对象。成功后发出 `session.statesForked`（`sourceSessionId`、`sessionId`、`stateId`、`backupStateId`），Electron main 将其转发为 `sessionsChanged`（`reason: "session.states.fork"`、`selectSessionId` = 新会话），主窗口切到新会话而状态树窗口保留在源会话。
+- `session.states.preview({sessionId, stateId})` — 只读的有界状态预览：`{ sessionId, stateId, parentId, edgeKind, resourceDepth, captureStatus, createdAt, transitionKind, context, resource, captureError? }`。`context` 是消息/压缩预览摘要；`resource` 包含 `changed`、有界的 git tree 差异计数/路径、`unmanaged` 报告（忽略项、submodule gitlink、LFS 指针）以及 `providers?`——声明的插件 provider 摘要 `{ provider, pluginId, providerId, title, capabilities, status, managed, changed, snapshotRef?, delta, unmanaged, error? }`（`provider` 为 `plugin:<pluginId>:<providerId>`；数组为空时省略）。不返回文件 payload。
+- `session.states.switch({sessionId, stateId, expectedCurrentStateId, confirmResourceRestore?})` — 切换到完整不可变状态的事务式操作。拒绝远程或运行中的会话、不完整目标与过期的 `expectedCurrentStateId`（`STATE_CURRENT_CHANGED`）。在每会话状态迁移锁内清空 hashline 缓存，比较受管目录当前 git tree 哈希与 head 状态的 `resource_tree_hash`；若漂移则返回 `STATE_CONFLICT`，`data.conflict = { kind, paths, changedPaths, treeHash, expectedTreeHash }`，不写文件或状态。带 `confirmResourceRestore: true` 时先把漂移目录保存为新的完整备份子状态（`edgeKind: "resources"`），再从 host 快照仓库按 git diff 通过临时文件+重命名写入与删除恢复（绝不触碰 `.git`、忽略文件或范围外路径）。转录和索引由目标上下文快照重写，会话的模型/模式上下文列跟随快照（权限/安全策略永不恢复），并在同一次发布中更新 `session_state_heads`。`state-snapshots/restore/` 下的恢复日志会在进程中途退出后的下次启动被前滚恢复。插件资源 provider 通过 `diff` 对比实时状态与目标 `snapshotRef`；provider 漂移计入同一 `STATE_CONFLICT`（`paths` 包含 provider 键，delta 合并进 `changedPaths`）；确认恢复时先把当前 provider 状态保存进备份状态，再先恢复目录、后恢复每个漂移 provider（`restore` 必须报告 `managed: true`，任何失败或不可用都以 incomplete 失败，绝不静默成功）；若恢复日志需要 provider 恢复但未记录 `providers-restored` 阶段，启动恢复拒绝发布 head。返回 `{ sessionId, previousStateId, currentStateId, stateId, restoredPaths, backupStateId? }`，并发出包含会话与光标 ID 的 `session.statesChanged` host 通知。
+- `session.states.fork({sessionId, stateId, confirmResourceRestore?})` — 从一个完整不可变状态派生独立新会话，返回 `{ sessionId, stateId, backupStateId? }`（新会话 id + 新根状态 id；只有显式确认漂移恢复时才带 `backupStateId`）。对远程或运行中的源会话、不完整目标与缺失状态沿用 `session.states.switch` 的错误语义。在源会话迁移锁内，把受管目录当前 tree 哈希与**目标状态**的 `resource_tree_hash` 比较：漂移返回同形带路径的 `STATE_CONFLICT`（`data.conflict`）；`confirmResourceRestore: true` 时先把漂移保存为源会话当前 head 的子备份状态（不移动源 `session_state_heads`），再用 switch 恢复原语恢复目录。新会话复制源会话的项目绑定（同 cwd）、当前 `permission_mode` 与目标捕获的 provider/model/thinking/mode 上下文配置；存库标题规则为源标题加 `" (branch)"`。转录与消息索引保留目标上下文快照的不可变消息 ID；schema v26 将 `messages.id` 唯一性限定在会话内以支持这种共享身份。根状态为 `edgeKind: "root"`、`resourceDepth: 0`、`captureStatus: "complete"`、`transitionKind: "fork"`，直接复用目标的 `contextSnapshotId`、`resourceSnapshotId` 与 `resourceTreeHash`，并记录 `summary.origin = { kind: "fork", sessionId, stateId }`（源会话与源状态）；`session_state_heads` 指向它。源会话转录与 head 不变；确认恢复后源目录可能与 head 不同，在源会话下次切换时表现为漂移。新会话行、索引、根状态与 head 在一个 SQLite 事务中落库（转录文件先写并在失败时清理），`state-snapshots/restore/` 下 `kind: "fork"` 的日志会在启动时前滚中断的 fork。共享的源会话上下文/资源数据会在源会话删除后保留到最后一个引用状态消失，派生会话的仓库通过相对 git alternate 链接源对象。成功后发出 `session.statesForked`（`sourceSessionId`、`sessionId`、`stateId`、`backupStateId`），Electron main 将其转发为 `sessionsChanged`（`reason: "session.states.fork"`、`selectSessionId` = 新会话），主窗口切到新会话而状态树窗口保留在源会话。目标 provider 摘要会复制到 fork 根（`changed: false` 且空 delta），`session_state_provider_resources` 链接指向同一批共享行，使 provider 快照在源会话删除和启动 GC 后保留到最后一个引用状态消失。
+- `stateResources.configure({providers: [{pluginId, providerId, capabilities}]})` → `{accepted: string[], ignored: string[]}` — 把实时插件 provider 运行时与 host-core 同步。每项按 `plugin:<pluginId>:<providerId>` 与已启用 manifest 声明匹配；无声明、能力集合不符或形状非法的条目会被忽略而不是信任。空列表清除活跃 provider。没有桥的 headless host 让声明的 provider 保持不可用（捕获记为 `unmanaged`，既有目录行为不变）。
+- `stateResources.resolve({requestId, ok, result?, error?})` → `{ok: true}` — 回答一个待处理的 `stateResources.invoke` 请求；`error` 接受字符串或 `{ code?, message? }`。未知或已过期请求 ID 返回 `NOT_FOUND`（1007）。host-core 为每次 provider 调用设置超时并移除超时挂起请求。
 - `session.listRevisions` — 列出根用户系列的线性变体
 - `session.activateRevision` — 用 `prefix + branch` 替换实时转录
   并标记根寻呼机元数据。切换前它先从持久转录本重新归档该系列的实时
@@ -839,6 +843,30 @@ type ToolsOutputParams = {
 method: "tools.output"
 params: ToolsOutputParams
 ```
+
+```text
+method: "stateResources.invoke"
+params: {
+  requestId: string
+  operation: "capture" | "diff" | "restore"
+  provider: string        // plugin:<pluginId>:<providerId>
+  pluginId: string
+  providerId: string
+  title: string
+  capabilities: string[]
+  sessionId: string
+  rootKey: string
+  workspacePath: string
+  storageDir: string
+  timeoutMs: number
+  targetStateId?: string
+  parentSnapshotRef?: string
+  targetSnapshotRef?: string
+  currentSnapshotRef?: string
+}
+```
+
+`stateResources.invoke` 请求 Electron main 在插件宿主进程中运行一次 provider 回调，并通过 `stateResources.resolve` 回答。可选引用字段缺失时省略；host-core 校验操作结果（必需布尔 `managed`/`changed`，`managed` 为 true 时必需非空 `snapshotRef`，有界 delta/unmanaged 列表，结果上限 1 MB）。provider 不可用、超时、回调报错或结果无效会记为 unmanaged/incomplete，而不会破坏外层状态操作。
 
 `plans.changed` 是针对 Plan 或 Goal 条目、提交、解决而发出的，
 执行 claim/finish，然后中止。它的顶级参数正是字段

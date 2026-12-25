@@ -141,7 +141,7 @@ type HandshakeResult = {
   host: "rust-host-core"
   hostVersion: string
   features: string[]
-  capabilities: string[] // does not include "a2a"
+  capabilities: string[] // does not include "a2a"; includes "stateResources" when provider RPCs are hosted
 }
 ```
 
@@ -171,19 +171,21 @@ Rules:
    advertises `"a2a"`. A v10 host or client is rejected before the UI becomes
    interactive, so a mixed pair cannot call a missing domain.
 
-Protocol v11 is paired with host-core storage schema v26. Schema v12 had added
+Protocol v11 is paired with host-core storage schema v27. Schema v12 had added
 the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
 `a2a_push_configs`) via `migrate_v11_to_v12`; `migrate_v12_to_v13` drops those
 tables, and v14 adds the plugin-session ownership sidecar and soft-delete
 column. Schema v15 adds the Host-owned turn queue, and schema v16 adds the
 session collaboration ledger and its turn-queue binding. Schema v23 adds
 `sessions.title_source` to preserve default, manual, and plugin-generated title
-ownership. Schema v25 adds the session state tree, and v26 scopes immutable
+ownership. Schema v25 adds the session state tree; v26 scopes immutable
 message-id uniqueness per session and detaches shared resource snapshot rows
-from session deletion for state forks. A fresh database
-creates neither A2A tables nor unowned plugin-session rows. The schema version is an
-internal persistence invariant, not an additional JSON-RPC field; the
-checkpoint architecture remains host-owned.
+from session deletion for state forks. Schema v27 adds plugin state resource
+columns (`snapshot_ref`, `status`, `summary_json`) on `session_state_resources`
+and the per-state `session_state_provider_resources` link table. A fresh
+database creates neither A2A tables nor unowned plugin-session rows. The schema
+version is an internal persistence invariant, not an additional JSON-RPC field;
+the checkpoint architecture remains host-owned.
 
 ## 4. Method catalog (MVP)
 
@@ -446,9 +448,12 @@ to later refresh and inference; the vendor picker does not collect them.
   for one state: `{ sessionId, stateId, parentId, edgeKind, resourceDepth,
   captureStatus, createdAt, transitionKind, context, resource, captureError? }`.
   `context` is the message/compaction preview summary; `resource` carries
-  `changed`, bounded git tree delta counts/paths, and `unmanaged` reports
-  (ignored entries, submodule gitlinks, LFS pointers). No payload bytes are
-  returned.
+  `changed`, bounded git tree delta counts/paths, `unmanaged` reports
+  (ignored entries, submodule gitlinks, LFS pointers), and `providers?` —
+  declared plugin provider summaries `{ provider, pluginId, providerId, title,
+  capabilities, status, managed, changed, snapshotRef?, delta, unmanaged, error? }`
+  (`provider` is `plugin:<pluginId>:<providerId>`; the array is omitted when
+  empty). No payload bytes are returned.
 - `session.states.switch({sessionId, stateId, expectedCurrentStateId,
   confirmResourceRestore?})` — transactional switch to a complete immutable
   state. Rejects remote or running sessions, incomplete targets, and a stale
@@ -466,9 +471,18 @@ to later refresh and inference; the vendor picker does not collect them.
   columns follow the snapshot (permission/security policy is never restored),
   and `session_state_heads` is updated in the same publish step. A restore
   journal under `state-snapshots/restore/` is rolled forward at startup if the
-  process dies mid-switch. Returns `{ sessionId, previousStateId,
-  currentStateId, stateId, restoredPaths, backupStateId? }` and emits the
-  `session.statesChanged` host notification with the session and cursor ids.
+  process dies mid-switch. Plugin resource providers are compared with `diff`
+  against their target `snapshotRef`; provider drift joins the same
+  `STATE_CONFLICT` (`paths` includes provider keys, deltas merge into
+  `changedPaths`), a confirmed restore first saves the current provider states
+  into the backup state, then restores the directory and finally restores each
+  drifted provider (`restore` must report `managed: true`; any failure or
+  unavailability fails as incomplete, never silent success), and a restore
+  journal that required providers refuses startup head publication until the
+  `providers-restored` phase is recorded. Returns `{ sessionId,
+  previousStateId, currentStateId, stateId, restoredPaths, backupStateId? }`
+  and emits the `session.statesChanged` host notification with the session and
+  cursor ids.
 - `session.states.fork({sessionId, stateId, confirmResourceRestore?})` —
   derive an independent new session from one complete immutable state and
   return `{ sessionId, stateId, backupStateId? }` (new session id + new root
@@ -503,7 +517,24 @@ to later refresh and inference; the vendor picker does not collect them.
   (`sourceSessionId`, `sessionId`, `stateId`, `backupStateId`), which Electron
   main forwards as `sessionsChanged` (`reason: "session.states.fork"`,
   `selectSessionId` = new session) so the main window selects the new session
-  while the state-tree window remains on the source session.
+  while the state-tree window remains on the source session. Target provider
+  summaries are copied onto the fork root (with `changed: false` and empty
+  delta), and `session_state_provider_resources` links point to the same shared
+  rows so provider snapshots survive source deletion and startup GC until the
+  last referencing state is gone.
+- `stateResources.configure({providers: [{pluginId, providerId, capabilities}]})`
+  → `{accepted: string[], ignored: string[]}` — synchronizes the live plugin
+  provider runtime with host-core. Each item is matched by the
+  `plugin:<pluginId>:<providerId>` key against enabled manifest declarations;
+  entries with no declaration, wrong capability sets, or malformed shape are
+  ignored rather than trusted. An empty list clears active providers. A
+  headless host with no bridge leaves declared providers unavailable (capture
+  records them `unmanaged` with existing directory behavior unchanged).
+- `stateResources.resolve({requestId, ok, result?, error?})` → `{ok: true}` —
+  resolves one pending `stateResources.invoke` request; `error` accepts a
+  string or `{ code?, message? }`. Unknown or already-expired request ids fail
+  with `NOT_FOUND` (1007). Host-core bounds every provider invocation with a
+  timeout and removes timed-out pending requests.
 - `session.listRevisions` — list linear variants for a root user family
 - `session.activateRevision` — replace live transcript with `prefix + branch`
   and stamp root pager metadata. Before the switch it re-archives the live
@@ -1187,6 +1218,37 @@ type ToolsOutputParams = {
 method: "tools.output"
 params: ToolsOutputParams
 ```
+
+```text
+method: "stateResources.invoke"
+params: {
+  requestId: string
+  operation: "capture" | "diff" | "restore"
+  provider: string        // plugin:<pluginId>:<providerId>
+  pluginId: string
+  providerId: string
+  title: string
+  capabilities: string[]
+  sessionId: string
+  rootKey: string
+  workspacePath: string
+  storageDir: string
+  timeoutMs: number
+  targetStateId?: string
+  parentSnapshotRef?: string
+  targetSnapshotRef?: string
+  currentSnapshotRef?: string
+}
+```
+
+`stateResources.invoke` asks Electron main to run one provider callback in the
+plugin host process and answer through `stateResources.resolve`. Optional
+reference fields are omitted when absent; operation results are validated by
+host-core (required boolean `managed`/`changed`, required non-empty
+`snapshotRef` when `managed` is true, bounded delta/unmanaged lists, 1 MB result
+cap). An unavailable provider, timeout, callback error, or invalid result is
+recorded as unmanaged/incomplete instead of breaking the surrounding state
+operation.
 
 `plans.changed` is emitted for Plan or Goal entry, submission, resolution,
 execution claim/finish, and abort. Its top-level params are exactly the fields

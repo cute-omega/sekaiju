@@ -159,6 +159,7 @@ type PluginContributes = {
  themes?: PluginThemeContrib[];
  windowAppearance?: PluginWindowAppearanceContrib; // 原生窗口背景；需要 `ui.window.appearance`
  composerTransforms?: PluginComposerTransformContrib[]; // 用户主动触发的输入框文本操作；需要 `composer.transform`
+ stateResourceProviders?: PluginStateResourceProviderContrib[]; // 状态树非目录资源 provider；需要 `state.resourceProvider`
  mcpServers?: PluginMcpServerContrib[];
  services?: PluginServiceContrib[];
   bus?: PluginBusContrib;
@@ -189,6 +190,14 @@ type PluginComposerTransformContrib = {
  id: string; // 插件内唯一；[A-Za-z][A-Za-z0-9_-]{0,63}
  title: string | { en: string; "zh-CN": string };
  undoTitle?: string | { en: string; "zh-CN": string };
+};
+
+type StateResourceProviderCapability = "capture" | "diff" | "restore" | "classify";
+
+type PluginStateResourceProviderContrib = {
+ id: string; // 插件内唯一；^[a-zA-Z][a-zA-Z0-9_-]{0,63}$
+ title: string; // 非空作者语言展示名；宿主不做本地化
+ capabilities: StateResourceProviderCapability[]; // 非空、无重复子集；每插件最多 8 个 provider
 };
 
 type PluginSettingContrib = {
@@ -345,6 +354,7 @@ type PluginPermission =
  | "audio.capture.background"
  | "audio.playback.background"
  | "speech.adapter.register"
+ | "state.resourceProvider"
  | "keyboard.globalShortcut"
  | "net.websocket";
 ```
@@ -533,6 +543,13 @@ MVP 只能实现：
 19. `renderer` 必须是包内的 `.js` 或 `.mjs` 文件；`rendererActions`（最多 16 条）与
     `rendererCallMethods`（最多 32 条）是非空名字列表，且必须先有 `renderer` 才能声明。
     三者中声明任何一个都需要 `renderer.extension` 权限（§3.2）
+
+20. `contributes.stateResourceProviders` 最多允许 8 项，且需要高风险
+    `state.resourceProvider` 权限。每项 `id` 匹配
+    `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$` 并在插件内唯一，`title` 非空，`capabilities`
+    为非空、无重复且属于 `capture | diff | restore | classify` 的子集。运行时插件通过
+    `pi.stateResources.registerProvider` 注册回调；回调键必须属于已声明能力，且声明的
+    `capture`/`diff`/`restore` 必须提供对应回调（见 [03-plugin-api.md](/zh-CN/spec/07-plugins/03-plugin-api)）。
 
 ## 8. 示例：最小插件
 

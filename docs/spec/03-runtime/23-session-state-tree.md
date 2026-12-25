@@ -1,6 +1,6 @@
 # 23. 归元千树 — Session State Tree (Design Capture and Gap Analysis)
 
-- Status: **Phases 1–5 implemented**
+- Status: **Phases 1–6 implemented**
 - Date: 2026-12-25
 - Product name: **归元千树** (Guiyuan Qianshu; English/technical identifiers
   keep using `state tree`, `session_states`, `session.tree`, etc.)
@@ -17,12 +17,13 @@ top). Context, directory snapshot, and the immutable state node that ties them
 together form one indivisible unit (“三位一体”); branches growing from the same
 node are parallel worlds the user can switch between and explore.
 
-Phases 1–5 add the storage/read RPC, the separate state-tree window,
+Phases 1–6 add the storage/read RPC, the separate state-tree window,
 transactional switching with directory/transcript restore, drift confirmation
 and backup states, `directory-git` provider hardening, lazy legacy-session
-import, retention-window/GC coverage, and deriving an independent forked
-session from any immutable state. Plugin resource providers remain a
-documented extension point only.
+import, retention-window/GC coverage, deriving an independent forked session
+from any immutable state, and plugin-provided non-directory resource providers
+(capture, diff, restore, preview summaries, drift conflicts, shared fork state,
+and explicit incomplete semantics).
 
 ## 0. User's original design (verbatim, Chinese)
 
@@ -42,10 +43,13 @@ Working translation and scoped interpretation:
    can try many possible continuations.
 8. The product name is now decided: **归元千树**.
 
-**Current external-resource scope decision (2026-12-25):** for now external
-resources mean **the state of one managed directory, captured and restored with
-git**. Databases, APIs, and other external resources are left to plugins through
-a reserved provider extension point; they are not implemented in this cycle.
+**External-resource scope decision (updated for Phase 6):** the built-in
+provider snapshots **one managed directory** with git. Phase 6 adds declared
+plugin resource providers for non-directory resources (for example a notes file
+or database state): each provider captures, diffs, and restores opaque
+snapshots under a host-supplied storage directory; unavailable or headless
+providers degrade to `unmanaged` while existing directory behavior is
+preserved. Resources without a declared provider remain `unmanaged`.
 
 ## 1. What the repository implements today
 
@@ -115,8 +119,9 @@ immutable context-plus-resource state machine described above.
 - `review.rollback` is not a state restore: it is one message-scoped file
   rollback, and it does not restore conversation context or a full directory.
 - Non-directory resources (databases, APIs, MCP/browser state, processes,
-  network services) have no provider contract yet; they are explicitly deferred
-  to plugins and are not part of this cycle.
+  network services) had no provider contract at initial capture; Phase 6 adds
+  declared plugin resource providers (§2.5). Resources without a provider
+  remain `unmanaged`.
 
 ## 2. Proposed target model (归元千树)
 
@@ -129,12 +134,14 @@ immutable context-plus-resource state machine described above.
   state. Each child has one parent in the tree projection; the root starts at
   the initial session snapshot and sits at the top.
 - **Context-only transition (`context` edge / parallel edge)**: the new state's
-  directory tree hash equals its parent's directory tree hash. The child keeps
+  directory tree hash equals its parent's directory tree hash and every managed
+  complete plugin resource provider reports `changed: false`. The child keeps
   the parent's `resourceDepth` and is drawn as a parallel edge/sibling in the
   same layer.
 - **Resource change (`resources` edge / downward edge)**: the managed
-  directory's git tree hash differs from the parent's. The child gets
-  `resourceDepth = parent + 1` and is drawn one layer lower.
+  directory's git tree hash differs from the parent's, or a managed plugin
+  provider reports `changed: true`. The child gets `resourceDepth = parent + 1`
+  and is drawn one layer lower.
 - **Current cursor**: `currentStateId` is a movable pointer, not a mutation of
   any state. Switching to node X sets the cursor to X and makes the live
   transcript and managed directory match X; the next agent step creates a new
@@ -185,14 +192,26 @@ CREATE INDEX idx_session_states_session_created
 CREATE TABLE session_state_resources (
   id              TEXT PRIMARY KEY,
   session_id      TEXT NOT NULL,       -- owner that captured the snapshot; no FK (forks share it)
-  provider        TEXT NOT NULL,       -- built-in: directory-git
+  provider        TEXT NOT NULL,       -- built-in: directory-git; plugin key plugin:<pluginId>:<providerId>
   root_key        TEXT NOT NULL,       -- canonical identity of the managed directory
-  commit_hash     TEXT NOT NULL,       -- snapshot commit in the host-owned git repo
-  tree_hash       TEXT NOT NULL,       -- git tree object for the directory state
-  created_at      INTEGER NOT NULL
+  commit_hash     TEXT NOT NULL,       -- snapshot commit in the host-owned git repo; '' for provider rows
+  tree_hash       TEXT NOT NULL,       -- git tree object for the directory state; '' for provider rows
+  created_at      INTEGER NOT NULL,
+  snapshot_ref    TEXT NOT NULL DEFAULT '', -- opaque plugin snapshot reference (schema v27)
+  status          TEXT NOT NULL DEFAULT 'complete', -- complete | unmanaged | incomplete (schema v27)
+  summary_json    TEXT NOT NULL DEFAULT '{}'        -- bounded provider summary (schema v27)
 );
 CREATE INDEX idx_session_state_resources_session
   ON session_state_resources(session_id);
+
+CREATE TABLE session_state_provider_resources (
+  state_id             TEXT NOT NULL REFERENCES session_states(id) ON DELETE CASCADE,
+  provider             TEXT NOT NULL,
+  resource_snapshot_id TEXT NOT NULL REFERENCES session_state_resources(id) ON DELETE CASCADE,
+  PRIMARY KEY (state_id, provider)
+);
+CREATE INDEX idx_session_state_provider_resources_resource
+  ON session_state_provider_resources(resource_snapshot_id);
 
 CREATE TABLE session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -217,16 +236,34 @@ CREATE TABLE session_state_heads (
   row/head update. Startup cleans orphan temp files/objects and snapshot
   repositories and runs retention/GC: `list` returns at most the newest 1000
   states (`truncated` beyond that); startup GC removes context manifests and
-  objects unreferenced by any state, resource rows unreferenced by any state,
-  snapshot repositories no longer needed by a live session or by a reachable
-  resource row, and snapshot refs/commits no longer referenced by a reachable
-  state. Objects reachable from any state or the live head are never deleted.
+  objects unreferenced by any state, resource rows unreferenced by any state or
+  `session_state_provider_resources` link, snapshot repositories no longer
+  needed by a live session or by a reachable resource row with a `commit_hash`,
+  and snapshot refs/commits no longer referenced by a reachable state. Objects
+  reachable from any state or the live head are never deleted.
   A forked session shares its source's context manifest and resource row and
   links the owner's snapshot repository through a relative git alternate, so
   deleting the source session removes only its own transcript and unreferenced
   data; shared manifests, resource rows, and repositories stay until the last
   referencing state is gone. Session deletion removes that session's own
   snapshot tree/repository once nothing references it.
+- **Schema v27 provider rows**: `session_state_resources.snapshot_ref`,
+  `status`, and `summary_json` hold plugin provider results on the same table
+  (directory rows keep `provider = directory-git` with empty `snapshot_ref`,
+  `status = complete`, and `{}` summary). `session_state_provider_resources`
+  links each state to one provider resource row per `provider`; fork roots copy
+  those links so shared provider rows survive source deletion and GC until the
+  last state is gone. Directory repository retention only considers non-empty
+  `commit_hash` rows referenced by `session_states.resource_snapshot_id`.
+- **Plugin snapshot storage ownership**: host-core passes each provider callback
+  a `storageDir` at
+  `data_dir/state-snapshots/providers/<sanitizedPluginId>/<sanitizedProviderId>/`
+  and creates the directory before invocation. The plugin owns snapshot files,
+  validation, retention, and cleanup inside that directory; host-core owns only
+  the opaque `snapshotRef`, bounded summary, SQLite rows, and links. Host GC
+  never deletes plugin-owned files inside `storageDir`, so a plugin that
+  unregisters or is uninstalled is responsible for reclaiming its own snapshot
+  files.
 - `directory-git` hardening: one state captures at most 10,000 managed files
   (crossing the cap marks the state `incomplete` and stops scanning without
   blocking the session); nested `.gitignore`, `.git/info/exclude`, and
@@ -303,26 +340,99 @@ CREATE TABLE session_state_heads (
   recorded as incomplete with a reason; switching across an incomplete state is
   refused instead of silently losing state.
 - `resourcesEqual(parent, child)` compares the git tree hashes (and verifies the
-  snapshot commit/tree) of the managed directory. Equal → `context` edge;
-  different → `resources` edge. A state with neither context nor directory
-  changes is not created.
-- First implementation scope: one managed directory snapshot via `directory-git`
-  plus session context. Other resources (databases, APIs, MCP/browser servers,
-  processes, network services, secrets) are **not** captured in this cycle;
-  they are reserved for plugin-provided resource providers and must be shown as
-  `unmanaged` in summaries until such a plugin exists.
+  snapshot commit/tree) of the managed directory and each managed complete
+  plugin resource provider's `changed` result. Equal (directory tree equal and
+  every managed provider unchanged) → `context` edge; otherwise → `resources`
+  edge. A state with neither context nor any resource changes is not created.
+- Expanded scope (Phase 6): one managed directory snapshot via `directory-git`
+  plus declared plugin non-directory resource providers (§2.5). Resources
+  without a declared provider (databases, APIs, MCP/browser servers, processes,
+  network services, secrets) remain `unmanaged` in summaries and are not
+  captured or restored.
 
-### 2.5 Plugin extension point for non-directory resources (not implemented in this cycle)
+### 2.5 Plugin extension point for non-directory resources (Phase 6, implemented)
 
-- The state model keeps `provider` and `root_key` on resource snapshots so a
-  future plugin can register additional resource providers (for example a
-  database or API state provider) without changing state nodes or edges.
-- The reserved contract is capability-based: capture/diff/restore/classify plus
-  explicit `managed`/`unmanaged` reporting; a provider that cannot restore a
-  resource must reject or mark the switch incomplete, never pretend success.
-- No plugin resource API, loading path, or non-directory provider is
-  implemented in this cycle; only the built-in `directory-git` provider is in
-  scope. Database/API/etc. plugins are a future extension point.
+- **Manifest declaration**: `contributes.stateResourceProviders` is an array of
+  at most 8 entries per plugin, each `{ id, title, capabilities }`: `id` matches
+  `[a-zA-Z][a-zA-Z0-9_-]{0,63}` and is unique within the plugin, `title` is a
+  non-empty display string, and `capabilities` is a non-empty unique subset of
+  `capture | diff | restore | classify`. Any non-empty declaration requires the
+  high-risk `state.resourceProvider` permission, validated by both the SDK and
+  host-core with existing `PLUGIN_INVALID` error style. Only enabled plugins'
+  manifests are considered; the provider key is
+  `plugin:<pluginId>:<providerId>`. Doc mirrors, devkit checks, and the plugin
+  permissions matrix list the permission as high risk.
+- **Runtime registration**: plugin main registers callbacks with
+  `pi.stateResources.registerProvider({ id, capture?, diff?, restore?, classify? })`
+  and can call `unregisterProvider(id)`. Callback keys registered must be a
+  subset of the manifest's declared capabilities, and every declared
+  `capture`/`diff`/`restore` capability requires its matching callback (a
+  declared `classify` callback is accepted; `classify` itself is also a
+  capability declaration because capture/diff results report classification via
+  `changed` and bounded `delta`). Unload, disable, crash, and uninstall clear
+  registered providers; Electron main pushes the live declaration/registration
+  intersection to host-core over RPC (`stateResources.configure`), and
+  host-core intersects it with currently enabled manifests.
+- **Callback input** passed by host-core includes `operation`, `sessionId`,
+  `pluginId`, `providerId`, `rootKey`, `workspacePath`, `storageDir`,
+  `targetStateId` (for capture), `parentSnapshotRef` (nearest ancestor complete
+  snapshot), `targetSnapshotRef` (diff/restore target), and
+  `currentSnapshotRef` when available. The callback runs in the plugin host
+  process and returns
+  `{ managed, changed, snapshotRef?, delta?, unmanaged? }`: `managed` and
+  `changed` are required booleans; `managed: true` requires a non-empty opaque
+  `snapshotRef` (≤2048 characters, no NUL/CR/LF); `delta` has bounded
+  `added`/`modified`/`deleted` path lists (64 entries per list, 512 chars each,
+  `truncated`); `unmanaged` has bounded `entries` (64, 512 chars each),
+  `truncated`, and optional `note`. Serialized results are limited to 1 MB.
+- **Capture**: after each durable context capture boundary, host-core calls
+  `capture` on every declared provider using that provider's active runtime.
+  Each result becomes a `StateResourceProviderSummary` under
+  `summary.resource.providers` (omitted entirely when no providers are
+  declared) and a `session_state_resources` row linked through
+  `session_state_provider_resources`. A managed result with `changed: true`
+  classifies the transition as a `resources` edge and increases
+  `resourceDepth` even if the directory was unchanged; the root state forces
+  `changed: false`. `managed: false` records an `unmanaged` summary. A provider
+  that is missing, disabled, or has no active runtime (including a headless
+  host-core with no desktop/plugin runtime) is recorded as `unmanaged` with a
+  note and does not make the state incomplete; existing directory state-machine
+  behavior is preserved. An active provider failure, timeout (10 s default bound
+  per invocation), invalid result, or invalid shape marks that provider
+  `incomplete` with `error`, appends `summary.captureError`, and marks the state
+  `captureStatus: "incomplete"` without losing the state row or aborting the
+  session. Snapshot files are owned by the plugin under `storageDir`; host-core
+  owns rows, links, summaries, and GC reachability.
+- **Drift and conflict**: switch and fork call `diff` for each managed complete
+  provider snapshot in the target state, passing the live workspace and
+  `targetSnapshotRef`. A result reporting `changed: true` — or `managed: false`
+  — counts as provider drift and returns the same `STATE_CONFLICT` shape as
+  directory drift (`kind: "resource_drift"`, `paths`, `changedPaths`,
+  `treeHash`, `expectedTreeHash`), with the provider key included in `paths`
+  and its delta merged into `changedPaths`; directory and provider drift merge
+  into one conflict. A provider whose declaration/runtime/diff capability is
+  unavailable while its snapshot is required makes the switch/fork fail as
+  incomplete rather than skipping it.
+- **Confirmed restore**: `confirmResourceRestore: true` first captures a backup
+  child state of the current head including current provider states (a backup
+  capture failure aborts before any restore), then restores the directory first
+  and calls `restore` with the target snapshot for each changed provider after
+  it. `restore` must report `managed: true`; an unmanaged result, callback
+  error, timeout, invalid result, missing provider, missing restore capability,
+  or unavailability fails the switch/fork with an incomplete error, never a
+  silent success. The restore journal records `providerRestores`; startup
+  recovery refuses to publish the target head when provider restoration was
+  required but the `providers-restored` phase was never reached, retaining the
+  journal for observable recovery instead of pretending success.
+- **Fork and GC**: a fork root copies the target state's provider summaries
+  (with `changed: false` and empty delta) and copies
+  `session_state_provider_resources` links to the same shared resource rows,
+  so immutable provider snapshot references and rows survive source deletion
+  and startup GC until the last referencing state is gone. Plugin-owned files
+  under `storageDir` are not deleted by host GC.
+- A worked provider example lives at
+  `examples/plugins/state-resource-provider` (notes.json snapshots, diff,
+  restore), passing the plugin devkit `check` command; see its README.
 
 ### 2.6 Read model, RPC, and separate window
 
@@ -337,8 +447,11 @@ the existing IPC/preload allowlist:
 - `session.states.preview({sessionId, stateId})` → bounded state summary:
   context delta (message count, last user/assistant text preview, model/mode),
   directory delta (`added/modified/deleted` paths with counts and bounded diff
-  stats), parent/edge/depth, and any `unmanaged`/unsupported-resource warnings.
-  Hover preview calls this lazily and caches per state id.
+  stats), any declared plugin provider summaries under `resource.providers`
+  (`provider`, `pluginId`, `providerId`, `title`, `capabilities`, `status`,
+  `managed`, `changed`, `snapshotRef?`, `delta`, `unmanaged`, `error?`), parent/
+  edge/depth, and any `unmanaged`/unsupported-resource warnings. Hover preview
+  calls this lazily and caches per state id.
 - `session.states.switch({sessionId, stateId, expectedCurrentStateId, confirmResourceRestore?})` → validated switch/restore result; emits a host state-changed event so the main window and tree window refresh.
 - `session.states.fork({sessionId, stateId, confirmResourceRestore?})` → `{sessionId, stateId, backupStateId?}`: create an independent new session rooted at the selected state without moving the source session's transcript or current head. The source must be local/idle and the target state complete; under the source migration lock the managed directory's current tree hash is compared with the **target state's** `resource_tree_hash` (unlike switch, which compares against the current head). Drift returns the same `STATE_CONFLICT` shape; with `confirmResourceRestore: true` the drift is first saved as a child backup state of the source's current head (`backupStateId`, without moving the source head), then the directory is restored to the target tree with the switch restore primitives. The new session copies the source project binding/workspace (`project_id`/cwd) and current `permission_mode`; its title rule is source title + `" (branch)"`; transcript and index are rewritten from the target context snapshot preserving immutable message ids (schema v26 scopes `messages.id` uniqueness per session); provider/model/thinking/mode come from the target state's captured context config. The root state is `edge_kind='root'`, `resource_depth=0`, `capture_status='complete'`, directly reusing the target state's `context_snapshot_id` / `resource_snapshot_id` / `resource_tree_hash` (no copied snapshot or commit), `transition_kind='fork'`, with `origin: { kind: "fork", sessionId, stateId }` (source session + source state) in its summary, and `session_state_heads` points to it. The source transcript and head never change; after a confirmed directory restore the source directory can differ from its head, which intentionally surfaces as drift on the source's next switch. Shared source context/resource data survives deletion of the source session until no remaining state references it; the fork repository links source snapshot objects through a relative git alternate. The new session row, index, root state, and head commit in one SQLite transaction, the transcript lands first and is cleaned up on failure, and a `kind: "fork"` journal under `state-snapshots/restore/` rolls an interrupted fork forward at startup. On success a `session.statesForked` host event is emitted; Electron main maps it to `sessionsChanged` (`reason: "session.states.fork"`, `selectSessionId` = new session), so the main window refreshes and selects the new session while the state-tree window stays on the source session.
 
@@ -360,8 +473,11 @@ switch.
   `resources` (downward layer change).
 - **Hover preview**: hovering or keyboard-focusing a node opens an anchored
   popover with the bounded state summary (lazy `preview` fetch, loading/error
-  states); clicking selects, and the popover is accessible (`aria-describedby`
-  or an equivalent labeled region).
+  states) including a plugin resources section listing each provider's title,
+  managed/unmanaged/incomplete badge, changed/unchanged state, bounded delta
+  paths, unmanaged entries/note, and error when present; all labels are localized
+  in the nine shipped locales. Clicking selects, and the popover is accessible
+  (`aria-describedby` or an equivalent labeled region).
 - **Double-click switch**: double-clicking a node invokes the guarded switch
   action; a keyboard equivalent (Enter / explicit Switch button) is required for
   accessibility. While a turn is running, or for remote/read-only sessions,
@@ -380,10 +496,13 @@ switch.
    caches, and verifies the current managed directory equals the current
    state's `resource_tree_hash`. Drift from the user/another process yields
    `STATE_CONFLICT` with paths; no partial write occurs.
-3. Host restores the managed directory provider-by-provider (initially the
-   single `directory-git` provider): diff the current and target git trees,
+3. Host restores the managed directory provider-by-provider: first the built-in
+   `directory-git` provider (diff the current and target git trees,
    write/replace/delete only the changed paths through temp file + rename from
-   git blobs, and keep a before-image restore journal for crash recovery.
+   git blobs, and keep a before-image restore journal for crash recovery), then
+   each drifted plugin resource provider through its `restore` callback after
+   directory restoration. Provider conflicts are included in `STATE_CONFLICT`
+   and provider restore failures are reported as incomplete rather than success.
 4. Host rewrites the live transcript/index to the target context snapshot
    using the same host-owned rewrite primitives, then updates
    `session_state_heads.current_state_id` in the same publication step.
@@ -464,6 +583,37 @@ switch.
 - Add `session.states.fork`: validate the local/idle source and complete target, detect drift against the target tree with explicit backup/restore confirmation, and create a new session with the same project binding, target context config, and current permission policy; the root state directly references the target context/resource snapshots and records `origin`, while the source transcript and head stay unchanged.
 - Wire the state-tree window's "fork to new session" action and shared conflict confirmation with the running/remote/read-only guards; on success a host event makes the main window refresh and select the new session while the state-tree window stays on the source. Schema v26 scopes message-id uniqueness per session to support shared immutable snapshots.
 - Verify: host-core covers fork normal path, incomplete/running/remote rejection, drift confirmation backup/restore, failure atomicity, crash-recovery journal, edge/depth of child states captured after fork, and shared snapshot retention across source deletion and startup GC; desktop JS covers action visibility/guards, conflict confirmation, fork payload, and main-window notification; migration and full regression remain green.
+
+### Phase 6 — Plugin non-directory resource providers
+
+- Manifest/SDK: add `contributes.stateResourceProviders` (`id`, `title`,
+  capability subset `capture/diff/restore/classify`, at most 8 per plugin) and
+  the high-risk `state.resourceProvider` permission; validate in SDK and
+  host-core; expose `pi.stateResources.registerProvider` / `unregisterProvider`
+  in the plugin host process with callbacks bounded to declared capabilities.
+- Host-core/runtime bridge: schema v27 adds provider columns and
+  `session_state_provider_resources`; host-core pushes live providers through
+  `stateResources.configure`, invokes callbacks via `stateResources.invoke`
+  with `stateResources.resolve` answers, and treats a headless host without the
+  plugin runtime as unavailable/unmanaged without changing existing state
+  behavior.
+- State machine: capture provider summaries into `summary.resource.providers`
+  and linked rows; provider changes create `resources` edges/depth; active
+  callback failure, timeout, or invalid result marks the provider and state
+  incomplete while still persisting the state; diff drift merges into
+  `STATE_CONFLICT` with provider keys in `paths`; confirmed restore saves a
+  provider-aware backup, restores directory first then providers, and fails
+  incomplete on any restore error; fork roots share provider rows/links and GC
+  preserves reachable shared rows.
+- UI/docs/example: preview popover renders provider summaries in all nine
+  locales; synchronized spec 23, RPC protocol, manifest/API/IPC/permission docs
+  and component spec in English and Chinese; add
+  `examples/plugins/state-resource-provider` passing `pi-plugin check`.
+- Verify: host-core provider capture/unmanaged/failure/timeout/limit, switch
+  and fork drift/backup/restore/failure/unavailability, shared row GC, schema
+  v26→v27 migration and RPC dispatch; desktop bridge registration/invoke/unload
+  and host notification resolution; state-tree preview fixture; i18n catalog and
+  docs checks. Electron/E2E walkthrough remains manual per environment rules.
 
 ## 4. Open decisions for review
 

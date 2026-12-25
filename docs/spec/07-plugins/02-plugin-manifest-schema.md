@@ -195,6 +195,7 @@ providers?: PluginProviderContrib[]; // Host-owned provider rows; needs `provide
  scenicThemes?: PluginScenicThemesContrib;
  windowAppearance?: PluginWindowAppearanceContrib; // native window background and Windows corner request; needs `ui.window.appearance`
  composerTransforms?: PluginComposerTransformContrib[]; // explicit Composer text actions; needs `composer.transform`
+ stateResourceProviders?: PluginStateResourceProviderContrib[]; // non-directory state tree resources; needs `state.resourceProvider`
  mcpServers?: PluginMcpServerContrib[];
   services?: PluginServiceContrib[];
   bus?: PluginBusContrib;
@@ -225,6 +226,14 @@ type PluginComposerTransformContrib = {
  id: string; // plugin-local; [A-Za-z][A-Za-z0-9_-]{0,63}
  title: string | { en: string; "zh-CN": string };
  undoTitle?: string | { en: string; "zh-CN": string };
+};
+
+type StateResourceProviderCapability = "capture" | "diff" | "restore" | "classify";
+
+type PluginStateResourceProviderContrib = {
+ id: string; // plugin-local; ^[a-zA-Z][a-zA-Z0-9_-]{0,63}$, unique within the plugin
+ title: string; // non-empty author-language display name; not localized by the host
+ capabilities: StateResourceProviderCapability[]; // non-empty unique subset; max 8 providers per plugin
 };
 
 type PluginSettingContrib = {
@@ -414,6 +423,7 @@ type PluginPermission =
  | "audio.capture.background"
  | "audio.playback.background"
  | "speech.adapter.register"
+ | "state.resourceProvider"
  | "keyboard.globalShortcut"
  | "net.websocket";
 ```
@@ -641,6 +651,15 @@ MVP may implement only:
     `rendererActions` (at most 16) and `rendererCallMethods` (at most 32) are
     lists of non-empty names and require `renderer`. Declaring any of the three
     needs the `renderer.extension` permission (§3.2)
+
+20. `contributes.stateResourceProviders` allows at most 8 entries and needs the
+    high-risk `state.resourceProvider` permission. Each entry has an `id`
+    matching `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$` unique within the plugin, a
+    non-empty `title`, and a non-empty unique `capabilities` subset of
+    `capture | diff | restore | classify`. At runtime the plugin registers
+    callbacks through `pi.stateResources.registerProvider`; callback keys must
+    be declared capabilities, and each declared `capture`/`diff`/`restore`
+    capability requires its callback (see [03-plugin-api.md](03-plugin-api.md)).
 
 ## 8. Example: minimal plugin
 

@@ -2,7 +2,7 @@
 
 > **翻译说明：** 本页是与 [英文源规格](/spec/03-runtime/23-session-state-tree) 一一对应的文档。代码、协议字段和标识符保持原文；如翻译与英文源事实有歧义，以英文版本为准。
 
-- 状态：**阶段 1–5 已实现**
+- 状态：**阶段 1–6 已实现**
 - 日期：2026-12-25
 - 产品名：**归元千树**（Guiyuan Qianshu；英文/技术标识继续使用 `state tree`、`session_states`、`session.tree` 等）
 - 范围：把用户的原始状态机设计与当前 `feat/session-tree` 实现逐项比对，并记录分期实现方案。
@@ -12,7 +12,7 @@
 
 归元千树把整个 agent 会话看作由若干不可变状态组成的状态机：一个状态是 agent 上下文与其外部资源状态的组合。名字中的“归元”指回到不可变快照，“千树”指根在顶端的状态树。上下文、目录快照以及把二者固定下来的不可变状态节点三位一体；同一节点分出的不同分支是彼此平行的世界，用户可以随时切换和探索。
 
-阶段 1–5 实现了下文所述存储、只读 RPC、独立状态树窗口、带目录/转录恢复与漂移确认/备份状态的事务式切换、`directory-git` provider 加固、旧会话惰性导入、保留窗口/GC 覆盖，以及从任一不可变状态派生独立会话；插件资源 provider 仍仅作为文档化扩展点。
+阶段 1–6 实现了下文所述存储、只读 RPC、独立状态树窗口、带目录/转录恢复与漂移确认/备份状态的事务式切换、`directory-git` provider 加固、旧会话惰性导入、保留窗口/GC 覆盖、从任一不可变状态派生独立会话，以及插件提供的非目录资源 provider（捕获、diff、恢复、预览摘要、漂移冲突、fork 共享状态和显式 incomplete 语义）。
 
 ## 0. 用户原始设计（原话）
 
@@ -29,7 +29,7 @@
 7. 双击节点即可切换到该状态，从而尝试无数种后续可能。
 8. 产品名已确定：**归元千树**。
 
-**当前外部资源范围决定（2026-12-25）：** 暂时只考虑**某个目录的状态**，用 git 捕获和恢复。数据库、API 等其他外部资源交给插件，通过保留的 provider 扩展点实现；本期不实现。
+**外部资源范围决定（按阶段 6 更新）：** 内置 provider 仍用 git 快照**一个受管目录**。阶段 6 增加声明的插件资源 provider 处理非目录资源（例如笔记文件或数据库状态）：每个 provider 在宿主提供的存储目录下捕获、比较并恢复不透明快照；不可用或无桌面运行时的 provider 降级为 `unmanaged`，同时保留既有目录行为。没有声明 provider 的资源仍为 `unmanaged`。
 
 ## 1. 当前仓库实际实现
 
@@ -87,7 +87,7 @@
 - 没有上下文与目录资源的事务式恢复，没有对工作区漂移的冲突检测，也没有切换中途崩溃的恢复日志。
 - 没有独立 Electron 窗口、悬浮预览 API 或双击状态切换。
 - `review.rollback` 不是状态恢复：它只是一次消息级单文件回滚，不恢复对话上下文或完整目录。
-- 非目录资源（数据库、API、MCP/browser 状态、进程、网络服务）还没有 provider 契约；明确推迟给插件，本期不包含。
+- 非目录资源（数据库、API、MCP/browser 状态、进程、网络服务）在最初记录时还没有 provider 契约；阶段 6 增加声明的插件资源 provider（§2.5）。没有 provider 的资源仍为 `unmanaged`。
 
 ## 2. 目标设计（归元千树）
 
@@ -95,8 +95,8 @@
 
 - **状态节点**：一个不可变快照引用加上不可变元数据。写入后，其上下文清单、目录快照引用和摘要不可再改。
 - **迁移边**：新的持久 agent 步骤产生新状态时创建；树投影中每个子节点有一个父节点，根节点是初始会话快照并位于最顶端。
-- **仅上下文变化（`context` 边 / 平行边）**：新状态的目录树哈希与父节点相同；子节点保持父节点的 `resourceDepth`，在同一层作为平行边/兄弟节点绘制。
-- **资源变化（`resources` 边 / 向下边）**：受管目录的 git 树哈希与父节点不同；子节点 `resourceDepth = 父节点 + 1`，绘制在下一层。
+- **仅上下文变化（`context` 边 / 平行边）**：新状态的目录树哈希与父节点相同，并且每个受管且完整的插件资源 provider 都报告 `changed: false`；子节点保持父节点的 `resourceDepth`，在同一层作为平行边/兄弟节点绘制。
+- **资源变化（`resources` 边 / 向下边）**：受管目录的 git 树哈希与父节点不同，或有受管插件 provider 报告 `changed: true`；子节点 `resourceDepth = 父节点 + 1`，绘制在下一层。
 - **当前游标**：`currentStateId` 是可移动指针，不修改任何状态。切换到节点 X 只把游标设为 X，并让实时转录和受管目录匹配 X；下一次 agent 步骤在 X 下创建新的子节点。
 - **捕获完整性**：只有上下文和目录快照都已持久化并校验通过的状态才是 `complete`；捕获失败要显式标记（`incomplete`/缺口），不能静默当作可切换目标。
 - **安全不变量**：恢复旧状态绝不能恢复旧的权限授予、密钥或安全策略；这些始终使用当前会话/应用策略。上下文快照只记录模型/模式等上下文配置，不携带更弱安全配置。
@@ -135,14 +135,26 @@ CREATE INDEX idx_session_states_session_created
 CREATE TABLE session_state_resources (
   id              TEXT PRIMARY KEY,
   session_id      TEXT NOT NULL,       -- 捕获该快照的会话；不设 FK（fork 会共享）
-  provider        TEXT NOT NULL,       -- 内置：directory-git
+  provider        TEXT NOT NULL,       -- 内置：directory-git；插件键 plugin:<pluginId>:<providerId>
   root_key        TEXT NOT NULL,       -- 受管目录的规范化身份
-  commit_hash     TEXT NOT NULL,       -- host 快照仓库中的快照提交
-  tree_hash       TEXT NOT NULL,       -- 目录状态的 git tree 对象
-  created_at      INTEGER NOT NULL
+  commit_hash     TEXT NOT NULL,       -- host 快照仓库中的快照提交；provider 行为 ''
+  tree_hash       TEXT NOT NULL,       -- 目录状态的 git tree 对象；provider 行为 ''
+  created_at      INTEGER NOT NULL,
+  snapshot_ref    TEXT NOT NULL DEFAULT '', -- 插件不透明快照引用（schema v27）
+  status          TEXT NOT NULL DEFAULT 'complete', -- complete | unmanaged | incomplete（schema v27）
+  summary_json    TEXT NOT NULL DEFAULT '{}'        -- 有界 provider 摘要（schema v27）
 );
 CREATE INDEX idx_session_state_resources_session
   ON session_state_resources(session_id);
+
+CREATE TABLE session_state_provider_resources (
+  state_id             TEXT NOT NULL REFERENCES session_states(id) ON DELETE CASCADE,
+  provider             TEXT NOT NULL,
+  resource_snapshot_id TEXT NOT NULL REFERENCES session_state_resources(id) ON DELETE CASCADE,
+  PRIMARY KEY (state_id, provider)
+);
+CREATE INDEX idx_session_state_provider_resources_resource
+  ON session_state_provider_resources(resource_snapshot_id);
 
 CREATE TABLE session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -153,7 +165,11 @@ CREATE TABLE session_state_heads (
 
 - `ContextSnapshot`：按顺序引用规范化消息/压缩 blob（`kind + recordHash`），加上有界的会话上下文配置摘要（相关的 provider/model/thinking/mode）和摘要元数据。新状态共享未变消息 blob，只追加增量引用，不复制整份转录。
 - `ResourceSnapshot`（`provider = directory-git`）：一个受管目录根的不可变 git tree（及其 host 快照提交）。该根是会话工作区目录（项目目录、隔离会话 worktree，或临时会话的 scratch 目录），由 `root_key` 标识；本期一个会话状态引用一个目录快照。SQLite 行只存哈希与元数据，文件字节存于 git 对象库。
-- 上下文清单写入采用临时文件 + fsync + 原子 rename；git 对象写入与 commit/tree 发布必须先于 SQLite 状态行/head 更新。启动时清理孤立临时文件/对象和快照仓库，并执行保留/GC：列表返回最近最多 1000 个状态（超出时 `truncated`），启动 GC 删除未被任何状态引用的上下文清单/对象、未被任何状态引用的资源行、不再被活跃会话或可达资源行需要的快照仓库，以及不再被可达状态引用的快照 ref/提交；仍被可达状态或活跃会话 head 引用的对象绝不删除。派生会话共享源会话的上下文清单与资源行，并通过相对 git alternate 链接源快照仓库，因此删除源会话只移除它自己的转录与不可达数据；共享的清单、资源行和仓库会保留到最后一个引用状态消失。删除会话时仅在其不再被引用后删除该会话自身的快照树/仓库。
+- 上下文清单写入采用临时文件 + fsync + 原子 rename；git 对象写入与 commit/tree 发布必须先于 SQLite 状态行/head 更新。启动时清理孤立临时文件/对象和快照仓库，并执行保留/GC：列表返回最近最多 1000 个状态（超出时 `truncated`），启动 GC 删除未被任何状态引用的上下文清单/对象、未被任何状态或 `session_state_provider_resources` 链接引用的资源行、不再被活跃会话或具有 `commit_hash` 的可达资源行需要的快照仓库，以及不再被可达状态引用的快照 ref/提交；仍被可达状态或活跃会话 head 引用的对象绝不删除。派生会话共享源会话的上下文清单与资源行，并通过相对 git alternate 链接源快照仓库，因此删除源会话只移除它自己的转录与不可达数据；共享的清单、资源行和仓库会保留到最后一个引用状态消失。删除会话时仅在其不再被引用后删除该会话自身的快照树/仓库。
+- **schema v27 provider 行**：`session_state_resources.snapshot_ref`、`status` 与 `summary_json` 在同一张表保存插件 provider 结果（目录行仍为 `provider = directory-git`、空 `snapshot_ref`、`status = complete` 与 `{}` 摘要）。`session_state_provider_resources` 为每个状态按 `provider` 关联一行 provider 资源；fork 根复制这些链接，使共享 provider 行在源会话删除和 GC 后仍保留到最后一个引用状态消失。目录仓库保留只考虑被 `session_states.resource_snapshot_id` 引用且 `commit_hash` 非空的行。
+- **插件快照存储所有权**：host-core 在调用前创建并传入
+  `data_dir/state-snapshots/providers/<sanitizedPluginId>/<sanitizedProviderId>/`
+  作为 `storageDir`。插件拥有该目录内的快照文件、校验、保留与清理；host-core 只拥有不透明 `snapshotRef`、有界摘要、SQLite 行与链接。宿主 GC 不删除 `storageDir` 内插件拥有的文件，因此取消注册或卸载的插件需自行回收其快照文件。
 - `directory-git` 加固：单状态最多 10,000 个受管文件（超限标记 `incomplete` 并停止扫描，不阻塞会话）；嵌套 `.gitignore`、`.git/info/exclude` 与 `core.excludesFile` 通过 git 自身规则统一应用（被忽略文件既不进快照也不被恢复删除）；符号链接按链接对象记录且不跟随（目录链接也不展开），恢复时重建链接；submodule gitlink 与 LFS 指针记录在 `unmanaged` 中，恢复不改子模块 HEAD 或其内容；Windows 长路径由 git `core.longpaths` 与 `\\?\`/UNC 归一化处理；git 缺失、不可用或过旧时以 `GIT_UNAVAILABLE`/`GIT_TIMEOUT`/`GIT_VERSION_UNSUPPORTED` 等可观察错误降级，不 panic 也不破坏会话。
 - 旧会话在首次 `session.states.list` 或 `session.states.switch` 时惰性导入：根状态来自当前转录与受管目录，前缀可解析的已归档重生成变体映射为 context 边子状态，重复调用幂等，导入失败只留下 incomplete 根状态且旧会话仍可正常读取。
 
@@ -169,21 +185,26 @@ CREATE TABLE session_state_heads (
 
 - 只在持久 agent 边界捕获，绝不捕获流式 token：首个提示前创建根状态；用户消息提交后、助手消息完成后、compaction 后、工具结果提交后分别捕获。只读步骤在确认无变化后可复用父目录快照；任何可能修改受管目录的工具（`Write`、`Edit`、`Bash`、未知或外部工具）都要在下个步骤前做目录快照/比较。
 - 捕获由 host-core 在转录持久化和工具完成后执行，并持有会话迁移锁。捕获失败时记录为带原因的 incomplete 状态；跨 incomplete 状态的切换会被拒绝，而不是静默丢失状态。
-- `resourcesEqual(parent, child)` 比较受管目录的 git tree 哈希（并校验快照提交/tree）。相等 → `context` 边；不同 → `resources` 边；上下文和目录都没变化时不创建状态。
-- 第一阶段范围：通过 `directory-git` 捕获一个受管目录快照，加上会话上下文。其他资源（数据库、API、MCP/browser 服务、进程、网络服务、密钥）本期**不**捕获；它们保留给插件资源 provider，在插件存在前必须在摘要中显示为 `unmanaged`。
+- `resourcesEqual(parent, child)` 比较受管目录的 git tree 哈希（并校验快照提交/tree）与每个受管且完整插件资源 provider 的 `changed` 结果。目录 tree 相等且所有受管 provider 未变化 → `context` 边；否则 → `resources` 边；上下文和资源都没变化时不创建状态。
+- 扩展范围（阶段 6）：通过 `directory-git` 捕获一个受管目录快照，加上声明的插件非目录资源 provider（§2.5）。没有声明 provider 的资源（数据库、API、MCP/browser 服务、进程、网络服务、密钥）仍在摘要中显示为 `unmanaged`，不捕获也不恢复。
 
-### 2.5 非目录资源的插件扩展点（本期不实现）
+### 2.5 非目录资源的插件扩展点（阶段 6，已实现）
 
-- 状态模型在资源快照上保留 `provider` 与 `root_key`，未来插件可以注册其他资源 provider（例如数据库或 API 状态 provider），而不改变状态节点或边。
-- 保留的契约基于能力：capture/diff/restore/classify，并要求显式报告 `managed`/`unmanaged`；无法恢复资源的 provider 必须拒绝或把切换标为 incomplete，不能假装成功。
-- 本期不实现任何插件资源 API、加载路径或非目录 provider；只包含内置 `directory-git` provider。数据库/API 等插件属于后续扩展点。
+- **manifest 声明**：`contributes.stateResourceProviders` 每个插件最多 8 项，每项为 `{ id, title, capabilities }`：`id` 匹配 `[a-zA-Z][a-zA-Z0-9_-]{0,63}` 且在插件内唯一，`title` 为非空展示名，`capabilities` 为非空且无重复的 `capture | diff | restore | classify` 子集。任何非空声明都需要高风险 `state.resourceProvider` 权限，由 SDK 与 host-core 以既有 `PLUGIN_INVALID` 错误风格校验。只考虑已启用插件的 manifest；provider 键为 `plugin:<pluginId>:<providerId>`。文档镜像、devkit 检查与插件权限矩阵都将该权限列为高风险。
+- **运行时注册**：插件主入口通过 `pi.stateResources.registerProvider({ id, capture?, diff?, restore?, classify? })` 注册回调，并可调用 `unregisterProvider(id)`。注册的回调键必须属于 manifest 声明的能力，且声明了 `capture`/`diff`/`restore` 就必须提供对应回调（声明了 `classify` 回调也接受；`classify` 同时是能力声明，因为 capture/diff 结果通过 `changed` 与有界 `delta` 报告分类）。卸载、禁用、崩溃与删除会清除已注册 provider；Electron main 通过 RPC `stateResources.configure` 把实时声明与注册的交集推给 host-core，host-core 再与当前已启用 manifest 取交集。
+- **回调输入**由 host-core 传入：`operation`、`sessionId`、`pluginId`、`providerId`、`rootKey`、`workspacePath`、`storageDir`、`targetStateId`（capture 时）、`parentSnapshotRef`（最近的完整祖先快照）、`targetSnapshotRef`（diff/restore 目标）以及可用时的 `currentSnapshotRef`。回调在插件宿主进程运行并返回 `{ managed, changed, snapshotRef?, delta?, unmanaged? }`：`managed` 与 `changed` 为必需布尔值；`managed: true` 要求非空不透明 `snapshotRef`（≤2048 字符，不含 NUL/CR/LF）；`delta` 含 `added`/`modified`/`deleted` 路径列表（每列表最多 64 项、每项 512 字符、`truncated`）；`unmanaged` 含 `entries`（最多 64 项、每项 512 字符）、`truncated` 及可选 `note`；序列化结果限制为 1 MB。
+- **捕获**：每个持久上下文捕获边界后，host-core 用各 provider 的活跃运行时调用所有声明 provider 的 `capture`。每个结果成为 `summary.resource.providers` 下的 `StateResourceProviderSummary`（未声明任何 provider 时该字段整体省略），并写入经 `session_state_provider_resources` 关联的 `session_state_resources` 行。`managed: true` 且 `changed: true` 会把迁移分类为 `resources` 边并增加 `resourceDepth`，即使目录未变化；根状态强制 `changed: false`。`managed: false` 记录 `unmanaged` 摘要。缺失、禁用或没有活跃运行时（包括没有桌面/插件运行时的 headless host-core）的 provider 记录为带说明的 `unmanaged`，不会使状态 incomplete，既有目录状态机行为保持不变。活跃 provider 失败、超时（每次调用默认 10 秒上界）、结果无效或形状非法时，该 provider 标记为带 `error` 的 `incomplete`，追加 `summary.captureError`，并把状态 `captureStatus` 标记为 `"incomplete"`，但不会丢失状态行或中止会话。快照文件由插件在 `storageDir` 下拥有；host-core 拥有行、链接、摘要与 GC 可达性。
+- **漂移与冲突**：switch/fork 对目标状态中每个受管且完整的 provider 快照调用 `diff`，传入实时工作区与 `targetSnapshotRef`。结果为 `changed: true`（或 `managed: false`）即算 provider 漂移，并返回与目录漂移同形的 `STATE_CONFLICT`（`kind: "resource_drift"`、`paths`、`changedPaths`、`treeHash`、`expectedTreeHash`），provider 键进入 `paths`，其 delta 合并进 `changedPaths`；目录与 provider 漂移合并为同一冲突。若需要某 provider 的快照但其声明/运行时/diff 能力不可用，switch/fork 以 incomplete 失败而不是跳过。
+- **确认恢复**：`confirmResourceRestore: true` 先捕获当前 head 的备份子状态（包含当前 provider 状态；备份捕获失败会在任何恢复前中止），再先恢复目录、后对每个漂移 provider 用目标快照调用 `restore`。`restore` 必须报告 `managed: true`；返回 unmanaged、回调错误、超时、结果无效、provider 缺失、缺少 restore 能力或不可用都会使 switch/fork 以 incomplete 错误失败，绝不假装成功。恢复日志记录 `providerRestores`；若需要 provider 恢复但从未到达 `providers-restored` 阶段，启动恢复会拒绝发布目标 head，并保留日志以保持可观察恢复，而不是假装成功。
+- **fork 与 GC**：fork 根复制目标状态的 provider 摘要（`changed: false` 且空 delta），并复制 `session_state_provider_resources` 链接指向同一批共享资源行，使不可变 provider 快照引用与行在源会话删除和启动 GC 后仍保留到最后一个引用状态消失。`storageDir` 下的插件文件不由宿主 GC 删除。
+- 可运行的 provider 示例位于 `examples/plugins/state-resource-provider`（`notes.json` 快照、diff、restore），通过插件 devkit `check` 命令；详见其 README。
 
 ### 2.6 读模型、RPC 与独立窗口
 
 保持现有 `session.tree` 不变以兼容旧客户端；新增增量接口（名称暂定），由 host-core 实现并通过现有 IPC/preload 白名单暴露：
 
 - `session.states.list({sessionId})` → `{sessionId, currentStateId, states: [{id, parentId, edgeKind, resourceDepth, captureStatus, createdAt, summary}], truncated}`；返回窗口所需的紧凑节点/边元数据，不包含文件 payload。
-- `session.states.preview({sessionId, stateId})` → 有界状态摘要：上下文增量（消息数、最后用户/助手文本预览、模型/模式）、目录增量（新增/修改/删除路径及计数和有界 diff 统计）、父节点/边/深度，以及 `unmanaged`/不支持资源警告。悬浮预览懒调用 `preview` 并按状态 ID 缓存。
+- `session.states.preview({sessionId, stateId})` → 有界状态摘要：上下文增量（消息数、最后用户/助手文本预览、模型/模式）、目录增量（新增/修改/删除路径及计数和有界 diff 统计）、`resource.providers` 下声明的插件 provider 摘要（`provider`、`pluginId`、`providerId`、`title`、`capabilities`、`status`、`managed`、`changed`、`snapshotRef?`、`delta`、`unmanaged`、`error?`）、父节点/边/深度，以及 `unmanaged`/不支持资源警告。悬浮预览懒调用 `preview` 并按状态 ID 缓存。
 - `session.states.switch({sessionId, stateId, expectedCurrentStateId, confirmResourceRestore?})` → 校验后的切换/恢复结果；发出 host 状态变更事件，让主窗口和状态树窗口刷新。
 - `session.states.fork({sessionId, stateId, confirmResourceRestore?})` → `{sessionId, stateId, backupStateId?}`：以选中状态为根创建一个独立的新会话，不移动源会话的转录与当前 head。源会话必须本地、空闲，目标状态必须完整；在源会话迁移锁内把受管目录当前 tree 哈希与**目标状态**的 `resource_tree_hash` 比较（不同于 switch 对比当前 head）。漂移时返回与 switch 同形的 `STATE_CONFLICT`；`confirmResourceRestore: true` 时先把漂移目录保存为源会话当前 head 的子备份状态（`backupStateId`，不移动源 head），再用 switch 的恢复原语把目录恢复到目标 tree。新会话复制源会话的项目绑定/工作区（`project_id`/cwd）与当前 `permission_mode`；标题规则为源标题加 `" (branch)"`；转录与索引由目标上下文快照重写并保留不可变消息 ID（schema v26 将 `messages.id` 唯一性限定在会话内），上下文配置（provider/model/thinking/mode）取自目标状态捕获时的配置。根状态为 `edge_kind='root'`、`resource_depth=0`、`capture_status='complete'`，直接复用目标状态的 `context_snapshot_id` / `resource_snapshot_id` / `resource_tree_hash`（不复制快照或提交），`transition_kind='fork'`，摘要写入 `origin: { kind: "fork", sessionId, stateId }`（源会话与源状态），head 指向该根状态。源会话转录和 head 不变；确认恢复后源目录与源 head 不一致会在源会话下次切换时表现为漂移冲突，这是预期。共享的源会话上下文/资源数据会在源会话删除后保留到最后一个引用状态消失；派生会话仓库通过相对 git alternate 链接源快照对象。新会话行、索引、根状态与 head 在一个 SQLite 事务中落库，转录先行写入并在失败时清理，崩溃时通过 `state-snapshots/restore/` 的 `kind: "fork"` 日志前滚。成功后发 `session.statesForked` host 事件；Electron main 将其转成 `sessionsChanged`（`reason: "session.states.fork"`, `selectSessionId` 为新会话），主窗口刷新列表并切到新会话，状态树窗口仍留在源会话。
 
@@ -192,7 +213,7 @@ CREATE TABLE session_state_heads (
 ### 2.7 树布局、悬浮与双击
 
 - **布局**：根在顶端。`y = resourceDepth`（目录变化迁移向下一层）；通过 `context` 边到达的节点停留在父节点同一层，作为平行兄弟/列排列并使用平行边样式。同一父节点的多个子节点不能重叠；边从父节点画到子节点，并用不同样式区分 `context`（平行边）与 `resources`（向下层变化）。
-- **悬浮预览**：鼠标悬停或键盘聚焦节点时打开锚定浮层，显示有界状态摘要（懒调用 `preview`，带加载/错误态）；单击选中，浮层具备可访问性（`aria-describedby` 或等价带标签区域）。
+- **悬浮预览**：鼠标悬停或键盘聚焦节点时打开锚定浮层，显示有界状态摘要（懒调用 `preview`，带加载/错误态），并包含插件资源区，列出每个 provider 的标题、已托管/未托管/不完整徽标、已变化/未变化状态、有界 delta 路径、unmanaged 条目/说明及错误（如有）；所有标签在九套语言中本地化。单击选中，浮层具备可访问性（`aria-describedby` 或等价带标签区域）。
 - **双击切换**：双击节点触发带守卫的切换动作；必须提供键盘等价方式（Enter/显式切换按钮）。回合运行中、远程或只读会话禁用切换，并显示与现有守卫一致的警告；若切换会覆盖已漂移的目录文件，返回冲突摘要并要求显式确认，绝不静默覆盖用户工作。
 - 切换后，树保留选中状态作为实时游标，主窗口转录显示恢复后的上下文；正常继续提问会创建新的子状态，允许用户尝试另一种后续。
 
@@ -200,7 +221,7 @@ CREATE TABLE session_state_heads (
 
 1. Host 校验会话空闲、本地权限/能力、目标状态完整，以及 `expectedCurrentStateId`（乐观并发）。
 2. Host 获取会话迁移/工具写锁，使 hashline 缓存失效，并校验当前受管目录等于当前状态的 `resource_tree_hash`；若用户/其他进程造成漂移则返回带路径的 `STATE_CONFLICT`，不产生部分写入。
-3. Host 按 provider 恢复受管目录（初始只有单个 `directory-git` provider）：对比当前与目标 git tree，只对变更路径从 git blob 通过临时文件 + rename 写入/替换/删除，并保留恢复前的镜像日志用于崩溃恢复。
+3. Host 按 provider 恢复受管资源：先恢复内置 `directory-git` provider（对比当前与目标 git tree，只对变更路径从 git blob 通过临时文件 + rename 写入/替换/删除，并保留恢复前的镜像日志用于崩溃恢复），目录恢复后再对每个漂移的插件资源 provider 调用 `restore`。provider 冲突计入 `STATE_CONFLICT`，provider 恢复失败报告为 incomplete 而不是成功。
 4. Host 用同一套 host 管理的重写原语把实时转录/索引重写为目标上下文快照，然后在同一次发布步骤中更新 `session_state_heads.current_state_id`。
 5. 目标状态快照保持不可变，旧状态仍在树中；之后新的持久 agent 步骤以目标为父节点创建子节点并重新判定边类型。任何阶段失败都报告阶段并留下可观察、可恢复的日志状态。
 
@@ -243,6 +264,14 @@ CREATE TABLE session_state_heads (
 - 添加 `session.states.fork`：校验源会话本地/空闲与目标状态完整，按目标 tree 做漂移冲突与显式备份/恢复，创建同项目、同上下文配置及权限策略的新会话；根状态直接引用目标状态的上下文/资源快照并写入 `origin`，源会话转录与 head 不变。
 - 接入状态树窗口的「从此状态新建会话」动作与冲突确认流程，守卫复用运行中/远程/只读守卫；成功后发 host 事件让主窗口刷新并切到新会话，状态树窗口保持源会话。schema v26 将消息 ID 唯一性限定到会话以支持共享不可变快照。
 - 验证：host-core 覆盖 fork 正常路径、incomplete/运行中/远程拒绝、漂移确认备份与恢复、失败原子性、崩溃恢复日志、fork 后继续捕获的边/深度，以及删除源会话与启动 GC 后共享快照仍可用；desktop JS 覆盖动作可见性与守卫、冲突确认、fork 调用载荷及主窗口通知；迁移与全量回归保持通过。
+
+### 阶段 6 — 插件非目录资源 provider
+
+- manifest/SDK：新增 `contributes.stateResourceProviders`（`id`、`title`、能力子集 `capture/diff/restore/classify`，每插件最多 8 项）与高风险 `state.resourceProvider` 权限；在 SDK 与 host-core 校验；在插件宿主进程暴露 `pi.stateResources.registerProvider` / `unregisterProvider`，回调受限为已声明能力。
+- host-core/运行时桥：schema v27 增加 provider 列与 `session_state_provider_resources`；host-core 通过 `stateResources.configure` 接收实时 provider，经 `stateResources.invoke` 调用回调并以 `stateResources.resolve` 回答；没有插件运行时的 headless host 将其视为不可用/unmanaged，不改变既有状态行为。
+- 状态机：把 provider 摘要捕获进 `summary.resource.providers` 并写入关联行；provider 变化产生 `resources` 边/深度；活跃回调失败、超时或结果无效会标记 provider 与状态 incomplete，但仍持久化状态；diff 漂移合并进 `STATE_CONFLICT` 且 provider 键进入 `paths`；确认恢复先保存 provider 感知的备份，先恢复目录再恢复 provider，任何恢复错误都 incomplete 失败；fork 根共享 provider 行/链接，GC 保留可达共享行。
+- UI/文档/示例：预览浮层在九套语言中渲染 provider 摘要；同步规格 23、RPC 协议、manifest/API/IPC/权限文档与组件规格的中英文版本；新增通过 `pi-plugin check` 的 `examples/plugins/state-resource-provider` 示例。
+- 验证：host-core 覆盖 provider 捕获/unmanaged/失败/超时/限制、switch 与 fork 漂移/备份/恢复/失败/不可用、共享行 GC、schema v26→v27 迁移与 RPC 分发；desktop 桥覆盖注册/调用/卸载与 host 通知响应；状态树预览夹具；i18n 目录与文档检查。Electron/E2E 走查仍按环境规则手工进行。
 
 ## 4. 待评审决策
 

@@ -2997,19 +2997,22 @@ Sidebar footer                                        Popover (360px max)
   画布支持拖动平移、滚轮缩放、缩放按钮与重置视图。
 - **悬浮 / 聚焦预览**：鼠标悬浮或键盘聚焦节点时懒调用
   `session.states.preview`，按不可变状态 ID 缓存；显示加载/错误态与重试，
-  缓存失效后丢弃过期响应。预览以 `role="tooltip"` 锚定呈现，并通过节点的
-  `aria-describedby` 关联。
+  缓存失效后丢弃过期响应。当 `resource.providers` 存在时，预览包含本地化的
+  **插件资源**区：每个 provider 的标题、已托管/未托管/不完整徽标、已变化/
+  未变化状态、有界 delta 路径、unmanaged 条目/说明及错误。预览以 `role="tooltip"`
+  锚定呈现，并通过节点的 `aria-describedby` 关联。
 - **切换**：双击节点、在节点上按 Enter，或点击显式的「切换到所选状态」按钮，
   会携带当前状态作为 `expectedCurrentStateId` 调用 `session.states.switch`。
   列表的 `switchGuard` 对运行中、远程或只读会话禁用切换并显示对应警告；
   不完整目标也会在本地拒绝。切换成功后节点保留为选中光标，树根据响应和
   host 的 `session.statesChanged` 事件刷新，主窗口重新加载会话转录；继续
   对话会以正确的 `edgeKind` 与 `resourceDepth` 创建子状态。
-- **漂移确认**：`STATE_CONFLICT` 打开确认面板并列出差异路径；取消不会改动
-  工作区，确认则以 `confirmResourceRestore: true` 重试，由 host-core 先把
-  漂移保存为新的备份状态再恢复；fork 遇到漂移也复用同一确认面板。
-  不完整捕获显示警告样式并在预览中展示 `captureError`；空态、加载态、
-  错误态和截断态均有呈现。
+- **漂移确认**：`STATE_CONFLICT` 打开确认面板并列出差异路径（漂移的插件资源包含
+  `plugin:<pluginId>:<providerId>` 键）；取消不会改动工作区，确认则以
+  `confirmResourceRestore: true` 重试，由 host-core 先把漂移保存为新的备份状态，
+  再恢复目录、随后恢复每个漂移 provider；fork 遇到漂移也复用同一确认面板。
+  不完整捕获或 provider 错误显示警告样式并在预览中展示 `captureError`；
+  空态、加载态、错误态和截断态均有呈现。
 - **派生**：选中完整的节点会启用「从此状态新建会话」工具栏按钮（复用运行中/
   远程/只读守卫；不完整目标保持禁用）。点击调用 `session.states.fork`，若
   遇到漂移则复用同一冲突面板发送 `confirmResourceRestore: true`。成功后显示

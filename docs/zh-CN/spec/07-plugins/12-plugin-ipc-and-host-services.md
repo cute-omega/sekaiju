@@ -163,6 +163,17 @@ plugin runtime
 抛出它。为设备服务预留的审计操作名：`audio.input.open` / `audio.input.close`、
 `audio.output.open` / `audio.output.stop` / `audio.output.close`（ADR 0257）。
 
+### 6.2 状态资源 provider 桥（`state.resourceProvider`）
+
+由 `contributes.stateResourceProviders` 声明的插件资源 provider 在插件
+`utilityProcess` 中执行，状态树语义仍由 host-core 持有：
+
+1. 插件 `main.js` 调用 `pi.stateResources.registerProvider` 传入回调；插件宿主进程校验回调为函数、保存在自身映射中，只把 `{ id, capabilities }` 转发给 `PluginRuntime`。Runtime 拒绝未声明回调，以及声明了 `capture`/`diff`/`restore` 却缺少对应回调；`classify` 可作为声明接受，回调可有可无。
+2. `PluginRuntime` 取已加载插件、已授予 `state.resourceProvider` 权限、manifest 声明与已注册回调的交集，并在插件加载/卸载/重载/崩溃、权限授予/撤销与启动恢复时通过 RPC `stateResources.configure` 把 `{ pluginId, providerId, title, capabilities }` 推给 host-core。
+3. host-core 为一次回调操作（`capture` / `diff` / `restore`）发出 host 通知 `stateResources.invoke`，带会话、工作区、`storageDir`、目标/父/当前快照引用与有界超时。Electron main 将其转发给 `PluginRuntime.invokeStateResourceProvider`，后者调用插件子进程方法 `stateResourceProvider.invoke`；子进程在插件进程内运行保存的回调，绝不把函数代码返回宿主。
+4. Electron main 通过 RPC `stateResources.resolve` 回答 `{ requestId, ok: true, result }` 或 `{ requestId, ok: false, error: { code?, message? } }`。host-core 移除超时的挂起请求，并把不可用/失败的 provider 记为 `unmanaged`/`incomplete`，绝不静默成功。没有该桌面桥的宿主让声明的 provider 保持不可用，同时保留既有状态机行为。
+5. 审计条目使用 `api: "state.resourceProvider.<operation>"`，记录插件 id、provider id 与 ok/错误码；绝不记录快照内容或工作区文件。快照文件位于宿主提供的 `storageDir`（`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`），由插件拥有；host-core 拥有不透明 `snapshotRef`、摘要、行与链接。
+
 ## 7. PanelHost交互
 
 - 打开面板时创建独立视图

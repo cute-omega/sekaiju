@@ -163,6 +163,59 @@ pi.speech.unregisterAdapter(protocol: string): Promise<void>
 handle 留在插件进程。内置协议 id `openai_audio` 和 `openai_chat_audio` 保留。
 HTTP 计划由宿主用绑定 provider 的密钥代发，且必须落在该 origin。
 
+### 状态资源 provider（`state.resourceProvider`）
+```ts
+type StateResourceProviderCapability = "capture" | "diff" | "restore" | "classify";
+
+pi.stateResources.registerProvider(provider: {
+  id: string
+  capture?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+  diff?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+  restore?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+  classify?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
+}): Promise<void>
+pi.stateResources.unregisterProvider(id: string): Promise<void>
+
+type PluginStateResourceInput = {
+  operation: "capture" | "diff" | "restore" | "classify"
+  sessionId: string
+  pluginId: string
+  providerId: string
+  rootKey: string
+  workspacePath: string
+  storageDir: string
+  targetStateId?: string
+  parentSnapshotRef?: string
+  targetSnapshotRef?: string
+  currentSnapshotRef?: string
+}
+
+type PluginStateResourceResult = {
+  managed: boolean
+  changed: boolean
+  snapshotRef?: string | null
+  delta?: { added?: string[]; modified?: string[]; deleted?: string[]; truncated?: boolean }
+  unmanaged?: { entries?: string[]; truncated?: boolean; note?: string }
+}
+```
+
+为 `contributes.stateResourceProviders` 中声明的 provider 注册非目录资源回调
+（每插件最多 8 个，能力子集为 `capture/diff/restore/classify`）。需要高风险
+`state.resourceProvider` 权限。回调键必须是已声明能力，且声明了
+`capture`/`diff`/`restore` 就必须提供对应回调；`classify` 可以不单独提供回调，
+因为 capture/diff 结果会通过 `changed` 与有界 `delta` 报告分类（若声明了
+`classify` 回调也接受）。`capture` 在宿主提供的 `storageDir`
+（`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`）下记录每个状态；
+`diff` 在 switch/fork 漂移检查时报告实时资源是否不同于 `targetSnapshotRef`；
+`restore` 在目录恢复后恢复该快照。`managed: true` 必须带非空不透明
+`snapshotRef`；结果形状非法、回调报错或 host-core 每次调用 10 秒超时会把
+provider/状态标为 `incomplete`（捕获仍保留状态），并让 switch/fork 恢复失败而
+不是报告成功。不可用 provider（包括没有桌面插件运行时的 headless 宿主）记为
+`unmanaged`，不改变既有目录状态行为。插件拥有 `storageDir` 下的快照文件；
+host-core 只拥有不透明 `snapshotRef`、有界摘要、SQLite 行/链接与 GC 可达性。
+结果上限：序列化 1 MB，delta 每列表最多 64 项且每项 512 字符，unmanaged 最多 64 项
+且每项 512 字符，快照引用 2048 字符。见
+[23-session-state-tree.md](/zh-CN/spec/03-runtime/23-session-state-tree) §2.5。
 
 ### 用户界面
 ```ts
@@ -1056,6 +1109,7 @@ window.pluginBridge.on(event, handler)
 - session.getLlmContext（会话 id、消息数、truncated 标志 —— 不含转录文本）
 - agent.complete（模型 key、体积、usage —— 不含提示或补全文本）
 - provider.oauth（插件 id、声明的 provider id、操作、结果/错误码——绝不记录凭据内容）
+- state.resourceProvider.<operation>（插件 id、provider id、操作、ok/错误码——绝不记录快照内容或工作区文件）
 
 日志字段：
 - 插件ID
@@ -1083,6 +1137,8 @@ window.pluginBridge.on(event, handler)
   范围由 `manifest.fs` 限定（ADR 0088）
 - `agent.registerTool` / `unregisterTool` / `agent.complete`
 - `speech.registerAdapter` / `unregisterAdapter`（`speech.adapter.register`）
+- `stateResources.registerProvider` / `unregisterProvider`
+  （`state.resourceProvider`；host-core 通过 Electron 桥调用 `capture` / `diff` / `restore`，有超时上界）
 
 - `models.list`、`session.getLlmContext`
 - `onProviderOAuth` 和 `pi.providers.oauth.prompt` / `notify`（`provider.oauth`）
@@ -1105,8 +1161,7 @@ window.pluginBridge.on(event, handler)
 单击激活会话。
 
 声明性贡献没有故意与 `pi.*` 对应：技能、主题、
-MCP 服务器由主机从清单中读取，因此插件无法添加
-一个在运行时。
+MCP 服务器和状态资源 provider 声明由主机从清单中读取，因此插件无法在运行时添加。
 
 所有高风险入口点都会断言声明+授予的权限并发出审核日志行。
 插件面板不再接收完整的 `pi` 对象；他们使用 `window.pluginBridge.invoke`。

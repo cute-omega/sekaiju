@@ -178,6 +178,43 @@ audit-operation names for the device service: `audio.input.open` /
 `audio.input.close`, `audio.output.open` / `audio.output.stop` /
 `audio.output.close` (ADR 0257).
 
+### 6.2 State resource provider bridge (`state.resourceProvider`)
+
+Plugin resource providers declared by `contributes.stateResourceProviders` are
+executed in the plugin `utilityProcess`, while state-tree semantics remain in
+host-core:
+
+1. Plugin `main.js` calls `pi.stateResources.registerProvider` with callbacks;
+   the plugin host process validates that callbacks are functions, stores them in
+   its own map, and forwards only `{ id, capabilities }` to `PluginRuntime`.
+   Runtime rejects undeclared callbacks and missing callbacks for declared
+   `capture`/`diff`/`restore`; `classify` is accepted as a declaration with or
+   without a callback.
+2. `PluginRuntime` intersects loaded plugins, granted `state.resourceProvider`
+   permission, manifest declarations, and registered callbacks, and pushes
+   `{ pluginId, providerId, title, capabilities }` to host-core through RPC
+   `stateResources.configure` on plugin load/unload/reload/crash, permission
+   grant/revoke, and startup recovery.
+3. Host-core sends a `stateResources.invoke` host notification for one
+   callback operation (`capture` / `diff` / `restore`) with session, workspace,
+   `storageDir`, target/parent/current snapshot references, and the bounded
+   timeout. Electron main forwards it to `PluginRuntime.invokeStateResourceProvider`,
+   which calls the plugin child method `stateResourceProvider.invoke`; the child
+   runs the stored callback inside the plugin process and never returns function
+   code to the host.
+4. Electron main resolves the request via RPC `stateResources.resolve`
+   `{ requestId, ok: true, result }` or `{ requestId, ok: false, error: { code?, message? } }`.
+   Host-core removes timed-out pending requests and records unavailable/failed
+   providers as `unmanaged`/`incomplete`, never silent success. A host without
+   this desktop bridge leaves declared providers unavailable while preserving
+   existing state-machine behavior.
+5. Audit entries use `api: "state.resourceProvider.<operation>"` with plugin id,
+   provider id, and ok/error code; snapshot contents and workspace files are
+   never logged. Snapshot files live under host-provided `storageDir`
+   (`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`) and are
+   owned by the plugin; host-core owns the opaque `snapshotRef`, summary, rows,
+   and links.
+
 ## 7. PanelHost interaction
 
 - Create an isolated view when opening a panel
