@@ -118,6 +118,7 @@ window.stateTreeProbe = async () => {
   // Double-click switches with optimistic concurrency and refreshes the tree.
   flushSync(() => nodeButton("s1").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })));
   await until(() => switchCalls.length === 1 && listData.currentStateId === "s1", "double click did not switch");
+  await new Promise((resolve) => setTimeout(resolve, 60));
   await until(() => document.querySelector('[data-state-id="s1"] button').getAttribute("aria-current") === "true", "tree did not refresh to s1");
   check(switchCalls[0].stateId === "s1" && switchCalls[0].expectedCurrentStateId === "s2", "double click payload wrong");
   check(switchCalls[0].confirmResourceRestore === false, "double click implicitly confirmed");
@@ -128,7 +129,10 @@ window.stateTreeProbe = async () => {
   await settle();
   flushSync(() => nodeButton("s2").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
   await until(() => switchCalls.length === 2 && listData.currentStateId === "s2", "Enter did not switch");
+  await new Promise((resolve) => setTimeout(resolve, 60));
   check(switchCalls[1].stateId === "s2" && switchCalls[1].expectedCurrentStateId === "s1", "keyboard switch payload wrong");
+  await settle();
+  await settle();
 
   // Explicit toolbar action switches the selected state as well.
   flushSync(() => nodeButton("s1").click());
@@ -137,6 +141,7 @@ window.stateTreeProbe = async () => {
   check(action && !action.disabled, "explicit switch action should be enabled for selected complete state");
   flushSync(() => action.click());
   await until(() => switchCalls.length === 3 && listData.currentStateId === "s1", "explicit action did not switch");
+  await new Promise((resolve) => setTimeout(resolve, 60));
   check(switchCalls[2].stateId === "s1" && switchCalls[2].expectedCurrentStateId === "s2", "explicit action payload wrong");
 
   // Incomplete states are refused without calling the host.
@@ -157,6 +162,7 @@ window.stateTreeProbe = async () => {
   check(confirm, "confirm restore button missing");
   flushSync(() => confirm.click());
   await until(() => switchCalls.length === 5 && listData.currentStateId === "s2", "confirmed restore did not switch");
+  await new Promise((resolve) => setTimeout(resolve, 60));
   check(switchCalls[4].confirmResourceRestore === true, "confirmation did not send confirmResourceRestore");
   await until(() => !document.querySelector('[data-state-conflict]'), "conflict prompt stayed open");
   check(text().includes("backup state"), "backup confirmation message missing");
@@ -189,6 +195,7 @@ window.stateTreeProbe = async () => {
   const before = switchCalls.length;
   flushSync(() => nodeButton("s1").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })));
   await until(() => switchCalls.length === before + 1, "switch did not resume after guard cleared");
+  await new Promise((resolve) => setTimeout(resolve, 60));
 
   flushSync(() => rootNode.unmount());
   return { passed: true, switchCalls: switchCalls.length, previewCalls: previewCalls.length };
@@ -229,7 +236,7 @@ const { app, BrowserWindow } = require("electron");
 const path = require("node:path");
 app.setPath("userData", path.join(__dirname, "profile"));
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ show: false, width: 960, height: 720,
+  const win = new BrowserWindow({ show: true, width: 960, height: 720,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   try {
     await win.loadFile(path.join(__dirname, "index.html"));
