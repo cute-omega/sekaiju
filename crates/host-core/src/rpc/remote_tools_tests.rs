@@ -128,6 +128,39 @@ async fn unregistered_remote_identity_is_rejected_before_session_or_workspace_mu
     }
     assert!(state.lock().await.db.list_projects().unwrap().is_empty());
 }
+#[test]
+fn remote_path_containment_is_os_independent() {
+    let read = |path: &str| json!({ "path": path });
+    assert!(!requires_external_permission(Some("/srv/work"), "Read", &read("README.md")));
+    assert!(!requires_external_permission(
+        Some("/srv/work"),
+        "Read",
+        &read("/srv/work/sub/a.txt")
+    ));
+    assert!(!requires_external_permission(
+        Some(r"D:\srv\work"),
+        "Write",
+        &read(r"d:\srv\work\a.txt")
+    ));
+    assert!(requires_external_permission(
+        Some("/srv/work"),
+        "Read",
+        &read("../etc/passwd")
+    ));
+    assert!(requires_external_permission(Some("/srv/work"), "Read", &read("/etc/passwd")));
+    assert!(requires_external_permission(
+        Some("/srv/work"),
+        "Read",
+        &read("/srv/work-other/x")
+    ));
+    assert!(!requires_external_permission(
+        Some("/srv/work"),
+        "Bash",
+        &json!({ "command": "ls" })
+    ));
+    assert!(!requires_external_permission(None, "Read", &read("README.md")));
+}
+
 #[tokio::test]
 async fn remote_read_dispatch_is_local_approval_then_relay_never_local_runner() {
     let (_dir, state, tx, mut rx) = fixture();

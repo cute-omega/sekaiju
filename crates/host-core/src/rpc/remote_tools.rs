@@ -73,16 +73,57 @@ pub(super) fn requires_external_permission(
         && args
             .get("path")
             .and_then(Value::as_str)
-            .is_some_and(|path| {
-                root.is_some_and(|root| {
-                    let candidate = if Path::new(path).is_absolute() {
-                        PathBuf::from(path)
-                    } else {
-                        Path::new(root).join(path)
-                    };
-                    !workspace::lexically_inside(Path::new(root), &candidate.to_string_lossy())
-                })
-            })
+            .is_some_and(|path| root.is_some_and(|root| !remote_path_inside(root, path)))
+}
+
+/// Lexical containment for a remote workspace path.
+///
+/// Remote hosts may use POSIX or Windows spelling regardless of the local OS
+/// (on Windows `/srv/work` is not an absolute local `Path`), so this works on
+/// plain text: both separators are split, `.` / `..` are resolved, and the
+/// candidate must stay under the root.
+fn remote_path_inside(root: &str, input: &str) -> bool {
+    fn absolute(text: &str) -> bool {
+        let bytes = text.as_bytes();
+        text.starts_with('/')
+            || text.starts_with('\\')
+            || (bytes.len() >= 3 && bytes[1] == b':' && (bytes[2] == b'/' || bytes[2] == b'\\'))
+    }
+    fn normalize(text: &str) -> Vec<String> {
+        let mut parts: Vec<String> = Vec::new();
+        for segment in text.split(['/', '\\']) {
+            match segment {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                other => parts.push(other.to_string()),
+            }
+        }
+        parts
+    }
+    let root_parts = normalize(root);
+    let joined = if absolute(input) {
+        input.to_string()
+    } else {
+        format!("{root}/{input}")
+    };
+    let candidate_parts = normalize(&joined);
+    if candidate_parts.len() < root_parts.len() {
+        return false;
+    }
+    let root_bytes = root.as_bytes();
+    let windows_drive = root_bytes.len() >= 2 && root_bytes[1] == b':';
+    root_parts
+        .iter()
+        .zip(&candidate_parts)
+        .all(|(root_part, candidate_part)| {
+            if windows_drive {
+                root_part.eq_ignore_ascii_case(candidate_part)
+            } else {
+                root_part == candidate_part
+            }
+        })
 }
 
 fn failure(

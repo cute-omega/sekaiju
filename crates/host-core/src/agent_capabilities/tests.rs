@@ -2,6 +2,22 @@ use super::*;
 use tempfile::tempdir;
 
 #[test]
+fn normalize_project_path_strips_windows_verbatim_prefix() {
+    assert_eq!(
+        normalize_project_path(r"\\?\C:\Users\demo\project"),
+        "C:/Users/demo/project"
+    );
+    assert_eq!(
+        normalize_project_path("//?/D:/work/app/"),
+        "D:/work/app"
+    );
+    assert_eq!(
+        normalize_project_path("//?/UNC/server/share"),
+        "//?/UNC/server/share"
+    );
+}
+
+#[test]
 fn front_matter_and_body_round_trip() {
     let (fields, body) =
         parse_front_matter("---\nname: Review\ndescription: Check code\n---\n\nDo it.\n");

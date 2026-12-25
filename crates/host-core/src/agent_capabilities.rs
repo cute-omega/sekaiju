@@ -296,6 +296,18 @@ pub fn normalize_project_path(path: &str) -> String {
         return String::new();
     }
     let mut normalized = trimmed.replace('\\', "/");
+    // Windows extended-length drive prefix: `//?/C:/...` -> `C:/...` so the
+    // same folder keys the same whether it arrived canonicalized or plain.
+    if let Some(rest) = normalized.strip_prefix("//?/") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/'
+        {
+            normalized = rest.to_string();
+        }
+    }
     while normalized.len() > 1
         && normalized.ends_with('/')
         && !normalized
