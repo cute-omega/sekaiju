@@ -844,6 +844,33 @@ export const ko = {
       saveError: "웹 액세스 설정을 저장할 수 없습니다.",
       tokenHint:
         "액세스 토큰은 PI-Desktop 데이터 폴더의 web-access.json에 저장되며 로그에 기록되지 않습니다.",
+      relayUrl: "릴레이 URL",
+      relayUrlDesc:
+        "Cloudflare Worker 릴레이 주소(https://…). 비워 두면 크로스 네트워크 릴레이 접근을 끕니다.",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "https:// 또는 wss:// 릴레이 주소를 입력하세요. 평문 http/ws는 localhost에서만 허용됩니다.",
+      relayStatus: "릴레이 상태",
+      relayDisabled: "릴레이 꺼짐",
+      relayConnecting: "릴레이에 연결 중…",
+      relayConnected: "릴레이에 연결됨",
+      relayDisconnected: "릴레이 연결 해제됨",
+      relayError: "릴레이 오류: {{error}}",
+      pairingCode: "페어링 코드",
+      pairingCodeDesc:
+        "릴레이 페이지에서 이 일회용 코드를 입력해 브라우저를 페어링하세요. 10분 후 만료됩니다.",
+      pairingCodeNone: "아직 페어링 코드가 없습니다",
+      pairingCodeExpires: "{{time}}까지 유효",
+      pairingCodeExpired: "만료됨",
+      regeneratePairingCode: "코드 재생성",
+      regeneratingPairingCode: "재생성 중…",
+      revokeAllClients: "모든 클라이언트 해지",
+      revokingClients: "해지 중…",
+      pairingRegenerated:
+        "페어링 코드를 재생성했습니다. 이전 코드는 더 이상 작동하지 않습니다.",
+      clientsRevoked:
+        "모든 릴레이 클라이언트를 해지하고 새 페어링 코드를 생성했습니다.",
+      relayActionFailed: "릴레이 페어링을 업데이트할 수 없습니다.",
     },
     storage: {
       unavailableHint: "저장 폴더를 현재 사용할 수 없습니다. 드라이브를 다시 연결한 후 시작하세요. 앱은 빈 데이터를 생성하거나 다른 폴더로 전환하지 않습니다.",

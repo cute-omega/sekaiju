@@ -835,6 +835,33 @@ export const fr = {
       saveError: "Impossible d’enregistrer les paramètres d’accès web.",
       tokenHint:
         "Le jeton d’accès est stocké dans web-access.json dans le dossier de données de PI-Desktop et n’est jamais écrit dans les journaux.",
+      relayUrl: "URL du relais",
+      relayUrlDesc:
+        "Adresse du relais Cloudflare Worker (https://…). Laissez vide pour désactiver l’accès par relais.",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "Saisissez une adresse de relais https:// ou wss://. http/ws en clair n’est accepté que pour localhost.",
+      relayStatus: "État du relais",
+      relayDisabled: "Le relais est désactivé",
+      relayConnecting: "Connexion au relais…",
+      relayConnected: "Connecté au relais",
+      relayDisconnected: "Relais déconnecté",
+      relayError: "Erreur du relais : {{error}}",
+      pairingCode: "Code d’appairage",
+      pairingCodeDesc:
+        "Saisissez ce code à usage unique sur la page du relais pour appairer un navigateur. Il expire après 10 minutes.",
+      pairingCodeNone: "Aucun code d’appairage pour l’instant",
+      pairingCodeExpires: "Expire à {{time}}",
+      pairingCodeExpired: "Expiré",
+      regeneratePairingCode: "Régénérer le code",
+      regeneratingPairingCode: "Régénération…",
+      revokeAllClients: "Révoquer tous les clients",
+      revokingClients: "Révocation…",
+      pairingRegenerated:
+        "Code d’appairage régénéré. Les anciens codes ne fonctionnent plus.",
+      clientsRevoked:
+        "Tous les clients du relais ont été révoqués et un nouveau code d’appairage a été généré.",
+      relayActionFailed: "Impossible de mettre à jour l’appairage du relais.",
     },
     storage: {
       unavailableHint: "Le dossier de stockage est actuellement indisponible. Reconnectez le disque avant de démarrer ; l’application ne créera pas de données vides et ne changera pas de dossier.",

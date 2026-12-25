@@ -835,6 +835,33 @@ export const es = {
       saveError: "No se pudo guardar la configuración de acceso web.",
       tokenHint:
         "El token de acceso se guarda en web-access.json en la carpeta de datos de PI-Desktop y nunca se escribe en los registros.",
+      relayUrl: "URL del relé",
+      relayUrlDesc:
+        "Dirección del relé de Cloudflare Worker (https://…). Déjala vacía para desactivar el acceso por relé.",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "Introduce una dirección de relé https:// o wss://. http/ws sin cifrar solo se acepta para localhost.",
+      relayStatus: "Estado del relé",
+      relayDisabled: "El relé está desactivado",
+      relayConnecting: "Conectando al relé…",
+      relayConnected: "Conectado al relé",
+      relayDisconnected: "Relé desconectado",
+      relayError: "Error del relé: {{error}}",
+      pairingCode: "Código de emparejamiento",
+      pairingCodeDesc:
+        "Introduce este código de un solo uso en la página del relé para emparejar un navegador. Caduca a los 10 minutos.",
+      pairingCodeNone: "Aún no hay código de emparejamiento",
+      pairingCodeExpires: "Caduca a las {{time}}",
+      pairingCodeExpired: "Caducado",
+      regeneratePairingCode: "Regenerar código",
+      regeneratingPairingCode: "Regenerando…",
+      revokeAllClients: "Revocar todos los clientes",
+      revokingClients: "Revocando…",
+      pairingRegenerated:
+        "Código de emparejamiento regenerado. Los códigos anteriores ya no funcionan.",
+      clientsRevoked:
+        "Se revocaron todos los clientes del relé y se generó un nuevo código de emparejamiento.",
+      relayActionFailed: "No se pudo actualizar el emparejamiento del relé.",
     },
     storage: {
       unavailableHint: "El directorio de almacenamiento no está disponible. Vuelve a conectar la unidad antes de iniciar; la aplicación no creará datos vacíos ni cambiará a otro directorio.",

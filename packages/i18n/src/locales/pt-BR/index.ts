@@ -834,6 +834,33 @@ export const ptBR = {
       saveError: "Não foi possível salvar as configurações de acesso web.",
       tokenHint:
         "O token de acesso é armazenado em web-access.json na pasta de dados do PI-Desktop e nunca é gravado nos logs.",
+      relayUrl: "URL do relay",
+      relayUrlDesc:
+        "Endereço do relay Cloudflare Worker (https://…). Deixe vazio para desativar o acesso por relay.",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "Informe um endereço de relay https:// ou wss://. http/ws sem TLS só é aceito para localhost.",
+      relayStatus: "Status do relay",
+      relayDisabled: "Relay desativado",
+      relayConnecting: "Conectando ao relay…",
+      relayConnected: "Conectado ao relay",
+      relayDisconnected: "Relay desconectado",
+      relayError: "Erro do relay: {{error}}",
+      pairingCode: "Código de pareamento",
+      pairingCodeDesc:
+        "Digite este código de uso único na página do relay para parear um navegador. Ele expira após 10 minutos.",
+      pairingCodeNone: "Ainda não há código de pareamento",
+      pairingCodeExpires: "Expira às {{time}}",
+      pairingCodeExpired: "Expirado",
+      regeneratePairingCode: "Regenerar código",
+      regeneratingPairingCode: "Regenerando…",
+      revokeAllClients: "Revogar todos os clientes",
+      revokingClients: "Revogando…",
+      pairingRegenerated:
+        "Código de pareamento regenerado. Códigos antigos não funcionam mais.",
+      clientsRevoked:
+        "Todos os clientes do relay foram revogados e um novo código de pareamento foi gerado.",
+      relayActionFailed: "Não foi possível atualizar o pareamento do relay.",
     },
     storage: {
       unavailableHint: "O diretório de armazenamento está indisponível no momento. Reconecte a unidade antes de iniciar; o aplicativo não criará dados vazios nem mudará para outro diretório.",

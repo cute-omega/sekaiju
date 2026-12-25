@@ -847,6 +847,33 @@ export const en = {
       saveError: "Could not save web access settings.",
       tokenHint:
         "The access token is stored in web-access.json in your PI-Desktop data folder and is never written to logs.",
+      relayUrl: "Relay URL",
+      relayUrlDesc:
+        "Cloudflare Worker relay address (https://…). Leave empty to disable cross-network relay access.",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "Enter an https:// or wss:// relay address. Plain http/ws is accepted only for localhost.",
+      relayStatus: "Relay status",
+      relayDisabled: "Relay is off",
+      relayConnecting: "Connecting to the relay…",
+      relayConnected: "Connected to the relay",
+      relayDisconnected: "Relay disconnected",
+      relayError: "Relay error: {{error}}",
+      pairingCode: "Pairing code",
+      pairingCodeDesc:
+        "Enter this one-time code on the relay page to pair a browser. It expires after 10 minutes.",
+      pairingCodeNone: "No pairing code yet",
+      pairingCodeExpires: "Expires at {{time}}",
+      pairingCodeExpired: "Expired",
+      regeneratePairingCode: "Regenerate code",
+      regeneratingPairingCode: "Regenerating…",
+      revokeAllClients: "Revoke all clients",
+      revokingClients: "Revoking…",
+      pairingRegenerated:
+        "Pairing code regenerated. Older codes no longer work.",
+      clientsRevoked:
+        "All relay clients were revoked and a new pairing code was generated.",
+      relayActionFailed: "Could not update relay pairing.",
     },
     storage: {
       unavailableHint: "The storage directory is currently unavailable. Reconnect the drive before starting; the app will not create empty data or switch to another directory.",

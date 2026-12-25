@@ -835,6 +835,33 @@ export const de = {
       saveError: "Webzugriffs-Einstellungen konnten nicht gespeichert werden.",
       tokenHint:
         "Das Zugriffstoken liegt in web-access.json im PI-Desktop-Datenordner und wird nie in Protokolle geschrieben.",
+      relayUrl: "Relay-URL",
+      relayUrlDesc:
+        "Cloudflare-Worker-Relay-Adresse (https://…). Leer lassen, um den Relay-Zugriff zu deaktivieren.",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "Geben Sie eine https://- oder wss://-Relay-Adresse ein. Unverschlüsseltes http/ws ist nur für localhost erlaubt.",
+      relayStatus: "Relay-Status",
+      relayDisabled: "Relay ist aus",
+      relayConnecting: "Verbindung zum Relay…",
+      relayConnected: "Mit dem Relay verbunden",
+      relayDisconnected: "Relay getrennt",
+      relayError: "Relay-Fehler: {{error}}",
+      pairingCode: "Kopplungscode",
+      pairingCodeDesc:
+        "Geben Sie diesen Einmalcode auf der Relay-Seite ein, um einen Browser zu koppeln. Er läuft nach 10 Minuten ab.",
+      pairingCodeNone: "Noch kein Kopplungscode",
+      pairingCodeExpires: "Gültig bis {{time}}",
+      pairingCodeExpired: "Abgelaufen",
+      regeneratePairingCode: "Code neu erzeugen",
+      regeneratingPairingCode: "Wird neu erzeugt…",
+      revokeAllClients: "Alle Clients widerrufen",
+      revokingClients: "Wird widerrufen…",
+      pairingRegenerated:
+        "Kopplungscode neu erzeugt. Ältere Codes funktionieren nicht mehr.",
+      clientsRevoked:
+        "Alle Relay-Clients wurden widerrufen und ein neuer Kopplungscode erzeugt.",
+      relayActionFailed: "Relay-Kopplung konnte nicht aktualisiert werden.",
     },
     storage: {
       unavailableHint: "Das Speicherverzeichnis ist derzeit nicht verfügbar. Verbinden Sie das Laufwerk vor dem Start erneut. Die App erstellt keine leeren Daten und wechselt nicht in ein anderes Verzeichnis.",

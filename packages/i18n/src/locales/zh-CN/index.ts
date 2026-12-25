@@ -838,6 +838,31 @@ export const zhCN = {
       saveError: "无法保存网页访问设置。",
       tokenHint:
         "访问令牌保存在 PI-Desktop 数据目录的 web-access.json 中，且绝不会写入日志。",
+      relayUrl: "中继地址",
+      relayUrlDesc:
+        "Cloudflare Worker 中继地址（https://…）。留空即关闭跨网中继访问。",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "请输入 https:// 或 wss:// 中继地址；明文 http/ws 仅允许 localhost。",
+      relayStatus: "中继状态",
+      relayDisabled: "中继已关闭",
+      relayConnecting: "正在连接中继…",
+      relayConnected: "已连接中继",
+      relayDisconnected: "中继已断开",
+      relayError: "中继错误：{{error}}",
+      pairingCode: "配对码",
+      pairingCodeDesc:
+        "在中继页面输入此一次性配对码以配对浏览器，10 分钟后过期。",
+      pairingCodeNone: "尚未生成配对码",
+      pairingCodeExpires: "有效期至 {{time}}",
+      pairingCodeExpired: "已过期",
+      regeneratePairingCode: "重新生成配对码",
+      regeneratingPairingCode: "正在重新生成…",
+      revokeAllClients: "撤销全部客户端",
+      revokingClients: "正在撤销…",
+      pairingRegenerated: "配对码已重新生成，旧配对码失效。",
+      clientsRevoked: "已撤销全部中继客户端并生成新的配对码。",
+      relayActionFailed: "无法更新中继配对。",
     },
     storage: {
       unavailableHint: "保存目录暂时不可用。请重新连接磁盘后启动；应用不会创建空白数据或切换到其他目录。",

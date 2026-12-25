@@ -95,6 +95,11 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.webAccess.lan",
       "settings.webAccess.status",
       "settings.webAccess.rotate",
+      "settings.webAccess.relayUrl",
+      "settings.webAccess.relayStatus",
+      "settings.webAccess.pairingCode",
+      "settings.webAccess.regeneratePairingCode",
+      "settings.webAccess.revokeAllClients",
     ],
   },
   {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AppSettings, WebAccessSettings, WebAccessStatus } from "@pi-desktop/shared";
 import {
+  formatPairingCode,
   normalizeWebAccessSettings,
   validateWebAccessSettings,
 } from "@pi-desktop/shared";
@@ -23,12 +24,15 @@ export function WebAccessSettingsSection({
   settings: AppSettings;
   saveSettings: (patch: Partial<AppSettings>) => Promise<void>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const saved = normalizeWebAccessSettings(settings.webAccess);
   const [status, setStatus] = useState<WebAccessStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
-  const [busy, setBusy] = useState<"save" | "rotate" | "copy" | null>(null);
+  const [busy, setBusy] = useState<
+    "save" | "rotate" | "copy" | "relayCode" | "relayRevoke" | null
+  >(null);
   const [portDraft, setPortDraft] = useState(String(saved.port));
+  const [relayDraft, setRelayDraft] = useState(saved.relayUrl ?? "");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const mounted = useRef(false);
@@ -44,20 +48,34 @@ export function WebAccessSettingsSection({
     setPortDraft(String(saved.port));
   }, [saved.port]);
 
-  const refreshStatus = useCallback(async () => {
-    try {
-      const next = await api.getWebAccessStatus();
-      if (mounted.current) setStatus(next);
-    } catch {
-      if (mounted.current) setError(t("settings.webAccess.saveError"));
-    } finally {
-      if (mounted.current) setLoadingStatus(false);
-    }
-  }, [t]);
+  useEffect(() => {
+    setRelayDraft(saved.relayUrl ?? "");
+  }, [saved.relayUrl]);
+
+  const refreshStatus = useCallback(
+    async (silent = false) => {
+      try {
+        const next = await api.getWebAccessStatus();
+        if (mounted.current) setStatus(next);
+      } catch {
+        if (!silent && mounted.current) {
+          setError(t("settings.webAccess.saveError"));
+        }
+      } finally {
+        if (!silent && mounted.current) setLoadingStatus(false);
+      }
+    },
+    [t],
+  );
 
   useEffect(() => {
     setLoadingStatus(true);
-    void refreshStatus();
+    void refreshStatus(false);
+    // Poll so relay connection/pairing state updates without reopening Settings.
+    const timer = window.setInterval(() => {
+      void refreshStatus(true);
+    }, 2500);
+    return () => window.clearInterval(timer);
   }, [refreshStatus]);
 
   const persist = async (next: WebAccessSettings) => {
@@ -91,6 +109,25 @@ export function WebAccessSettingsSection({
     if (validation.value.port === saved.port) {
       setError(null);
       setPortDraft(String(saved.port));
+      return;
+    }
+    void persist(validation.value);
+  };
+
+  const commitRelayUrl = () => {
+    if (busy) return;
+    const validation = validateWebAccessSettings({
+      ...saved,
+      relayUrl: relayDraft.trim(),
+    });
+    if (!validation.ok) {
+      setError(t("settings.webAccess.relayUrlInvalid"));
+      setRelayDraft(saved.relayUrl ?? "");
+      return;
+    }
+    if ((validation.value.relayUrl ?? "") === (saved.relayUrl ?? "")) {
+      setError(null);
+      setRelayDraft(saved.relayUrl ?? "");
       return;
     }
     void persist(validation.value);
@@ -132,6 +169,33 @@ export function WebAccessSettingsSection({
     }
   };
 
+  const updatePairing = async (kind: "relayCode" | "relayRevoke") => {
+    if (busy) return;
+    setBusy(kind);
+    setError(null);
+    setNotice(null);
+    try {
+      const next =
+        kind === "relayCode"
+          ? await api.regenerateWebAccessPairingCode()
+          : await api.revokeWebAccessRelayClients();
+      if (mounted.current) {
+        setStatus(next);
+        setNotice(
+          t(
+            kind === "relayCode"
+              ? "settings.webAccess.pairingRegenerated"
+              : "settings.webAccess.clientsRevoked",
+          ),
+        );
+      }
+    } catch {
+      if (mounted.current) setError(t("settings.webAccess.relayActionFailed"));
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  };
+
   const running = status?.running === true;
   const statusError = Boolean(status?.error);
   const statusText =
@@ -142,6 +206,44 @@ export function WebAccessSettingsSection({
         : running
           ? t("settings.webAccess.running", { url: status?.url ?? "" })
           : t("settings.webAccess.stopped");
+
+  const relay = status?.relay;
+  const relayState = relay?.state ?? "disabled";
+  const relayStatusError = Boolean(relay?.error);
+  const relayText =
+    loadingStatus && !status
+      ? t("common.loading")
+      : relay?.error
+        ? t("settings.webAccess.relayError", { error: relay.error })
+        : relayState === "connected"
+          ? t("settings.webAccess.relayConnected")
+          : relayState === "connecting"
+            ? t("settings.webAccess.relayConnecting")
+            : relayState === "disabled"
+              ? t("settings.webAccess.relayDisabled")
+              : t("settings.webAccess.relayDisconnected");
+
+  const pairingCode = relay?.pairingCode ?? null;
+  const pairingExpiresAt = relay?.pairingExpiresAt ?? null;
+  const pairingExpired = Boolean(
+    pairingCode && pairingExpiresAt && Date.now() >= pairingExpiresAt,
+  );
+  const pairingText = pairingCode
+    ? formatPairingCode(pairingCode)
+    : t("settings.webAccess.pairingCodeNone");
+  const pairingExpiryText =
+    pairingCode && pairingExpiresAt
+      ? pairingExpired
+        ? t("settings.webAccess.pairingCodeExpired")
+        : t("settings.webAccess.pairingCodeExpires", {
+            time: new Date(pairingExpiresAt).toLocaleTimeString(
+              i18n.language || undefined,
+              { hour: "2-digit", minute: "2-digit" },
+            ),
+          })
+      : null;
+  const relayControlsDisabled =
+    busy !== null || !saved.enabled || !(saved.relayUrl ?? "");
 
   return (
     <SettingsCard
@@ -194,6 +296,96 @@ export function WebAccessSettingsSection({
           disabled={busy !== null}
           onChange={() => void persist({ ...saved, lan: !saved.lan })}
         />
+      </SettingsRow>
+      <SettingsRow
+        title={t("settings.webAccess.relayUrl")}
+        description={t("settings.webAccess.relayUrlDesc")}
+      >
+        <Input
+          className="settings-web-access-relay-url"
+          type="text"
+          inputMode="url"
+          aria-label={t("settings.webAccess.relayUrl")}
+          placeholder={t("settings.webAccess.relayUrlPlaceholder")}
+          value={relayDraft}
+          disabled={busy !== null}
+          onChange={(event) => setRelayDraft(event.target.value)}
+          onBlur={commitRelayUrl}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitRelayUrl();
+            } else if (event.key === "Escape") {
+              setRelayDraft(saved.relayUrl ?? "");
+              setError(null);
+            }
+          }}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title={t("settings.webAccess.relayStatus")}
+        description={t("settings.webAccess.relayUrlDesc")}
+        detail={
+          <div
+            className="settings-web-access-status"
+            role={relayStatusError ? "alert" : "status"}
+          >
+            <span
+              className={
+                relayStatusError ? "settings-web-access-error" : undefined
+              }
+            >
+              {relayText}
+            </span>
+          </div>
+        }
+      >
+        <span />
+      </SettingsRow>
+      <SettingsRow
+        title={t("settings.webAccess.pairingCode")}
+        description={t("settings.webAccess.pairingCodeDesc")}
+        detail={
+          <div className="settings-web-access-status" role="status">
+            <span className="settings-web-access-pairing-code">
+              {pairingText}
+            </span>
+            {pairingExpiryText ? (
+              <span
+                className={
+                  pairingExpired ? "settings-web-access-error" : "settings-web-access-urls"
+                }
+              >
+                {pairingExpiryText}
+              </span>
+            ) : null}
+          </div>
+        }
+      >
+        <div className="settings-web-access-actions">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={relayControlsDisabled}
+            onClick={() => void updatePairing("relayCode")}
+          >
+            {busy === "relayCode"
+              ? t("settings.webAccess.regeneratingPairingCode")
+              : t("settings.webAccess.regeneratePairingCode")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={relayControlsDisabled}
+            onClick={() => void updatePairing("relayRevoke")}
+          >
+            {busy === "relayRevoke"
+              ? t("settings.webAccess.revokingClients")
+              : t("settings.webAccess.revokeAllClients")}
+          </Button>
+        </div>
       </SettingsRow>
       <SettingsRow
         title={t("settings.webAccess.status")}

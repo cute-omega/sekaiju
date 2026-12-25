@@ -669,6 +669,19 @@
   text-align: right;
 }
 
+.settings-web-access-relay-url {
+  width: 100%;
+  min-width: 160px;
+}
+
+.settings-web-access-pairing-code {
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-tight);
+}
+
 .settings-web-access-status {
   display: flex;
   flex-direction: column;

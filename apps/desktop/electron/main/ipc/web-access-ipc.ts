@@ -26,4 +26,10 @@ export function registerWebAccessIpc({
     writeClipboard(link);
     return { ok: true };
   });
+  handle(IPC.invoke.webAccessRelayRegenerateCode, async () =>
+    webAccess.regeneratePairingCode(),
+  );
+  handle(IPC.invoke.webAccessRelayRevokeClients, async () =>
+    webAccess.revokeRelayClients(),
+  );
 }

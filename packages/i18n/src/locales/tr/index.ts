@@ -844,6 +844,33 @@ export const tr = {
       saveError: "Web erişimi ayarları kaydedilemedi.",
       tokenHint:
         "Erişim belirteci PI-Desktop veri klasöründeki web-access.json dosyasında saklanır ve günlüklere asla yazılmaz.",
+      relayUrl: "Relay URL'si",
+      relayUrlDesc:
+        "Cloudflare Worker relay adresi (https://…). Ağlar arası relay erişimini kapatmak için boş bırakın.",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "https:// veya wss:// relay adresi girin. Düz http/ws yalnızca localhost için kabul edilir.",
+      relayStatus: "Relay durumu",
+      relayDisabled: "Relay kapalı",
+      relayConnecting: "Relaya bağlanılıyor…",
+      relayConnected: "Relaya bağlanıldı",
+      relayDisconnected: "Relay bağlantısı kesildi",
+      relayError: "Relay hatası: {{error}}",
+      pairingCode: "Eşleştirme kodu",
+      pairingCodeDesc:
+        "Bir tarayıcıyı eşleştirmek için bu tek kullanımlık kodu relay sayfasına girin. 10 dakika sonra sona erer.",
+      pairingCodeNone: "Henüz eşleştirme kodu yok",
+      pairingCodeExpires: "{{time}} tarihinde sona erer",
+      pairingCodeExpired: "Süresi doldu",
+      regeneratePairingCode: "Kodu yenile",
+      regeneratingPairingCode: "Yenileniyor…",
+      revokeAllClients: "Tüm istemcileri iptal et",
+      revokingClients: "İptal ediliyor…",
+      pairingRegenerated:
+        "Eşleştirme kodu yenilendi. Eski kodlar artık çalışmaz.",
+      clientsRevoked:
+        "Tüm relay istemcileri iptal edildi ve yeni bir eşleştirme kodu oluşturuldu.",
+      relayActionFailed: "Relay eşleştirmesi güncellenemedi.",
     },
     storage: {
       unavailableHint: "Depolama dizini şu anda kullanılamıyor. Başlatmadan önce sürücüyü yeniden bağlayın; uygulama boş veri oluşturmaz veya başka bir dizine geçmez.",

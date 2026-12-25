@@ -34,6 +34,47 @@ const STATIC_FILES: Record<string, StaticFile> = {
 
 export type WebAccessCall = (method: string, params?: unknown) => Promise<unknown>;
 
+export type WebAccessLog = (
+  level: "info" | "warn" | "error",
+  message: string,
+  data?: unknown,
+) => void;
+
+export type WebAccessRequestHeaders = Record<
+  string,
+  string | string[] | undefined
+>;
+
+/**
+ * Transport-agnostic request accepted by the shared state-tree handler.
+ * The Node HTTP listener and the relay host tunnel both build this shape so
+ * LAN and relay traffic run the exact same authentication and routes.
+ */
+export type WebAccessRequest = {
+  method: string;
+  /** Path plus query string, for example `/api/states?sessionId=s1`. */
+  url: string;
+  headers: WebAccessRequestHeaders;
+  /** Raw UTF-8 JSON body for POST requests. */
+  body?: string;
+  /** Streaming body exceeded the 64 KiB limit before being buffered. */
+  bodyTooLarge?: boolean;
+};
+
+export type WebAccessResponse = {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+};
+
+export type WebAccessRequestHandlerOptions = {
+  dataDir: string;
+  call: WebAccessCall;
+  staticDir?: string;
+  log?: WebAccessLog;
+  tokenStore?: WebAccessTokenStore;
+};
+
 export type WebAccessServerOptions = {
   dataDir: string;
   call: WebAccessCall;
@@ -44,7 +85,9 @@ export type WebAccessServerOptions = {
   /** TCP port; defaults to 8378. Tests may pass 0 for an ephemeral port. */
   port?: number;
   /** Receives lifecycle messages; never receives the access token. */
-  log?: (level: "info" | "warn", message: string, data?: unknown) => void;
+  log?: WebAccessLog;
+  /** Shared handler, e.g. owned by the web access manager for relay reuse. */
+  handler?: WebAccessRequestHandler;
 };
 
 /**
@@ -78,17 +121,28 @@ class WebAccessHttpError extends Error {
   }
 }
 
-function headerValue(
-  request: IncomingMessage,
-  name: string,
-): string | null {
-  const value = request.headers[name];
-  const text = Array.isArray(value) ? value[0] : value;
-  return typeof text === "string" && text.trim() ? text.trim() : null;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function readCookie(request: IncomingMessage, name: string): string | null {
-  const header = headerValue(request, "cookie");
+function headerValue(
+  headers: WebAccessRequestHeaders,
+  name: string,
+): string | null {
+  const lowered = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== lowered) continue;
+    const text = Array.isArray(value) ? value[0] : value;
+    return typeof text === "string" && text.trim() ? text.trim() : null;
+  }
+  return null;
+}
+
+function readCookie(
+  headers: WebAccessRequestHeaders,
+  name: string,
+): string | null {
+  const header = headerValue(headers, "cookie");
   if (!header) return null;
   for (const part of header.split(";")) {
     const separator = part.indexOf("=");
@@ -102,10 +156,6 @@ function readCookie(request: IncomingMessage, name: string): string | null {
     }
   }
   return null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function webAccessErrorInfo(error: unknown): {
@@ -199,30 +249,474 @@ function optionalBoolean(value: unknown, field: string): boolean {
 }
 
 /**
- * Small authenticated HTTP server for the state tree (Stage 8a).
+ * Shared state-tree HTTP handler used by both the LAN listener and the relay
+ * host tunnel. Keeping one handler guarantees the relay cannot bypass token
+ * verification, body limits, content-type checks, or conflict handling.
+ */
+export class WebAccessRequestHandler {
+  private readonly call: WebAccessCall;
+  private readonly staticDir: string | null;
+  private readonly log?: WebAccessLog;
+  private readonly tokenStore: WebAccessTokenStore;
+
+  constructor(options: WebAccessRequestHandlerOptions) {
+    this.call = options.call;
+    this.staticDir = options.staticDir ?? resolveWebAccessStaticDir();
+    this.log = options.log;
+    this.tokenStore =
+      options.tokenStore ?? new WebAccessTokenStore(options.dataDir);
+  }
+
+  getToken(): string | null {
+    return this.tokenStore.getToken();
+  }
+
+  async ensureToken(): Promise<string> {
+    return this.tokenStore.loadOrCreate();
+  }
+
+  async rotateToken(): Promise<void> {
+    await this.tokenStore.rotate();
+    this.log?.("info", "Web access token regenerated");
+  }
+
+  /** Validate the bundled client and load/create the token before listening. */
+  async prepare(): Promise<void> {
+    if (
+      !this.staticDir ||
+      !existsSync(join(this.staticDir, "index.html"))
+    ) {
+      throw new Error("Web access client files are not available");
+    }
+    await this.ensureToken();
+  }
+
+  private baseHeaders(): Record<string, string> {
+    return {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    };
+  }
+
+  private json(
+    status: number,
+    payload: unknown,
+    extraHeaders: Record<string, string> = {},
+  ): WebAccessResponse {
+    return {
+      status,
+      headers: {
+        ...this.baseHeaders(),
+        "Content-Type": "application/json; charset=utf-8",
+        ...extraHeaders,
+      },
+      body: JSON.stringify(payload),
+    };
+  }
+
+  private errorResponse(
+    status: number,
+    code: string,
+    error: string,
+    extraHeaders: Record<string, string> = {},
+  ): WebAccessResponse {
+    return this.json(status, { error, code }, extraHeaders);
+  }
+
+  private unauthorized(): WebAccessResponse {
+    return this.errorResponse(401, "UNAUTHORIZED", "unauthorized");
+  }
+
+  private methodNotAllowed(allowed: string): WebAccessResponse {
+    return this.errorResponse(
+      405,
+      "METHOD_NOT_ALLOWED",
+      "method not allowed",
+      { Allow: allowed },
+    );
+  }
+
+  private tokenMatches(provided: string): boolean {
+    const expected = this.tokenStore.getToken();
+    if (!expected || !provided) return false;
+    return webAccessTokensEqual(provided, expected);
+  }
+
+  /** Page and static assets authenticate by `?t=` first, then cookie. */
+  private authorizePage(
+    request: WebAccessRequest,
+    url: URL,
+  ): { ok: boolean; fromQuery: boolean } {
+    const query = url.searchParams.get("t");
+    if (url.searchParams.has("t")) {
+      return { ok: this.tokenMatches(query ?? ""), fromQuery: true };
+    }
+    const cookie = readCookie(request.headers, WEB_ACCESS_COOKIE_NAME);
+    return {
+      ok: cookie !== null && this.tokenMatches(cookie),
+      fromQuery: false,
+    };
+  }
+
+  /** API calls authenticate by bearer header, then `?t=`, then cookie. */
+  private authorizeApi(request: WebAccessRequest, url: URL): boolean {
+    const authorization = headerValue(request.headers, "authorization");
+    if (authorization !== null) {
+      const match = /^Bearer\s+(.+)$/i.exec(authorization);
+      return match ? this.tokenMatches(match[1].trim()) : false;
+    }
+    if (url.searchParams.has("t")) {
+      return this.tokenMatches(url.searchParams.get("t") ?? "");
+    }
+    const cookie = readCookie(request.headers, WEB_ACCESS_COOKIE_NAME);
+    return cookie !== null && this.tokenMatches(cookie);
+  }
+
+  async handle(request: WebAccessRequest): Promise<WebAccessResponse> {
+    try {
+      return await this.route(request);
+    } catch (error) {
+      if (error instanceof WebAccessHttpError) {
+        return this.errorResponse(error.status, error.code, error.message);
+      }
+      const info = webAccessErrorInfo(error);
+      if (info.code === "INTERNAL") {
+        this.log?.("warn", "Web access request failed", info.message);
+      }
+      return this.json(statusForCode(info.code), {
+        error: info.message,
+        code: info.code,
+        ...(info.conflict !== undefined ? { conflict: info.conflict } : {}),
+      });
+    }
+  }
+
+  private async route(request: WebAccessRequest): Promise<WebAccessResponse> {
+    let url: URL;
+    try {
+      url = new URL(request.url, "http://127.0.0.1");
+    } catch {
+      return this.errorResponse(400, "INVALID_PARAMS", "invalid request URL");
+    }
+    const method = request.method.toUpperCase();
+    const pathname = url.pathname;
+
+    const staticFile = STATIC_FILES[pathname];
+    if (staticFile) {
+      if (method !== "GET") return this.methodNotAllowed("GET");
+      const authorization = this.authorizePage(request, url);
+      if (!authorization.ok) return this.unauthorized();
+      return this.serveStatic(
+        staticFile,
+        authorization.fromQuery
+          ? {
+              "Set-Cookie": `${WEB_ACCESS_COOKIE_NAME}=${encodeURIComponent(
+                this.tokenStore.getToken() ?? "",
+              )}; Path=/; HttpOnly; SameSite=Strict`,
+            }
+          : {},
+      );
+    }
+
+    if (pathname === "/api" || pathname.startsWith("/api/")) {
+      if (!this.authorizeApi(request, url)) return this.unauthorized();
+      return this.handleApi(request, url, method);
+    }
+
+    return this.errorResponse(404, "NOT_FOUND", "not found");
+  }
+
+  private async serveStatic(
+    file: StaticFile,
+    extraHeaders: Record<string, string>,
+  ): Promise<WebAccessResponse> {
+    if (!this.staticDir) {
+      return this.errorResponse(404, "NOT_FOUND", "not found");
+    }
+    let body: string;
+    try {
+      body = await readFile(join(this.staticDir, file.fileName), "utf8");
+    } catch {
+      return this.errorResponse(404, "NOT_FOUND", "not found");
+    }
+    const headers: Record<string, string> = {
+      ...this.baseHeaders(),
+      "Content-Type": file.contentType,
+      ...extraHeaders,
+    };
+    if (file.contentType.startsWith("text/html")) {
+      headers["Content-Security-Policy"] = WEB_ACCESS_CSP;
+      headers["X-Frame-Options"] = "DENY";
+    }
+    return { status: 200, headers, body };
+  }
+
+  private async handleApi(
+    request: WebAccessRequest,
+    url: URL,
+    method: string,
+  ): Promise<WebAccessResponse> {
+    const pathname = url.pathname;
+    if (pathname === "/api/sessions") {
+      if (method !== "GET") return this.methodNotAllowed("GET");
+      const result = await this.call("session.list", {});
+      const sessions = isRecord(result) && Array.isArray(result.sessions)
+        ? result.sessions
+        : [];
+      const safeSessions = sessions.flatMap((entry) => {
+        if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) {
+          return [];
+        }
+        return [
+          {
+            id: entry.id,
+            title: typeof entry.title === "string" ? entry.title : "",
+            projectPath:
+              typeof entry.projectPath === "string" ? entry.projectPath : null,
+          },
+        ];
+      });
+      return this.json(200, { sessions: safeSessions });
+    }
+
+    if (pathname === "/api/states") {
+      if (method !== "GET") return this.methodNotAllowed("GET");
+      const sessionId = requireId(
+        url.searchParams.get("sessionId"),
+        "sessionId",
+      );
+      const result = await this.call("session.states.list", { sessionId });
+      return this.json(200, result);
+    }
+
+    if (pathname === "/api/states/preview") {
+      if (method !== "GET") return this.methodNotAllowed("GET");
+      const sessionId = requireId(
+        url.searchParams.get("sessionId"),
+        "sessionId",
+      );
+      const stateId = requireId(
+        url.searchParams.get("stateId"),
+        "stateId",
+      );
+      const result = await this.call("session.states.preview", {
+        sessionId,
+        stateId,
+      });
+      return this.json(200, result);
+    }
+
+    if (pathname === "/api/states/switch") {
+      if (method !== "POST") return this.methodNotAllowed("POST");
+      const body = await this.readJsonBody(request);
+      const sessionId = requireId(body.sessionId, "sessionId");
+      const stateId = requireId(body.stateId, "stateId");
+      const confirm = optionalBoolean(body.confirm, "confirm");
+      let expectedCurrentStateId: string | null = null;
+      if (body.expectedCurrentStateId !== undefined) {
+        expectedCurrentStateId = normalizeStateTreeSessionId(
+          body.expectedCurrentStateId,
+        );
+        if (!expectedCurrentStateId) {
+          throw new WebAccessHttpError(
+            400,
+            "INVALID_PARAMS",
+            "expectedCurrentStateId is invalid",
+          );
+        }
+      } else {
+        const list = await this.call("session.states.list", { sessionId });
+        expectedCurrentStateId =
+          isRecord(list)
+            ? normalizeStateTreeSessionId(list.currentStateId)
+            : null;
+        if (!expectedCurrentStateId) {
+          throw new WebAccessHttpError(
+            400,
+            "INVALID_PARAMS",
+            "session has no current state",
+          );
+        }
+      }
+      const result = await this.call("session.states.switch", {
+        sessionId,
+        stateId,
+        expectedCurrentStateId,
+        confirmResourceRestore: confirm,
+      });
+      return this.json(200, result);
+    }
+
+    if (pathname === "/api/states/fork") {
+      if (method !== "POST") return this.methodNotAllowed("POST");
+      const body = await this.readJsonBody(request);
+      const sessionId = requireId(body.sessionId, "sessionId");
+      const stateId = requireId(body.stateId, "stateId");
+      const confirm = optionalBoolean(body.confirm, "confirm");
+      let title: string | null = null;
+      if (body.title !== undefined) {
+        if (typeof body.title !== "string") {
+          throw new WebAccessHttpError(
+            400,
+            "INVALID_PARAMS",
+            "title must be a string",
+          );
+        }
+        const trimmed = body.title.trim();
+        if (!trimmed || [...trimmed].length > MAX_TITLE_CHARS) {
+          throw new WebAccessHttpError(
+            400,
+            "INVALID_PARAMS",
+            `title must be between 1 and ${MAX_TITLE_CHARS} characters`,
+          );
+        }
+        title = trimmed;
+      }
+      const result = await this.call("session.states.fork", {
+        sessionId,
+        stateId,
+        confirmResourceRestore: confirm,
+      });
+      if (title && isRecord(result)) {
+        const forkedSessionId = normalizeStateTreeSessionId(result.sessionId);
+        if (forkedSessionId) {
+          await this.call("session.rename", {
+            id: forkedSessionId,
+            title,
+          });
+        }
+      }
+      return this.json(200, result);
+    }
+
+    return this.errorResponse(404, "NOT_FOUND", "not found");
+  }
+
+  private async readJsonBody(
+    request: WebAccessRequest,
+  ): Promise<Record<string, unknown>> {
+    const contentType = headerValue(request.headers, "content-type") ?? "";
+    const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (mediaType !== "application/json") {
+      throw new WebAccessHttpError(
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "Content-Type must be application/json",
+      );
+    }
+    if (request.bodyTooLarge) {
+      throw new WebAccessHttpError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        "request body exceeds 64 KiB",
+      );
+    }
+    const lengthHeader = headerValue(request.headers, "content-length");
+    if (lengthHeader !== null) {
+      const length = Number(lengthHeader);
+      if (Number.isFinite(length) && length > MAX_WEB_ACCESS_BODY_BYTES) {
+        throw new WebAccessHttpError(
+          413,
+          "PAYLOAD_TOO_LARGE",
+          "request body exceeds 64 KiB",
+        );
+      }
+    }
+    const raw = (request.body ?? "").trim();
+    if (Buffer.byteLength(raw, "utf8") > MAX_WEB_ACCESS_BODY_BYTES) {
+      throw new WebAccessHttpError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        "request body exceeds 64 KiB",
+      );
+    }
+    if (!raw) {
+      throw new WebAccessHttpError(
+        400,
+        "INVALID_PARAMS",
+        "request body is required",
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new WebAccessHttpError(
+        400,
+        "INVALID_PARAMS",
+        "request body must be valid JSON",
+      );
+    }
+    if (!isRecord(parsed)) {
+      throw new WebAccessHttpError(
+        400,
+        "INVALID_PARAMS",
+        "request body must be a JSON object",
+      );
+    }
+    return parsed;
+  }
+}
+
+function readNodeRequestBody(
+  request: IncomingMessage,
+  maxBytes: number,
+): Promise<{ body?: string; bodyTooLarge: boolean }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    request.on("data", (chunk: Buffer | string) => {
+      if (tooLarge) return;
+      const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      size += buffer.byteLength;
+      if (size > maxBytes) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(buffer);
+    });
+    request.on("end", () => {
+      resolve(
+        tooLarge
+          ? { bodyTooLarge: true }
+          : { body: Buffer.concat(chunks).toString("utf8"), bodyTooLarge: false },
+      );
+    });
+    request.on("error", reject);
+  });
+}
+
+/**
+ * Node HTTP listener for the state tree (Stage 8a).
  *
- * It exposes the existing host-core RPC surface without changing its contract:
- * sessions, state list/preview, guarded switch, and fork. Every page/API
- * request requires the persisted bearer token; unauthorized responses are a
- * uniform 401 with no detail.
+ * All request handling is delegated to {@link WebAccessRequestHandler} so the
+ * relay host tunnel and this listener enforce identical checks.
  */
 export class WebAccessServer {
-  private readonly call: WebAccessCall;
+  private readonly handler: WebAccessRequestHandler;
   private readonly staticDir: string | null;
   private readonly host: string;
   private readonly port: number;
-  private readonly log?: WebAccessServerOptions["log"];
-  private readonly tokenStore: WebAccessTokenStore;
+  private readonly log?: WebAccessLog;
   private server: Server | null = null;
   private boundPort = 0;
 
   constructor(options: WebAccessServerOptions) {
-    this.call = options.call;
+    this.handler =
+      options.handler ??
+      new WebAccessRequestHandler({
+        dataDir: options.dataDir,
+        call: options.call,
+        staticDir: options.staticDir,
+        log: options.log,
+      });
     this.staticDir = options.staticDir ?? resolveWebAccessStaticDir();
     this.host = options.host ?? WEB_ACCESS_DEFAULT_HOST;
     this.port = options.port ?? DEFAULT_WEB_ACCESS_PORT;
     this.log = options.log;
-    this.tokenStore = new WebAccessTokenStore(options.dataDir);
   }
 
   isRunning(): boolean {
@@ -234,7 +728,11 @@ export class WebAccessServer {
   }
 
   getToken(): string | null {
-    return this.tokenStore.getToken();
+    return this.handler.getToken();
+  }
+
+  getHandler(): WebAccessRequestHandler {
+    return this.handler;
   }
 
   async start(): Promise<void> {
@@ -245,9 +743,9 @@ export class WebAccessServer {
     ) {
       throw new Error("Web access client files are not available");
     }
-    await this.tokenStore.loadOrCreate();
+    await this.handler.ensureToken();
     const server = createServer((request, response) => {
-      void this.handle(request, response);
+      void this.handleNodeRequest(request, response);
     });
     server.on("clientError", (_error, socket) => {
       if (socket.writable) {
@@ -319,445 +817,70 @@ export class WebAccessServer {
   }
 
   async rotateToken(): Promise<void> {
-    await this.tokenStore.rotate();
-    this.log?.("info", "Web access token regenerated");
+    await this.handler.rotateToken();
   }
 
-  private tokenMatches(provided: string): boolean {
-    const expected = this.tokenStore.getToken();
-    if (!expected || !provided) return false;
-    return webAccessTokensEqual(provided, expected);
-  }
-
-  /** Page and static assets authenticate by `?t=` first, then cookie. */
-  private authorizePage(
-    request: IncomingMessage,
-    url: URL,
-  ): { ok: boolean; fromQuery: boolean } {
-    const query = url.searchParams.get("t");
-    if (url.searchParams.has("t")) {
-      return { ok: this.tokenMatches(query ?? ""), fromQuery: true };
-    }
-    const cookie = readCookie(request, WEB_ACCESS_COOKIE_NAME);
-    return {
-      ok: cookie !== null && this.tokenMatches(cookie),
-      fromQuery: false,
-    };
-  }
-
-  /** API calls authenticate by bearer header, then `?t=`, then cookie. */
-  private authorizeApi(request: IncomingMessage, url: URL): boolean {
-    const authorization = headerValue(request, "authorization");
-    if (authorization !== null) {
-      const match = /^Bearer\s+(.+)$/i.exec(authorization);
-      return match ? this.tokenMatches(match[1].trim()) : false;
-    }
-    if (url.searchParams.has("t")) {
-      return this.tokenMatches(url.searchParams.get("t") ?? "");
-    }
-    const cookie = readCookie(request, WEB_ACCESS_COOKIE_NAME);
-    return cookie !== null && this.tokenMatches(cookie);
-  }
-
-  private baseHeaders(): Record<string, string> {
-    return {
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
-    };
-  }
-
-  private sendJson(
-    response: ServerResponse,
-    status: number,
-    payload: unknown,
-    extraHeaders: Record<string, string> = {},
-  ): void {
-    if (response.headersSent) {
-      response.end();
-      return;
-    }
-    const body = JSON.stringify(payload);
-    response.writeHead(status, {
-      ...this.baseHeaders(),
-      "Content-Type": "application/json; charset=utf-8",
-      "Content-Length": String(Buffer.byteLength(body)),
-      ...extraHeaders,
-    });
-    response.end(body);
-  }
-
-  private sendError(
-    response: ServerResponse,
-    status: number,
-    code: string,
-    error: string,
-    extraHeaders: Record<string, string> = {},
-  ): void {
-    this.sendJson(response, status, { error, code }, extraHeaders);
-  }
-
-  private sendUnauthorized(response: ServerResponse): void {
-    this.sendError(response, 401, "UNAUTHORIZED", "unauthorized");
-  }
-
-  private sendMethodNotAllowed(
-    response: ServerResponse,
-    allowed: string,
-  ): void {
-    this.sendError(
-      response,
-      405,
-      "METHOD_NOT_ALLOWED",
-      "method not allowed",
-      { Allow: allowed },
-    );
-  }
-
-  private async handle(
+  private async handleNodeRequest(
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
     try {
-      await this.route(request, response);
+      const method = request.method ?? "GET";
+      const url = request.url ?? "/";
+      const headers = request.headers;
+      let body: string | undefined;
+      let bodyTooLarge = false;
+      const declaredLength = Number(
+        typeof headers["content-length"] === "string"
+          ? headers["content-length"]
+          : NaN,
+      );
+      if (
+        method === "POST" &&
+        Number.isFinite(declaredLength) &&
+        declaredLength > MAX_WEB_ACCESS_BODY_BYTES
+      ) {
+        bodyTooLarge = true;
+        request.resume();
+      } else if (method !== "GET" && method !== "HEAD") {
+        const buffered = await readNodeRequestBody(
+          request,
+          MAX_WEB_ACCESS_BODY_BYTES,
+        );
+        body = buffered.body;
+        bodyTooLarge = buffered.bodyTooLarge;
+      }
+      const handled = await this.handler.handle({
+        method,
+        url,
+        headers,
+        body,
+        bodyTooLarge,
+      });
+      const payload = Buffer.from(handled.body, "utf8");
+      response.writeHead(handled.status, {
+        ...handled.headers,
+        "Content-Length": String(payload.byteLength),
+      });
+      response.end(payload);
     } catch (error) {
       if (response.headersSent) {
         response.end();
         return;
       }
-      if (error instanceof WebAccessHttpError) {
-        this.sendError(response, error.status, error.code, error.message);
-        return;
-      }
-      const info = webAccessErrorInfo(error);
-      if (info.code === "INTERNAL") {
-        this.log?.("warn", "Web access request failed", info.message);
-      }
-      this.sendJson(response, statusForCode(info.code), {
-        error: info.message,
-        code: info.code,
-        ...(info.conflict !== undefined ? { conflict: info.conflict } : {}),
+      const message = error instanceof Error ? error.message : String(error);
+      this.log?.("warn", "Web access request failed", message);
+      const payload = JSON.stringify({
+        error: "request failed",
+        code: "INTERNAL",
       });
-    }
-  }
-
-  private async route(
-    request: IncomingMessage,
-    response: ServerResponse,
-  ): Promise<void> {
-    let url: URL;
-    try {
-      url = new URL(request.url ?? "/", "http://127.0.0.1");
-    } catch {
-      this.sendError(response, 400, "INVALID_PARAMS", "invalid request URL");
-      return;
-    }
-    const method = request.method ?? "GET";
-    const pathname = url.pathname;
-
-    const staticFile = STATIC_FILES[pathname];
-    if (staticFile) {
-      if (method !== "GET") {
-        this.sendMethodNotAllowed(response, "GET");
-        return;
-      }
-      const authorization = this.authorizePage(request, url);
-      if (!authorization.ok) {
-        this.sendUnauthorized(response);
-        return;
-      }
-      await this.serveStatic(
-        response,
-        staticFile,
-        authorization.fromQuery
-          ? {
-              "Set-Cookie": `${WEB_ACCESS_COOKIE_NAME}=${encodeURIComponent(
-                this.tokenStore.getToken() ?? "",
-              )}; Path=/; HttpOnly; SameSite=Strict`,
-            }
-          : {},
-      );
-      return;
-    }
-
-    if (pathname === "/api" || pathname.startsWith("/api/")) {
-      if (!this.authorizeApi(request, url)) {
-        this.sendUnauthorized(response);
-        return;
-      }
-      await this.handleApi(request, response, url, method);
-      return;
-    }
-
-    this.sendError(response, 404, "NOT_FOUND", "not found");
-  }
-
-  private async serveStatic(
-    response: ServerResponse,
-    file: StaticFile,
-    extraHeaders: Record<string, string>,
-  ): Promise<void> {
-    if (!this.staticDir) {
-      this.sendError(response, 404, "NOT_FOUND", "not found");
-      return;
-    }
-    let body: Buffer;
-    try {
-      body = await readFile(join(this.staticDir, file.fileName));
-    } catch {
-      this.sendError(response, 404, "NOT_FOUND", "not found");
-      return;
-    }
-    const headers: Record<string, string | number> = {
-      ...this.baseHeaders(),
-      "Content-Type": file.contentType,
-      "Content-Length": body.byteLength,
-      ...extraHeaders,
-    };
-    if (file.contentType.startsWith("text/html")) {
-      headers["Content-Security-Policy"] = WEB_ACCESS_CSP;
-      headers["X-Frame-Options"] = "DENY";
-    }
-    response.writeHead(200, headers);
-    response.end(body);
-  }
-
-  private async handleApi(
-    request: IncomingMessage,
-    response: ServerResponse,
-    url: URL,
-    method: string,
-  ): Promise<void> {
-    const pathname = url.pathname;
-    if (pathname === "/api/sessions") {
-      if (method !== "GET") {
-        this.sendMethodNotAllowed(response, "GET");
-        return;
-      }
-      const result = await this.call("session.list", {});
-      const sessions = isRecord(result) && Array.isArray(result.sessions)
-        ? result.sessions
-        : [];
-      const safeSessions = sessions.flatMap((entry) => {
-        if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) {
-          return [];
-        }
-        return [
-          {
-            id: entry.id,
-            title: typeof entry.title === "string" ? entry.title : "",
-            projectPath:
-              typeof entry.projectPath === "string" ? entry.projectPath : null,
-          },
-        ];
+      response.writeHead(500, {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": String(Buffer.byteLength(payload)),
       });
-      this.sendJson(response, 200, { sessions: safeSessions });
-      return;
+      response.end(payload);
     }
-
-    if (pathname === "/api/states") {
-      if (method !== "GET") {
-        this.sendMethodNotAllowed(response, "GET");
-        return;
-      }
-      const sessionId = requireId(
-        url.searchParams.get("sessionId"),
-        "sessionId",
-      );
-      const result = await this.call("session.states.list", { sessionId });
-      this.sendJson(response, 200, result);
-      return;
-    }
-
-    if (pathname === "/api/states/preview") {
-      if (method !== "GET") {
-        this.sendMethodNotAllowed(response, "GET");
-        return;
-      }
-      const sessionId = requireId(
-        url.searchParams.get("sessionId"),
-        "sessionId",
-      );
-      const stateId = requireId(
-        url.searchParams.get("stateId"),
-        "stateId",
-      );
-      const result = await this.call("session.states.preview", {
-        sessionId,
-        stateId,
-      });
-      this.sendJson(response, 200, result);
-      return;
-    }
-
-    if (pathname === "/api/states/switch") {
-      if (method !== "POST") {
-        this.sendMethodNotAllowed(response, "POST");
-        return;
-      }
-      const body = await this.readJsonBody(request);
-      const sessionId = requireId(body.sessionId, "sessionId");
-      const stateId = requireId(body.stateId, "stateId");
-      const confirm = optionalBoolean(body.confirm, "confirm");
-      let expectedCurrentStateId: string | null = null;
-      if (body.expectedCurrentStateId !== undefined) {
-        expectedCurrentStateId = normalizeStateTreeSessionId(
-          body.expectedCurrentStateId,
-        );
-        if (!expectedCurrentStateId) {
-          throw new WebAccessHttpError(
-            400,
-            "INVALID_PARAMS",
-            "expectedCurrentStateId is invalid",
-          );
-        }
-      } else {
-        const list = await this.call("session.states.list", { sessionId });
-        expectedCurrentStateId =
-          isRecord(list)
-            ? normalizeStateTreeSessionId(list.currentStateId)
-            : null;
-        if (!expectedCurrentStateId) {
-          throw new WebAccessHttpError(
-            400,
-            "INVALID_PARAMS",
-            "session has no current state",
-          );
-        }
-      }
-      const result = await this.call("session.states.switch", {
-        sessionId,
-        stateId,
-        expectedCurrentStateId,
-        confirmResourceRestore: confirm,
-      });
-      this.sendJson(response, 200, result);
-      return;
-    }
-
-    if (pathname === "/api/states/fork") {
-      if (method !== "POST") {
-        this.sendMethodNotAllowed(response, "POST");
-        return;
-      }
-      const body = await this.readJsonBody(request);
-      const sessionId = requireId(body.sessionId, "sessionId");
-      const stateId = requireId(body.stateId, "stateId");
-      const confirm = optionalBoolean(body.confirm, "confirm");
-      let title: string | null = null;
-      if (body.title !== undefined) {
-        if (typeof body.title !== "string") {
-          throw new WebAccessHttpError(
-            400,
-            "INVALID_PARAMS",
-            "title must be a string",
-          );
-        }
-        const trimmed = body.title.trim();
-        if (!trimmed || [...trimmed].length > MAX_TITLE_CHARS) {
-          throw new WebAccessHttpError(
-            400,
-            "INVALID_PARAMS",
-            `title must be between 1 and ${MAX_TITLE_CHARS} characters`,
-          );
-        }
-        title = trimmed;
-      }
-      const result = await this.call("session.states.fork", {
-        sessionId,
-        stateId,
-        confirmResourceRestore: confirm,
-      });
-      if (title && isRecord(result)) {
-        const forkedSessionId = normalizeStateTreeSessionId(result.sessionId);
-        if (forkedSessionId) {
-          await this.call("session.rename", {
-            id: forkedSessionId,
-            title,
-          });
-        }
-      }
-      this.sendJson(response, 200, result);
-      return;
-    }
-
-    this.sendError(response, 404, "NOT_FOUND", "not found");
-  }
-
-  private async readJsonBody(
-    request: IncomingMessage,
-  ): Promise<Record<string, unknown>> {
-    const contentType = headerValue(request, "content-type") ?? "";
-    const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-    if (mediaType !== "application/json") {
-      throw new WebAccessHttpError(
-        415,
-        "UNSUPPORTED_MEDIA_TYPE",
-        "Content-Type must be application/json",
-      );
-    }
-    const lengthHeader = headerValue(request, "content-length");
-    if (lengthHeader !== null) {
-      const length = Number(lengthHeader);
-      if (Number.isFinite(length) && length > MAX_WEB_ACCESS_BODY_BYTES) {
-        request.resume();
-        throw new WebAccessHttpError(
-          413,
-          "PAYLOAD_TOO_LARGE",
-          "request body exceeds 64 KiB",
-        );
-      }
-    }
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooLarge = false;
-    await new Promise<void>((resolve, reject) => {
-      request.on("data", (chunk: Buffer | string) => {
-        if (tooLarge) return;
-        const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-        size += buffer.byteLength;
-        if (size > MAX_WEB_ACCESS_BODY_BYTES) {
-          tooLarge = true;
-          chunks.length = 0;
-          return;
-        }
-        chunks.push(buffer);
-      });
-      request.on("end", () => resolve());
-      request.on("error", (error) => reject(error));
-    });
-    if (tooLarge) {
-      throw new WebAccessHttpError(
-        413,
-        "PAYLOAD_TOO_LARGE",
-        "request body exceeds 64 KiB",
-      );
-    }
-    const raw = Buffer.concat(chunks).toString("utf8").trim();
-    if (!raw) {
-      throw new WebAccessHttpError(
-        400,
-        "INVALID_PARAMS",
-        "request body is required",
-      );
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new WebAccessHttpError(
-        400,
-        "INVALID_PARAMS",
-        "request body must be valid JSON",
-      );
-    }
-    if (!isRecord(parsed)) {
-      throw new WebAccessHttpError(
-        400,
-        "INVALID_PARAMS",
-        "request body must be a JSON object",
-      );
-    }
-    return parsed;
   }
 }

@@ -838,6 +838,31 @@ export const zhTW = {
       saveError: "無法儲存網頁存取設定。",
       tokenHint:
         "存取權杖儲存在 PI-Desktop 資料目錄的 web-access.json 中，且絕不會寫入日誌。",
+      relayUrl: "中繼位址",
+      relayUrlDesc:
+        "Cloudflare Worker 中繼位址（https://…）。留空即關閉跨網中繼存取。",
+      relayUrlPlaceholder: "https://relay.example.workers.dev",
+      relayUrlInvalid:
+        "請輸入 https:// 或 wss:// 中繼位址；明文 http/ws 僅允許 localhost。",
+      relayStatus: "中繼狀態",
+      relayDisabled: "中繼已關閉",
+      relayConnecting: "正在連線中繼…",
+      relayConnected: "已連線中繼",
+      relayDisconnected: "中繼已中斷",
+      relayError: "中繼錯誤：{{error}}",
+      pairingCode: "配對碼",
+      pairingCodeDesc:
+        "在中繼頁面輸入此一次性配對碼以配對瀏覽器，10 分鐘後過期。",
+      pairingCodeNone: "尚未產生配對碼",
+      pairingCodeExpires: "有效期至 {{time}}",
+      pairingCodeExpired: "已過期",
+      regeneratePairingCode: "重新產生配對碼",
+      regeneratingPairingCode: "正在重新產生…",
+      revokeAllClients: "撤銷全部用戶端",
+      revokingClients: "正在撤銷…",
+      pairingRegenerated: "配對碼已重新產生，舊配對碼失效。",
+      clientsRevoked: "已撤銷全部中繼用戶端並產生新的配對碼。",
+      relayActionFailed: "無法更新中繼配對。",
     },
     storage: {
       unavailableHint: "儲存目錄暫時無法使用。請重新連接磁碟後啟動；應用程式不會建立空白資料或切換到其他目錄。",
