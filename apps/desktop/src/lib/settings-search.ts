@@ -89,6 +89,12 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.networkRelaxedModeStrictDesc",
       "settings.preventScreenSleep",
       "settings.preventScreenSleepDesc",
+      "settings.webAccess.title",
+      "settings.webAccess.enable",
+      "settings.webAccess.port",
+      "settings.webAccess.lan",
+      "settings.webAccess.status",
+      "settings.webAccess.rotate",
     ],
   },
   {

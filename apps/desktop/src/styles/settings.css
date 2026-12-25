@@ -664,6 +664,48 @@
   overflow-wrap: anywhere;
 }
 
+.settings-web-access-port {
+  width: 96px;
+  text-align: right;
+}
+
+.settings-web-access-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.settings-web-access-error {
+  color: var(--ds-error);
+}
+
+.settings-web-access-urls {
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+}
+
+.settings-web-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.settings-web-access-message {
+  margin: 12px 16px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+}
+
+.settings-web-access-message.error {
+  color: var(--ds-error);
+}
+
 .settings-storage-message {
   margin: 12px 16px;
   color: var(--ds-text-secondary);

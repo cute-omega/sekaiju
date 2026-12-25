@@ -807,6 +807,35 @@ export const de = {
     "dismiss": "Verwerfen"
   },
   "settings": {
+    webAccess: {
+      title: "Webzugriff",
+      description:
+        "Sitzungs-Zustandsbäume über einen Browser auf diesem Gerät oder im lokalen Netzwerk anzeigen und wechseln.",
+      enable: "Webzugriff aktivieren",
+      enableDesc:
+        "Startet den Zustandsbaum-Webserver, solange PI-Desktop läuft. Standardmäßig aus; beim Deaktivieren wird der Server sofort beendet.",
+      port: "Port",
+      portDesc: "TCP-Port des Webservers. Standard 8378.",
+      portInvalid: "Geben Sie einen Port zwischen 1 und 65535 ein.",
+      lan: "LAN-Geräte zulassen",
+      lanDesc:
+        "Auf allen Netzwerkschnittstellen lauschen, damit andere Geräte im LAN die Seite öffnen können. Unverschlüsseltes HTTP; nur in vertrauenswürdigen LANs oder hinter einem Tunnel aktivieren und das Zugriffstoken geheim halten.",
+      status: "Serverstatus",
+      running: "Läuft unter {{url}}",
+      stopped: "Gestoppt",
+      startError: "Webzugriff konnte nicht gestartet werden: {{error}}",
+      copyLink: "Zugriffslink kopieren",
+      copied: "Zugriffslink wurde in die Zwischenablage kopiert.",
+      copyFailed: "Der Zugriffslink konnte nicht kopiert werden.",
+      rotate: "Token neu erzeugen",
+      rotating: "Wird neu erzeugt…",
+      rotated:
+        "Zugriffstoken neu erzeugt. Ältere Links und Browsersitzungen funktionieren nicht mehr.",
+      rotateFailed: "Das Zugriffstoken konnte nicht neu erzeugt werden.",
+      saveError: "Webzugriffs-Einstellungen konnten nicht gespeichert werden.",
+      tokenHint:
+        "Das Zugriffstoken liegt in web-access.json im PI-Desktop-Datenordner und wird nie in Protokolle geschrieben.",
+    },
     storage: {
       unavailableHint: "Das Speicherverzeichnis ist derzeit nicht verfügbar. Verbinden Sie das Laufwerk vor dem Start erneut. Die App erstellt keine leeren Daten und wechselt nicht in ein anderes Verzeichnis.",
       browserSource: "Quelle der Browserdaten",

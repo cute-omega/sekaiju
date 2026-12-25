@@ -816,6 +816,35 @@ export const tr = {
     dismiss: "Kapat",
   },
   settings: {
+    webAccess: {
+      title: "Web erişimi",
+      description:
+        "Oturum durum ağaçlarını bu cihazdaki veya yerel ağınızdaki bir tarayıcıdan görüntüleyin ve geçiş yapın.",
+      enable: "Web erişimini etkinleştir",
+      enableDesc:
+        "PI-Desktop çalışırken durum ağacı web sunucusunu başlatır. Varsayılan olarak kapalıdır; devre dışı bırakıldığında sunucu durur.",
+      port: "Bağlantı noktası",
+      portDesc: "Web sunucusu için TCP bağlantı noktası. Varsayılan 8378.",
+      portInvalid: "1 ile 65535 arasında bir bağlantı noktası girin.",
+      lan: "LAN cihazlarına izin ver",
+      lanDesc:
+        "Yerel ağınızdaki diğer cihazların sayfayı açabilmesi için tüm ağ arayüzlerini dinleyin. Düz HTTP şifrelenmez; yalnızca güvenilir bir LAN'da veya tünel arkasında etkinleştirin ve erişim belirtecini gizli tutun.",
+      status: "Sunucu durumu",
+      running: "{{url}} adresinde çalışıyor",
+      stopped: "Durduruldu",
+      startError: "Web erişimi başlatılamadı: {{error}}",
+      copyLink: "Erişim bağlantısını kopyala",
+      copied: "Erişim bağlantısı panoya kopyalandı.",
+      copyFailed: "Erişim bağlantısı kopyalanamadı.",
+      rotate: "Belirteci yenile",
+      rotating: "Yenileniyor…",
+      rotated:
+        "Erişim belirteci yenilendi. Eski bağlantılar ve tarayıcı oturumları artık çalışmaz.",
+      rotateFailed: "Erişim belirteci yenilenemedi.",
+      saveError: "Web erişimi ayarları kaydedilemedi.",
+      tokenHint:
+        "Erişim belirteci PI-Desktop veri klasöründeki web-access.json dosyasında saklanır ve günlüklere asla yazılmaz.",
+    },
     storage: {
       unavailableHint: "Depolama dizini şu anda kullanılamıyor. Başlatmadan önce sürücüyü yeniden bağlayın; uygulama boş veri oluşturmaz veya başka bir dizine geçmez.",
       browserSource: "Tarayıcı verisi kaynağı",

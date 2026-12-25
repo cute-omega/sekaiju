@@ -816,6 +816,35 @@ export const ko = {
     dismiss: "닫기",
   },
   settings: {
+    webAccess: {
+      title: "웹 액세스",
+      description:
+        "이 기기 또는 로컬 네트워크의 브라우저에서 세션 상태 트리를 보고 전환합니다.",
+      enable: "웹 액세스 사용",
+      enableDesc:
+        "PI-Desktop이 실행되는 동안 상태 트리 웹 서버를 시작합니다. 기본값은 꺼짐이며 비활성화하면 서버가 즉시 중지됩니다.",
+      port: "포트",
+      portDesc: "웹 서버의 TCP 포트입니다. 기본값 8378.",
+      portInvalid: "1에서 65535 사이의 포트를 입력하세요.",
+      lan: "LAN 장치 허용",
+      lanDesc:
+        "모든 네트워크 인터페이스에서 수신 대기하여 같은 LAN의 다른 장치가 페이지를 열 수 있게 합니다. 평문 HTTP는 암호화되지 않으므로 신뢰할 수 있는 LAN이나 터널 뒤에서만 활성화하고 액세스 토큰을 안전하게 보관하세요.",
+      status: "서버 상태",
+      running: "{{url}}에서 실행 중",
+      stopped: "중지됨",
+      startError: "웹 액세스를 시작할 수 없습니다: {{error}}",
+      copyLink: "액세스 링크 복사",
+      copied: "액세스 링크를 클립보드에 복사했습니다.",
+      copyFailed: "액세스 링크를 복사할 수 없습니다.",
+      rotate: "토큰 재생성",
+      rotating: "재생성 중…",
+      rotated:
+        "액세스 토큰을 재생성했습니다. 이전 링크와 브라우저 세션은 더 이상 작동하지 않습니다.",
+      rotateFailed: "액세스 토큰을 재생성할 수 없습니다.",
+      saveError: "웹 액세스 설정을 저장할 수 없습니다.",
+      tokenHint:
+        "액세스 토큰은 PI-Desktop 데이터 폴더의 web-access.json에 저장되며 로그에 기록되지 않습니다.",
+    },
     storage: {
       unavailableHint: "저장 폴더를 현재 사용할 수 없습니다. 드라이브를 다시 연결한 후 시작하세요. 앱은 빈 데이터를 생성하거나 다른 폴더로 전환하지 않습니다.",
       browserSource: "브라우저 데이터 원본",

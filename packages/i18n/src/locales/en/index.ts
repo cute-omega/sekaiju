@@ -819,6 +819,35 @@ export const en = {
     dismiss: "Dismiss",
   },
   settings: {
+    webAccess: {
+      title: "Web access",
+      description:
+        "Browse and switch session state trees from a browser on this device or your local network.",
+      enable: "Enable web access",
+      enableDesc:
+        "Start the state-tree web server while PI-Desktop is running. Off by default; the server stops when disabled.",
+      port: "Port",
+      portDesc: "TCP port for the web server. Default 8378.",
+      portInvalid: "Enter a port between 1 and 65535.",
+      lan: "Allow LAN devices",
+      lanDesc:
+        "Listen on all network interfaces so other devices on your LAN can open the page. Plain HTTP is unencrypted; only enable this on a trusted LAN or behind a tunnel, and keep the access token private.",
+      status: "Server status",
+      running: "Running at {{url}}",
+      stopped: "Stopped",
+      startError: "Could not start web access: {{error}}",
+      copyLink: "Copy access link",
+      copied: "Access link copied to the clipboard.",
+      copyFailed: "Could not copy the access link.",
+      rotate: "Regenerate token",
+      rotating: "Regenerating…",
+      rotated:
+        "Access token regenerated. Older links and browser sessions stop working.",
+      rotateFailed: "Could not regenerate the access token.",
+      saveError: "Could not save web access settings.",
+      tokenHint:
+        "The access token is stored in web-access.json in your PI-Desktop data folder and is never written to logs.",
+    },
     storage: {
       unavailableHint: "The storage directory is currently unavailable. Reconnect the drive before starting; the app will not create empty data or switch to another directory.",
       browserSource: "Browser data source",

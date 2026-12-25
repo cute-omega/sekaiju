@@ -807,6 +807,35 @@ export const es = {
     "dismiss": "Descartar"
   },
   "settings": {
+    webAccess: {
+      title: "Acceso web",
+      description:
+        "Consulta y cambia árboles de estado de sesión desde un navegador en este dispositivo o en tu red local.",
+      enable: "Activar acceso web",
+      enableDesc:
+        "Inicia el servidor web del árbol de estados mientras PI-Desktop está en ejecución. Desactivado por defecto; el servidor se detiene al desactivarlo.",
+      port: "Puerto",
+      portDesc: "Puerto TCP del servidor web. Por defecto 8378.",
+      portInvalid: "Introduce un puerto entre 1 y 65535.",
+      lan: "Permitir dispositivos de la LAN",
+      lanDesc:
+        "Escucha en todas las interfaces de red para que otros dispositivos de tu LAN puedan abrir la página. HTTP sin cifrar; actívalo solo en una LAN de confianza o tras un túnel y mantén el token en privado.",
+      status: "Estado del servidor",
+      running: "En ejecución en {{url}}",
+      stopped: "Detenido",
+      startError: "No se pudo iniciar el acceso web: {{error}}",
+      copyLink: "Copiar enlace de acceso",
+      copied: "Enlace de acceso copiado al portapapeles.",
+      copyFailed: "No se pudo copiar el enlace de acceso.",
+      rotate: "Regenerar token",
+      rotating: "Regenerando…",
+      rotated:
+        "Token de acceso regenerado. Los enlaces y sesiones de navegador anteriores dejan de funcionar.",
+      rotateFailed: "No se pudo regenerar el token de acceso.",
+      saveError: "No se pudo guardar la configuración de acceso web.",
+      tokenHint:
+        "El token de acceso se guarda en web-access.json en la carpeta de datos de PI-Desktop y nunca se escribe en los registros.",
+    },
     storage: {
       unavailableHint: "El directorio de almacenamiento no está disponible. Vuelve a conectar la unidad antes de iniciar; la aplicación no creará datos vacíos ni cambiará a otro directorio.",
       browserSource: "Origen de los datos del navegador",

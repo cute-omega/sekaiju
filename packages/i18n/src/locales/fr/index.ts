@@ -807,6 +807,35 @@ export const fr = {
     "dismiss": "Ignorer"
   },
   "settings": {
+    webAccess: {
+      title: "Accès web",
+      description:
+        "Parcourez et basculez les arborescences d’état des sessions depuis un navigateur sur cet appareil ou votre réseau local.",
+      enable: "Activer l’accès web",
+      enableDesc:
+        "Démarre le serveur web de l’arborescence d’état pendant l’exécution de PI-Desktop. Désactivé par défaut ; le serveur s’arrête dès la désactivation.",
+      port: "Port",
+      portDesc: "Port TCP du serveur web. Par défaut 8378.",
+      portInvalid: "Saisissez un port compris entre 1 et 65535.",
+      lan: "Autoriser les appareils du réseau local",
+      lanDesc:
+        "Écoute sur toutes les interfaces réseau afin que d’autres appareils de votre réseau local puissent ouvrir la page. HTTP non chiffré ; activez-le uniquement sur un réseau local de confiance ou derrière un tunnel, et gardez le jeton secret.",
+      status: "État du serveur",
+      running: "En cours sur {{url}}",
+      stopped: "Arrêté",
+      startError: "Impossible de démarrer l’accès web : {{error}}",
+      copyLink: "Copier le lien d’accès",
+      copied: "Lien d’accès copié dans le presse-papiers.",
+      copyFailed: "Impossible de copier le lien d’accès.",
+      rotate: "Régénérer le jeton",
+      rotating: "Régénération…",
+      rotated:
+        "Jeton d’accès régénéré. Les anciens liens et sessions de navigateur ne fonctionnent plus.",
+      rotateFailed: "Impossible de régénérer le jeton d’accès.",
+      saveError: "Impossible d’enregistrer les paramètres d’accès web.",
+      tokenHint:
+        "Le jeton d’accès est stocké dans web-access.json dans le dossier de données de PI-Desktop et n’est jamais écrit dans les journaux.",
+    },
     storage: {
       unavailableHint: "Le dossier de stockage est actuellement indisponible. Reconnectez le disque avant de démarrer ; l’application ne créera pas de données vides et ne changera pas de dossier.",
       browserSource: "Source des données du navigateur",

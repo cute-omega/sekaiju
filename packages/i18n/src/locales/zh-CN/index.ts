@@ -812,6 +812,33 @@ export const zhCN = {
     dismiss: "关闭",
   },
   settings: {
+    webAccess: {
+      title: "网页访问",
+      description: "从本机或局域网的浏览器查看并切换会话状态树。",
+      enable: "启用网页访问",
+      enableDesc:
+        "PI-Desktop 运行期间启动状态树网页服务器。默认关闭；禁用后服务器立即停止。",
+      port: "端口",
+      portDesc: "网页服务器的 TCP 端口，默认 8378。",
+      portInvalid: "请输入 1 到 65535 之间的端口。",
+      lan: "允许局域网设备访问",
+      lanDesc:
+        "监听所有网络接口，让局域网中的其他设备能够打开此页面。明文 HTTP 不加密；仅在可信局域网或隧道后启用，并妥善保管访问令牌。",
+      status: "服务器状态",
+      running: "正在运行：{{url}}",
+      stopped: "已停止",
+      startError: "无法启动网页访问：{{error}}",
+      copyLink: "复制访问链接",
+      copied: "访问链接已复制到剪贴板。",
+      copyFailed: "无法复制访问链接。",
+      rotate: "重新生成令牌",
+      rotating: "正在重新生成…",
+      rotated: "访问令牌已重新生成，旧链接和浏览器会话将失效。",
+      rotateFailed: "无法重新生成访问令牌。",
+      saveError: "无法保存网页访问设置。",
+      tokenHint:
+        "访问令牌保存在 PI-Desktop 数据目录的 web-access.json 中，且绝不会写入日志。",
+    },
     storage: {
       unavailableHint: "保存目录暂时不可用。请重新连接磁盘后启动；应用不会创建空白数据或切换到其他目录。",
       browserSource: "浏览器数据来源",

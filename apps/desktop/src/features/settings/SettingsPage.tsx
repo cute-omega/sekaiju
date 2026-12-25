@@ -61,6 +61,7 @@ import { CloseBehaviorSection, DeveloperSection } from "./developer-sections";
 import { PluginScenicThemesDestination } from "../../components/settings/PluginScenicThemesDestination";
 import { ConfigSyncPage } from "../../components/settings/ConfigSyncPage";
 import { StorageSettingsSection } from "./StorageSettingsSection";
+import { WebAccessSettingsSection } from "../../components/settings/WebAccessSettingsSection";
 
 type SettingsTab = ReturnType<typeof useAppStore.getState>["settingsTab"];
 
@@ -416,6 +417,11 @@ export function SettingsPage() {
               </SettingsCard>
 
               <NetworkProxySection settings={settings} saveSettings={saveSettings} />
+
+              <WebAccessSettingsSection
+                settings={settings}
+                saveSettings={saveSettings}
+              />
 
               <StorageSettingsSection />
 

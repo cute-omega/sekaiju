@@ -812,6 +812,33 @@ export const zhTW = {
     dismiss: "關閉",
   },
   settings: {
+    webAccess: {
+      title: "網頁存取",
+      description: "從本機或區域網路的瀏覽器檢視並切換工作階段狀態樹。",
+      enable: "啟用網頁存取",
+      enableDesc:
+        "PI-Desktop 執行期間啟動狀態樹網頁伺服器。預設關閉；停用後伺服器立即停止。",
+      port: "連接埠",
+      portDesc: "網頁伺服器的 TCP 連接埠，預設 8378。",
+      portInvalid: "請輸入 1 到 65535 之間的連接埠。",
+      lan: "允許區域網路裝置存取",
+      lanDesc:
+        "監聽所有網路介面，讓區域網路中的其他裝置能開啟此頁面。明文 HTTP 不加密；僅在可信區域網路或通道後啟用，並妥善保管存取權杖。",
+      status: "伺服器狀態",
+      running: "正在執行：{{url}}",
+      stopped: "已停止",
+      startError: "無法啟動網頁存取：{{error}}",
+      copyLink: "複製存取連結",
+      copied: "存取連結已複製到剪貼簿。",
+      copyFailed: "無法複製存取連結。",
+      rotate: "重新產生權杖",
+      rotating: "正在重新產生…",
+      rotated: "存取權杖已重新產生，舊連結與瀏覽器工作階段將失效。",
+      rotateFailed: "無法重新產生存取權杖。",
+      saveError: "無法儲存網頁存取設定。",
+      tokenHint:
+        "存取權杖儲存在 PI-Desktop 資料目錄的 web-access.json 中，且絕不會寫入日誌。",
+    },
     storage: {
       unavailableHint: "儲存目錄暫時無法使用。請重新連接磁碟後啟動；應用程式不會建立空白資料或切換到其他目錄。",
       browserSource: "瀏覽器資料來源",
