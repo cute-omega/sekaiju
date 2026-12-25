@@ -44,6 +44,13 @@ under the host-supplied provider storage directory and participates in state
 capture, drift confirmation, switch, and fork. See
 [state-resource-provider/README.md](state-resource-provider/README.md).
 
+## env-resource-provider
+
+Second demo for `contributes.stateResourceProviders`: it snapshots the
+workspace `.env` file, reports drift as variable names only (added / modified /
+deleted keys, values never leave the snapshot), and restores the file on state
+switch or fork. See [env-resource-provider/README.md](env-resource-provider/README.md).
+
 ## ui-slots-lab
 
 Test plugin for the renderer UI slots (`docs/plugin-plan/`). It puts one

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "demo.env-resource",
+  "name": "Env Vars State Resource",
+  "version": "0.1.0",
+  "description": "Demo plugin provider: snapshot the workspace .env file as a non-directory state-tree resource, reporting variable names only.",
+  "author": "PI-Desktop",
+  "main": "main.js",
+  "permissions": ["state.resourceProvider"],
+  "contributes": {
+    "stateResourceProviders": [
+      {
+        "id": "env",
+        "title": ".env variables",
+        "capabilities": ["capture", "diff", "restore"]
+      }
+    ]
+  },
+  "engines": {
+    "piDesktop": ">=0.1.0"
+  }
+}
