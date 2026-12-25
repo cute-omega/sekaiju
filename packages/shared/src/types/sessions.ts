@@ -349,10 +349,34 @@ export type SessionStateUnmanagedReport = {
   note?: string;
 };
 
+export type SessionStateProviderUnmanagedSummary = {
+  entries: string[];
+  count: number;
+  truncated: boolean;
+  note?: string;
+};
+
+export type SessionStateProviderSummary = {
+  provider: string;
+  pluginId: string;
+  providerId: string;
+  title: string;
+  capabilities: string[];
+  status: "complete" | "unmanaged" | "incomplete";
+  managed: boolean;
+  changed: boolean;
+  snapshotRef?: string;
+  delta: SessionStateResourceDelta;
+  unmanaged: SessionStateProviderUnmanagedSummary;
+  error?: string;
+};
+
 export type SessionStateResourceSummary = {
   changed: boolean;
   delta: SessionStateResourceDelta;
   unmanaged: SessionStateUnmanagedReport;
+  /** Non-directory resources captured by plugin providers; omitted when empty. */
+  providers?: SessionStateProviderSummary[];
 };
 
 export type SessionStateSummary = {

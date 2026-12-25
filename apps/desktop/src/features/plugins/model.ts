@@ -80,6 +80,7 @@ export const PERMISSION_RISK: Record<string, RiskTier> = {
   "net.websocket": "high",
   "audio.capture.background": "high",
   "speech.adapter.register": "high",
+  "state.resourceProvider": "high",
   "audio.playback.background": "medium",
   "keyboard.globalShortcut": "medium",
   "bus.publish": "medium",

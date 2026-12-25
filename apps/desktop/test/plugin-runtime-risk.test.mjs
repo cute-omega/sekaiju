@@ -119,6 +119,8 @@ test("the plugins page shows the file scope behind a file permission", () => {
     assert.equal(typeof catalog.plugins.permissionHelp["ui.microphone"], "string");
     assert.equal(typeof catalog.plugins.permissions["desktop.control"], "string");
     assert.equal(typeof catalog.plugins.permissionHelp["desktop.control"], "string");
+    assert.equal(typeof catalog.plugins.permissions["state.resourceProvider"], "string");
+    assert.equal(typeof catalog.plugins.permissionHelp["state.resourceProvider"], "string");
   }
 });
 

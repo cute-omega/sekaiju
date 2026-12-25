@@ -391,6 +391,18 @@ html[data-surface="state-tree"] #root {
   color: var(--ds-text-secondary);
 }
 
+.state-tree-preview-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.state-tree-preview-provider + .state-tree-preview-provider {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ds-border-default);
+}
+
 .state-tree-preview-error {
   margin: 2px 0;
   font-size: var(--text-xs);

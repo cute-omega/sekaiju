@@ -193,6 +193,91 @@ function StatePreviewCard({
           <p className="state-tree-preview-muted">{t("stateTree.gitMetadata")}</p>
         ) : null}
       </section>
+      {resource.providers && resource.providers.length > 0 ? (
+        <section
+          className="state-tree-preview-section"
+          data-provider-resources="true"
+        >
+          <h3>{t("stateTree.providerResourcesTitle")}</h3>
+          {resource.providers.map((provider) => (
+            <div key={provider.provider} className="state-tree-preview-provider">
+              <div className="state-tree-preview-head">
+                <strong>{provider.title}</strong>
+                <Badge
+                  tone={provider.status === "complete" ? undefined : "warning"}
+                >
+                  {provider.status === "complete"
+                    ? t("stateTree.providerManaged")
+                    : provider.status === "incomplete"
+                      ? t("stateTree.providerIncomplete")
+                      : t("stateTree.providerUnmanaged")}
+                </Badge>
+              </div>
+              <p className="state-tree-preview-muted">
+                {provider.managed
+                  ? provider.changed
+                    ? t("stateTree.changed")
+                    : t("stateTree.unchanged")
+                  : t("stateTree.providerUnmanaged")}
+                {provider.changed ? (
+                  <>
+                    {" · "}
+                    {t("stateTree.added", {
+                      n: provider.delta.addedCount,
+                    })}
+                    {" · "}
+                    {t("stateTree.modified", {
+                      n: provider.delta.modifiedCount,
+                    })}
+                    {" · "}
+                    {t("stateTree.deleted", {
+                      n: provider.delta.deletedCount,
+                    })}
+                  </>
+                ) : null}
+              </p>
+              {provider.changed && provider.delta.added.length > 0 ? (
+                <p className="state-tree-preview-paths">
+                  {provider.delta.added.join(", ")}
+                </p>
+              ) : null}
+              {provider.changed && provider.delta.modified.length > 0 ? (
+                <p className="state-tree-preview-paths">
+                  {provider.delta.modified.join(", ")}
+                </p>
+              ) : null}
+              {provider.changed && provider.delta.deleted.length > 0 ? (
+                <p className="state-tree-preview-paths">
+                  {provider.delta.deleted.join(", ")}
+                </p>
+              ) : null}
+              {provider.delta.truncated ? (
+                <p className="state-tree-preview-muted">
+                  {t("stateTree.pathsTruncated")}
+                </p>
+              ) : null}
+              {provider.unmanaged.entries.length > 0 ? (
+                <p className="state-tree-preview-paths">
+                  {provider.unmanaged.entries.join(", ")}
+                </p>
+              ) : null}
+              {provider.unmanaged.truncated ? (
+                <p className="state-tree-preview-muted">
+                  {t("stateTree.pathsTruncated")}
+                </p>
+              ) : null}
+              {provider.unmanaged.note ? (
+                <p className="state-tree-preview-muted">
+                  {provider.unmanaged.note}
+                </p>
+              ) : null}
+              {provider.error ? (
+                <p className="state-tree-preview-error">{provider.error}</p>
+              ) : null}
+            </div>
+          ))}
+        </section>
+      ) : null}
     </div>
   );
 }

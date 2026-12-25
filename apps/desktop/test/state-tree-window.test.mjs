@@ -230,6 +230,15 @@ test("state tree UI previews on hover/focus and switches with guards and confirm
   assert.match(stateTreeWindow, /\.fork\(sid, stateId, confirm\)/);
   assert.match(stateTreeWindow, /data-state-conflict/);
   assert.match(stateTreeWindow, /conflict\.details\.paths\.map/);
+  assert.match(stateTreeWindow, /data-provider-resources="true"/);
+  assert.match(stateTreeWindow, /resource\.providers\.map/);
+  assert.match(stateTreeWindow, /provider\.delta\.modified/);
+  assert.match(stateTreeWindow, /provider\.unmanaged\.entries/);
+  assert.match(stateTreeWindow, /provider\.error/);
+  assert.match(stateTreeWindow, /t\("stateTree\.providerResourcesTitle"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.providerManaged"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.providerUnmanaged"\)/);
+  assert.match(stateTreeWindow, /t\("stateTree\.providerIncomplete"\)/);
   assert.match(stateTreeWindow, /t\("stateTree\.confirmRestore"\)/);
   assert.match(stateTreeWindow, /t\("stateTree\.cancel"\)/);
   assert.match(stateTreeWindow, /t\("stateTree\.incompleteTarget"\)/);
