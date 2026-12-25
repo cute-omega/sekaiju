@@ -32,6 +32,8 @@ import { registerWindowIpc } from "./window-ipc";
 import { registerWorktreeIpc } from "./worktree-ipc";
 import { registerStateTreeIpc } from "./state-tree-ipc";
 import type { StateTreeWindowManager } from "../state-tree-window";
+import type { WebAccessManager } from "../web-access/manager";
+import { registerWebAccessIpc } from "./web-access-ipc";
 import { createComposerTemplateLoader, registerWorkspaceIpc } from "./workspace-ipc";
 import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
@@ -51,6 +53,7 @@ export type RegisterIpcDependencies = {
   traySessions: ReturnType<typeof createTraySessions>;
   taskbarUnreadBadge: ReturnType<typeof createTaskbarUnreadBadge>;
   stateTreeWindows: StateTreeWindowManager;
+  webAccess?: WebAccessManager;
   getSidecar: () => AgentSidecar | null;
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
@@ -169,6 +172,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     rememberPluginScopes,
     pluginPanels,
     stateTreeWindows,
+    webAccess,
     getUpdaterLocale,
     getPluginPanelTheme,
     isDeveloperMode,
@@ -291,10 +295,16 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyDeveloperMode,
     applyPreventScreenSleep,
     applyKeepAwakeWhileRunning,
+    applyWebAccessSettings: webAccess
+      ? (settings) => webAccess.applySettings(settings)
+      : undefined,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
     resolveEffectiveCommandShell,
     liveCallService,
   });
+  if (webAccess) {
+    registerWebAccessIpc({ registrar, webAccess });
+  }
   registerConfigSyncIpc({
     registrar,
     getHost,

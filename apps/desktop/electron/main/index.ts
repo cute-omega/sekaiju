@@ -16,6 +16,7 @@ import {
 import { installInsecureEndpointNotice } from "./network-notice";
 import {
   APP_VERSION,
+  ErrorCodes,
   IPC,
   IPC_WHITELIST,
   isActiveInProject,
@@ -59,6 +60,7 @@ import { getActiveRemoteHostsBoot } from "./bootstrap/remote-hosts";
 import { installLiveMicrophonePermissionHandlers } from "./live-voice/microphone-permissions";
 import { MainProcessState } from "./bootstrap/main-state";
 import { StateTreeWindowManager } from "./state-tree-window";
+import { WebAccessManager } from "./web-access/manager";
 import { registerApplicationActivation } from "./bootstrap/app-activation";
 import { createHostRuntime } from "./runtime/host";
 import { createSidecarRuntime } from "./runtime/sidecar";
@@ -211,6 +213,26 @@ installMainProcessErrorHandlers({
   },
 });
 stateTreeWindows = new StateTreeWindowManager({ logger });
+
+const webAccess = new WebAccessManager({
+  dataDir,
+  call: async (method, params) => {
+    const host = getHost();
+    if (!host) {
+      throw Object.assign(new Error("host unavailable"), {
+        errorCode: ErrorCodes.HOST_UNAVAILABLE,
+      });
+    }
+    return host.call(method, params);
+  },
+  log: (level, message, data) =>
+    logger.app(
+      "runtime",
+      level,
+      message,
+      data === undefined ? undefined : { data },
+    ),
+});
 
 const persistenceOutbox = new PersistenceOutbox(dataDir, (level, message, data) => {
   logger.app("persistence", level, message, { data });
@@ -947,6 +969,7 @@ function registerIpc() {
     rememberPluginScopes,
     pluginPanels,
     stateTreeWindows: stateTreeWindows!,
+    webAccess,
     getUpdaterLocale: () => mainState.updaterLocale,
     getPluginPanelTheme: () => mainState.pluginPanelTheme,
     isDeveloperMode: () => mainState.developerMode,
@@ -1028,6 +1051,7 @@ registerApplicationStartup({
   applyDeveloperMode,
   applyPreventScreenSleep,
   applyKeepAwakeWhileRunning,
+  applyWebAccessSettings: (settings) => webAccess.applySettings(settings),
   applyPluginLauncherShortcut,
   applyToggleWindowShortcut,
   ensureWindow,
@@ -1062,6 +1086,7 @@ registerShutdownHandlers({
   confirmQuitDialog,
   disposePowerSaveBlockers,
   liveCallService,
+  webAccess,
   disposeSystemProxyRelay,
 });
 

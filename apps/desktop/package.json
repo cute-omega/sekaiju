@@ -139,6 +139,10 @@
       {
         "from": "resources/models.dev",
         "to": "models.dev"
+      },
+      {
+        "from": "resources/web-access",
+        "to": "web-access"
       }
     ],
     "mac": {

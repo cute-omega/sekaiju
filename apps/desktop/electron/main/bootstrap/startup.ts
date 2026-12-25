@@ -102,6 +102,7 @@ export type StartupDependencies = {
   applyDeveloperMode: (settings?: { developerMode?: unknown } | null) => void;
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
+  applyWebAccessSettings: (settings: unknown) => Promise<unknown>;
   applyPluginLauncherShortcut: (keybindings?: KeybindingOverrides) => void;
   applyToggleWindowShortcut: (keybindings?: KeybindingOverrides) => void;
   ensureWindow: () => Promise<boolean>;
@@ -162,6 +163,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       applyDeveloperMode,
       applyPreventScreenSleep,
       applyKeepAwakeWhileRunning,
+      applyWebAccessSettings,
       applyPluginLauncherShortcut,
       applyToggleWindowShortcut,
       ensureWindow,
@@ -327,6 +329,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         applyPreventScreenSleep(stored);
         applyKeepAwakeWhileRunning(stored);
         await applyNetworkProxyFromAppSettings(stored);
+        await applyWebAccessSettings(stored);
       } catch {
         // Keep the OS-locale menu until settings can be read again, while
         // retaining the historical default launcher fallback for this failure.
