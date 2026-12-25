@@ -222,7 +222,12 @@ host-core:
 6. Audit entries use `api: "state.resourceProvider.<operation>"` with plugin id,
    provider id, and ok/error code; snapshot contents, workspace files, and
    environment values are never logged. `stateResources.setEnvironment` logs
-   provider id, session id, and entry count only. Snapshot files live under
+   provider id, session id, and entry count only. Docked work-panel views bound
+   to a session can call panel bridge channels
+   `stateResources.getEnvironment({ providerId? })` and
+   `stateResources.setEnvironment({ providerId, entries })`; the host binds the
+   view's session id as context and enforces the same provider and permission
+   checks. Snapshot files live under
    host-provided `storageDir`
    (`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`) and are
    owned by the plugin; host-core owns the opaque `snapshotRef`, summary, rows,

@@ -209,7 +209,7 @@ CREATE TABLE session_state_heads (
 - **确认恢复**：`confirmResourceRestore: true` 先捕获当前 head 的备份子状态（包含当前 provider 状态；备份捕获失败会在任何恢复前中止），再先恢复目录、后对每个漂移 provider 用目标快照调用 `restore`；返回的 `environment` 在同一 SQLite 事务中替换该 provider 的会话覆盖层。`restore` 必须报告 `managed: true`；返回 unmanaged、回调错误、超时、结果无效、provider 缺失、缺少 restore 能力或不可用都会使 switch/fork 以 incomplete 错误失败，绝不假装成功。恢复日志记录 `providerRestores`；若需要 provider 恢复但从未到达 `providers-restored` 阶段，启动恢复会拒绝发布目标 head，并保留日志以保持可观察恢复，而不是假装成功。
 - **fork 与 GC**：fork 根复制目标状态的 provider 摘要（`changed: false` 且空 delta），并复制 `session_state_provider_resources` 链接指向同一批共享资源行，使不可变 provider 快照引用与行在源会话删除和启动 GC 后仍保留到最后一个引用状态消失。`storageDir` 下的插件文件不由宿主 GC 删除。
 - fork 会话还会在创建事务中复制源会话的环境覆盖层行，使新分支在任何确认的 provider 恢复后仍保留该环境。
-- 可运行的 provider 示例位于 `examples/plugins/env-resource-provider`（会话环境覆盖层快照：capture/diff/restore、仅变量名 delta、规范的 `storageDir/<sha256>.json` 快照，不访问 `.env` 文件），通过插件 devkit `check` 命令；详见其 README。阶段 6 的 `examples/plugins/state-resource-provider` 仍是 notes 文件 provider 示例。
+- 可运行的 provider 示例位于 `examples/plugins/env-resource-provider`（会话环境覆盖层快照：capture/diff/restore、仅变量名 delta、规范的 `storageDir/<sha256>.json` 快照，不访问 `.env` 文件），通过插件 devkit `check` 命令；详见其 README。它还提供 `session_env` agent 工具（在活跃会话中 list/set/unset）、清空/查看命令，以及由 `stateResources.getEnvironment` / `setEnvironment` 支撑的掩码 `env-panel` 工作面板视图。阶段 6 的 `examples/plugins/state-resource-provider` 仍是 notes 文件 provider 示例；`examples/plugins/sqlite-resource-provider` 演示工作区相对路径的 SQLite 数据库资源 provider，使用 `VACUUM INTO` 并在不可用时退化到 `file-copy`。
 
 ### 2.6 读模型、RPC 与独立窗口
 

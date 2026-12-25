@@ -179,10 +179,19 @@ pi.stateResources.setEnvironment(
   providerId: string,
   entries: PluginStateResourceEnvironmentEntry[],
 ): Promise<void>
+pi.stateResources.getEnvironment(
+  providerId?: string,
+): Promise<PluginStateResourceEnvironmentViewEntry[]>
 
 type PluginStateResourceEnvironmentEntry = {
   name: string
   value: string | null // null 明确删除该变量
+}
+
+type PluginStateResourceEnvironmentViewEntry = {
+  providerId: string
+  name: string
+  value: string | null
 }
 
 type PluginStateResourceInput = {
@@ -231,7 +240,13 @@ host-core 只拥有不透明 `snapshotRef`、有界摘要、SQLite 行/链接与
 `pi.stateResources.setEnvironment(providerId, entries)` 在活跃会话上下文（provider
 回调或插件工具调用）中整组替换该 provider 的覆盖层；`[]` 清空。provider 必须是
 manifest 已声明且当前已注册，插件持有 `state.resourceProvider`，否则以
-`PLUGIN_INVALID` 拒绝。host-core 在校验每个 `(session, provider)` 最多 128 项、
+`PLUGIN_INVALID` 拒绝。`pi.stateResources.getEnvironment(providerId?)` 读取活跃会话
+覆盖层条目，按 `providerId` 再按 `name` 排序；不传 `providerId` 返回该会话所有
+provider 的条目，传入则要求是该插件 manifest 已声明且当前已注册的 provider（否则
+`PLUGIN_INVALID`）并只返回该项。它同样需要 `state.resourceProvider` 权限与活跃会话
+上下文。绑定会话的停靠工作面板视图可通过面板桥通道 `stateResources.getEnvironment`
+（`{ providerId? }`）与 `stateResources.setEnvironment`（`{ providerId, entries }`）
+调用；示例 `env-panel` 视图用它们展示掩码值并删除/清空条目，且不记录值。host-core 在校验每个 `(session, provider)` 最多 128 项、
 名称匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、值 ≤ 8192 字节，并拒绝禁键（shell/解释器/
 git 配置变量及任何大小写不敏感的 `PI_*` 前缀）后写入 schema v28 的
 `session_state_env_overlays`。`restore` 返回 `result.environment` 时，宿主在一个
@@ -1089,6 +1104,7 @@ window.pluginBridge.on(event, handler)
 | `clipboard.writeText` | `clipboard.write` |
 | `shell.openExternal` | `shell.openExternal` |
 | `net.fetch` | `net.fetch` |
+| `stateResources.getEnvironment`、`stateResources.setEnvironment` | `state.resourceProvider` |
 
 `plugin.setSettings`、`fs.remove` 和任意 Electron IPC 未暴露。主机自己
 没有实现的通道会被转发到插件的 `onPanelInvoke(channel, payload)`，
@@ -1163,7 +1179,7 @@ window.pluginBridge.on(event, handler)
   范围由 `manifest.fs` 限定（ADR 0088）
 - `agent.registerTool` / `unregisterTool` / `agent.complete`
 - `speech.registerAdapter` / `unregisterAdapter`（`speech.adapter.register`）
-- `stateResources.registerProvider` / `unregisterProvider` / `setEnvironment`
+- `stateResources.registerProvider` / `unregisterProvider` / `setEnvironment` / `getEnvironment`
   （`state.resourceProvider`；host-core 通过 Electron 桥调用 `capture` / `diff` / `restore`，有超时上界）
 
 - `models.list`、`session.getLlmContext`

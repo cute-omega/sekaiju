@@ -492,9 +492,14 @@ CREATE TABLE session_state_heads (
   `examples/plugins/env-resource-provider` (session environment overlay
   snapshots: capture/diff/restore, variable-name-only deltas, canonical
   `storageDir/<sha256>.json` snapshots, no `.env` file access), passing the
-  plugin devkit `check` command; see its README. The Phase 6 example at
+  plugin devkit `check` command; see its README. It also exposes the
+  `session_env` agent tool (list/set/unset in the active session), clear/show
+  commands, and a masked `env-panel` work-panel view backed by
+  `stateResources.getEnvironment` / `setEnvironment`. The Phase 6 example at
   `examples/plugins/state-resource-provider` remains the notes-file provider
-  demo.
+  demo, and `examples/plugins/sqlite-resource-provider` demonstrates a
+  workspace-relative SQLite database resource provider using `VACUUM INTO`
+  with a `file-copy` fallback.
 
 ### 2.6 Read model, RPC, and separate window
 

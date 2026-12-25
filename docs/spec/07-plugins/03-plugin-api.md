@@ -208,10 +208,19 @@ pi.stateResources.setEnvironment(
   providerId: string,
   entries: PluginStateResourceEnvironmentEntry[],
 ): Promise<void>
+pi.stateResources.getEnvironment(
+  providerId?: string,
+): Promise<PluginStateResourceEnvironmentViewEntry[]>
 
 type PluginStateResourceEnvironmentEntry = {
   name: string
   value: string | null // null explicitly removes the variable
+}
+
+type PluginStateResourceEnvironmentViewEntry = {
+  providerId: string
+  name: string
+  value: string | null
 }
 
 type PluginStateResourceInput = {
@@ -267,7 +276,17 @@ entry). `pi.stateResources.setEnvironment(providerId, entries)` replaces that
 provider's whole overlay for the active session context (provider callback or
 plugin tool invocation); `[]` clears it. The provider must be manifest-declared
 and currently registered and the plugin holds `state.resourceProvider`,
-otherwise the call rejects with `PLUGIN_INVALID`. Host-core stores rows in
+otherwise the call rejects with `PLUGIN_INVALID`. `pi.stateResources.getEnvironment(providerId?)`
+reads the active session's overlay entries sorted by `providerId` then `name`;
+without `providerId` it returns all providers' entries for that session, and
+with `providerId` it requires a manifest-declared, currently registered provider
+of this plugin (otherwise `PLUGIN_INVALID`) and filters to it. It requires the
+same `state.resourceProvider` permission and an active session context. Docked
+work-panel views bound to a session can use the panel bridge channels
+`stateResources.getEnvironment` (`{ providerId? }`) and
+`stateResources.setEnvironment` (`{ providerId, entries }`); the demo
+`env-panel` view uses them to list masked values and delete/clear entries
+without logging values. Host-core stores rows in
 `schema v28` `session_state_env_overlays` after validating at most 128 entries
 per `(session, provider)`, names matching `^[A-Za-z_][A-Za-z0-9_]*$`, values
 ≤ 8192 bytes, and rejecting forbidden keys (shell/interpreter/git
@@ -1383,6 +1402,7 @@ The host-owned preload forwards only fixed channels to the plugin runtime:
 | `clipboard.writeText` | `clipboard.write` |
 | `shell.openExternal` | `shell.openExternal` |
 | `net.fetch` | `net.fetch` |
+| `stateResources.getEnvironment`, `stateResources.setEnvironment` | `state.resourceProvider` |
 
 `plugin.setSettings`, `fs.remove`, and arbitrary Electron IPC are not exposed. A
 channel the host does not implement itself is forwarded to the plugin's
@@ -1461,9 +1481,9 @@ The desktop plugin runtime now implements the MVP host API surface used by local
   bounded by `manifest.fs` (ADR 0088)
 - `agent.registerTool` / `unregisterTool` / `agent.complete`
 - `speech.registerAdapter` / `unregisterAdapter` (`speech.adapter.register`)
-- `stateResources.registerProvider` / `unregisterProvider` / `setEnvironment`
-  (`state.resourceProvider`; host-core invokes `capture` / `diff` / `restore`
-  through the Electron bridge, bounded by timeout)
+- `stateResources.registerProvider` / `unregisterProvider` / `setEnvironment` /
+  `getEnvironment` (`state.resourceProvider`; host-core invokes `capture` /
+  `diff` / `restore` through the Electron bridge, bounded by timeout)
 - `models.list`, `session.getLlmContext`
 - `onProviderOAuth` and `pi.providers.oauth.prompt` / `notify` (`provider.oauth`)
 - `clipboard.*`, `shell.openExternal`, `net.fetch`
