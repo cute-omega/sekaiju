@@ -4378,10 +4378,11 @@ of a user turn becomes a parallel column under that turn, and checkpoints
 ## 20D. StateTreeWindow (归元千树)
 
 A separate Electron `BrowserWindow` showing the immutable state tree, with a
-read-only state model and guarded cursor switching. Its renderer is served from
-the `state-tree.html?sessionId=...` route with a dedicated isolated preload
-exposing only list/preview/switch/language and the session-change subscription;
-it has no Node, filesystem, SQLite, or generic IPC bridge.
+read-only state model, guarded cursor switching, and forking into an
+independent session. Its renderer is served from the `state-tree.html?sessionId=...` route
+with a dedicated isolated preload exposing only list/preview/switch/fork/language
+and the session-change subscription; it has no Node, filesystem, SQLite, or
+generic IPC bridge.
 
 - **Open / close**: opened from a conversation topbar button or the app File
   menu. One window per session; opening the same session focuses it. Session
@@ -4409,9 +4410,16 @@ it has no Node, filesystem, SQLite, or generic IPC bridge.
 - **Drift confirmation**: `STATE_CONFLICT` opens a confirmation panel listing
   the differing paths; cancelling leaves the workspace untouched, and
   confirming retries with `confirmResourceRestore: true` so host-core saves the
-  drift as a new backup state before restoring. Incomplete captures show
-  warning styling and their `captureError` in the preview; empty, loading,
+  drift as a new backup state before restoring. The same panel confirms drift
+  for fork. Incomplete captures show warning styling and their `captureError` in the preview; empty, loading,
   error, and truncated states are rendered.
+- **Fork**: selecting a complete state enables the "Fork to new session"
+  toolbar button (same running/remote/read-only guards; incomplete targets
+  stay disabled). Activating it calls `session.states.fork` and, on drift,
+  reuses the shared conflict panel to send `confirmResourceRestore: true`.
+  Success shows a fork confirmation (plus backup notice when a drift backup
+  was saved) and leaves the tree on the source session; the host event makes
+  the main window refresh its sidebar and select the new forked session.
 
 ## 21. Acceptance criteria (all components)
 

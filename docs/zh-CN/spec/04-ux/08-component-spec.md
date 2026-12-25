@@ -2985,9 +2985,9 @@ Sidebar footer                                        Popover (360px max)
 ## 20D. StateTreeWindow（归元千树）
 
 独立的 Electron `BrowserWindow`，展示不可变状态树；状态模型只读，光标切换
-带守卫。渲染器由 `state-tree.html?sessionId=...` 路由加载，使用专用隔离
-preload，只暴露列表/预览/切换/语言与会话变更订阅，不提供 Node、文件系统、
-SQLite 或通用 IPC 桥。
+带守卫，并可从状态派生独立会话。渲染器由 `state-tree.html?sessionId=...`
+路由加载，使用专用隔离 preload，只暴露列表/预览/切换/派生/语言与会话变更
+订阅，不提供 Node、文件系统、SQLite 或通用 IPC 桥。
 
 - **打开 / 关闭**：从会话顶栏按钮或应用「文件」菜单打开；每个会话一个
   窗口，重复打开聚焦已有窗口。会话删除、项目切换与应用退出时干净关闭。
@@ -3007,8 +3007,14 @@ SQLite 或通用 IPC 桥。
   对话会以正确的 `edgeKind` 与 `resourceDepth` 创建子状态。
 - **漂移确认**：`STATE_CONFLICT` 打开确认面板并列出差异路径；取消不会改动
   工作区，确认则以 `confirmResourceRestore: true` 重试，由 host-core 先把
-  漂移保存为新的备份状态再恢复。不完整捕获显示警告样式并在预览中展示
-  `captureError`；空态、加载态、错误态和截断态均有呈现。
+  漂移保存为新的备份状态再恢复；fork 遇到漂移也复用同一确认面板。
+  不完整捕获显示警告样式并在预览中展示 `captureError`；空态、加载态、
+  错误态和截断态均有呈现。
+- **派生**：选中完整的节点会启用「从此状态新建会话」工具栏按钮（复用运行中/
+  远程/只读守卫；不完整目标保持禁用）。点击调用 `session.states.fork`，若
+  遇到漂移则复用同一冲突面板发送 `confirmResourceRestore: true`。成功后显示
+  派生确认（保存了漂移备份时追加备份提示）且树仍停留在源会话；host 事件让
+  主窗口刷新侧栏并选中新的派生会话。
 
 ## 21. 验收标准（所有组件）
 

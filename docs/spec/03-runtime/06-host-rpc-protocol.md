@@ -171,14 +171,16 @@ Rules:
    advertises `"a2a"`. A v10 host or client is rejected before the UI becomes
    interactive, so a mixed pair cannot call a missing domain.
 
-Protocol v11 is paired with host-core storage schema v25. Schema v12 had added
+Protocol v11 is paired with host-core storage schema v26. Schema v12 had added
 the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
 `a2a_push_configs`) via `migrate_v11_to_v12`; `migrate_v12_to_v13` drops those
 tables, and v14 adds the plugin-session ownership sidecar and soft-delete
 column. Schema v15 adds the Host-owned turn queue, and schema v16 adds the
 session collaboration ledger and its turn-queue binding. Schema v23 adds
 `sessions.title_source` to preserve default, manual, and plugin-generated title
-ownership. A fresh database
+ownership. Schema v25 adds the session state tree, and v26 scopes immutable
+message-id uniqueness per session and detaches shared resource snapshot rows
+from session deletion for state forks. A fresh database
 creates neither A2A tables nor unowned plugin-session rows. The schema version is an
 internal persistence invariant, not an additional JSON-RPC field; the
 checkpoint architecture remains host-owned.
@@ -467,6 +469,41 @@ to later refresh and inference; the vendor picker does not collect them.
   process dies mid-switch. Returns `{ sessionId, previousStateId,
   currentStateId, stateId, restoredPaths, backupStateId? }` and emits the
   `session.statesChanged` host notification with the session and cursor ids.
+- `session.states.fork({sessionId, stateId, confirmResourceRestore?})` —
+  derive an independent new session from one complete immutable state and
+  return `{ sessionId, stateId, backupStateId? }` (new session id + new root
+  state id; `backupStateId` only when drift was explicitly confirmed). Rejects
+  remote or running sources, incomplete targets, and missing states with the
+  same error semantics as `session.states.switch`. Under the source migration
+  lock the current managed-directory tree hash is compared with the **target
+  state's** `resource_tree_hash`: drift returns the same `STATE_CONFLICT`
+  payload with paths (`data.conflict`); `confirmResourceRestore: true` first
+  saves the drift as a child backup state of the source's current head (source
+  `session_state_heads` is not moved) and restores the directory with the
+  switch restore primitives. The new session copies the source project binding
+  (same cwd), current `permission_mode`, and target-captured
+  provider/model/thinking/mode context config; the stored title rule is source
+  title + `" (branch)"`. Its transcript and messages index preserve the target
+  context snapshot's immutable message ids; schema v26 scopes `messages.id`
+  uniqueness to a session for this shared identity. The root state is
+  `edgeKind: "root"`, `resourceDepth: 0`, `captureStatus: "complete"`,
+  `transitionKind: "fork"`, directly reuses the target's `contextSnapshotId`,
+  `resourceSnapshotId`, and `resourceTreeHash`, and records
+  `summary.origin = { kind: "fork", sessionId, stateId }` (source session and
+  source state); `session_state_heads` points to it. The source transcript and
+  head never change; a confirmed restore can leave the source directory
+  different from its head, surfacing as drift on the source's next switch. The
+  new session row, index, root state, and head commit in one SQLite
+  transaction (transcript file written first and cleaned on failure), and a
+  `kind: "fork"` journal under `state-snapshots/restore/` rolls an interrupted
+  fork forward at startup. Shared source context/resource data survives
+  deletion of the source session until no remaining state references it, and
+  the fork repository links source objects through a relative git alternate.
+  Success emits `session.statesForked`
+  (`sourceSessionId`, `sessionId`, `stateId`, `backupStateId`), which Electron
+  main forwards as `sessionsChanged` (`reason: "session.states.fork"`,
+  `selectSessionId` = new session) so the main window selects the new session
+  while the state-tree window remains on the source session.
 - `session.listRevisions` — list linear variants for a root user family
 - `session.activateRevision` — replace live transcript with `prefix + branch`
   and stamp root pager metadata. Before the switch it re-archives the live

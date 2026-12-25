@@ -1,6 +1,6 @@
 # 23. 归元千树 — Session State Tree (Design Capture and Gap Analysis)
 
-- Status: **Phases 1–4 implemented**
+- Status: **Phases 1–5 implemented**
 - Date: 2026-12-25
 - Product name: **归元千树** (Guiyuan Qianshu; English/technical identifiers
   keep using `state tree`, `session_states`, `session.tree`, etc.)
@@ -17,10 +17,11 @@ top). Context, directory snapshot, and the immutable state node that ties them
 together form one indivisible unit (“三位一体”); branches growing from the same
 node are parallel worlds the user can switch between and explore.
 
-Phases 1–4 add the storage/read RPC, the separate state-tree window,
+Phases 1–5 add the storage/read RPC, the separate state-tree window,
 transactional switching with directory/transcript restore, drift confirmation
 and backup states, `directory-git` provider hardening, lazy legacy-session
-import, and retention-window/GC coverage. Plugin resource providers remain a
+import, retention-window/GC coverage, and deriving an independent forked
+session from any immutable state. Plugin resource providers remain a
 documented extension point only.
 
 ## 0. User's original design (verbatim, Chinese)
@@ -183,13 +184,15 @@ CREATE INDEX idx_session_states_session_created
 
 CREATE TABLE session_state_resources (
   id              TEXT PRIMARY KEY,
-  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  session_id      TEXT NOT NULL,       -- owner that captured the snapshot; no FK (forks share it)
   provider        TEXT NOT NULL,       -- built-in: directory-git
   root_key        TEXT NOT NULL,       -- canonical identity of the managed directory
   commit_hash     TEXT NOT NULL,       -- snapshot commit in the host-owned git repo
   tree_hash       TEXT NOT NULL,       -- git tree object for the directory state
   created_at      INTEGER NOT NULL
 );
+CREATE INDEX idx_session_state_resources_session
+  ON session_state_resources(session_id);
 
 CREATE TABLE session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -214,11 +217,16 @@ CREATE TABLE session_state_heads (
   row/head update. Startup cleans orphan temp files/objects and snapshot
   repositories and runs retention/GC: `list` returns at most the newest 1000
   states (`truncated` beyond that); startup GC removes context manifests and
-  objects unreferenced by any state, snapshot repositories of deleted sessions,
-  orphan resource rows, and snapshot refs/commits no longer referenced by a
-  live session resource row. Objects reachable from any state or the live head
-  are never deleted. Session deletion removes that session's snapshot
-  tree/repository.
+  objects unreferenced by any state, resource rows unreferenced by any state,
+  snapshot repositories no longer needed by a live session or by a reachable
+  resource row, and snapshot refs/commits no longer referenced by a reachable
+  state. Objects reachable from any state or the live head are never deleted.
+  A forked session shares its source's context manifest and resource row and
+  links the owner's snapshot repository through a relative git alternate, so
+  deleting the source session removes only its own transcript and unreferenced
+  data; shared manifests, resource rows, and repositories stay until the last
+  referencing state is gone. Session deletion removes that session's own
+  snapshot tree/repository once nothing references it.
 - `directory-git` hardening: one state captures at most 10,000 managed files
   (crossing the cap marks the state `incomplete` and stops scanning without
   blocking the session); nested `.gitignore`, `.git/info/exclude`, and
@@ -331,12 +339,8 @@ the existing IPC/preload allowlist:
   directory delta (`added/modified/deleted` paths with counts and bounded diff
   stats), parent/edge/depth, and any `unmanaged`/unsupported-resource warnings.
   Hover preview calls this lazily and caches per state id.
-- `session.states.switch({sessionId, stateId, expectedCurrentStateId,
-  confirmResourceRestore?})` → validated switch/restore result; emits a host
-  state-changed event so the main window and tree window refresh.
-- Optional later `session.states.fork({sessionId, stateId})` to create an
-  independent session whose root is a selected state; not required for the
-  first switch/continue loop.
+- `session.states.switch({sessionId, stateId, expectedCurrentStateId, confirmResourceRestore?})` → validated switch/restore result; emits a host state-changed event so the main window and tree window refresh.
+- `session.states.fork({sessionId, stateId, confirmResourceRestore?})` → `{sessionId, stateId, backupStateId?}`: create an independent new session rooted at the selected state without moving the source session's transcript or current head. The source must be local/idle and the target state complete; under the source migration lock the managed directory's current tree hash is compared with the **target state's** `resource_tree_hash` (unlike switch, which compares against the current head). Drift returns the same `STATE_CONFLICT` shape; with `confirmResourceRestore: true` the drift is first saved as a child backup state of the source's current head (`backupStateId`, without moving the source head), then the directory is restored to the target tree with the switch restore primitives. The new session copies the source project binding/workspace (`project_id`/cwd) and current `permission_mode`; its title rule is source title + `" (branch)"`; transcript and index are rewritten from the target context snapshot preserving immutable message ids (schema v26 scopes `messages.id` uniqueness per session); provider/model/thinking/mode come from the target state's captured context config. The root state is `edge_kind='root'`, `resource_depth=0`, `capture_status='complete'`, directly reusing the target state's `context_snapshot_id` / `resource_snapshot_id` / `resource_tree_hash` (no copied snapshot or commit), `transition_kind='fork'`, with `origin: { kind: "fork", sessionId, stateId }` (source session + source state) in its summary, and `session_state_heads` points to it. The source transcript and head never change; after a confirmed directory restore the source directory can differ from its head, which intentionally surfaces as drift on the source's next switch. Shared source context/resource data survives deletion of the source session until no remaining state references it; the fork repository links source snapshot objects through a relative git alternate. The new session row, index, root state, and head commit in one SQLite transaction, the transcript lands first and is cleaned up on failure, and a `kind: "fork"` journal under `state-snapshots/restore/` rolls an interrupted fork forward at startup. On success a `session.statesForked` host event is emitted; Electron main maps it to `sessionsChanged` (`reason: "session.states.fork"`, `selectSessionId` = new session), so the main window refreshes and selects the new session while the state-tree window stays on the source session.
 
 The separate state-tree window is an Electron `BrowserWindow` created by the
 thin main process (window URL/route `state-tree?sessionId=...`, isolated
@@ -454,6 +458,12 @@ switch.
   migration/upgrade tests, and full regression coverage. The plugin provider
   interface stays a documented extension point, not an implementation in this
   cycle. E2E only under the same 10-minute idle constraint.
+
+### Phase 5 — Derive a forked session from a state
+
+- Add `session.states.fork`: validate the local/idle source and complete target, detect drift against the target tree with explicit backup/restore confirmation, and create a new session with the same project binding, target context config, and current permission policy; the root state directly references the target context/resource snapshots and records `origin`, while the source transcript and head stay unchanged.
+- Wire the state-tree window's "fork to new session" action and shared conflict confirmation with the running/remote/read-only guards; on success a host event makes the main window refresh and select the new session while the state-tree window stays on the source. Schema v26 scopes message-id uniqueness per session to support shared immutable snapshots.
+- Verify: host-core covers fork normal path, incomplete/running/remote rejection, drift confirmation backup/restore, failure atomicity, crash-recovery journal, edge/depth of child states captured after fork, and shared snapshot retention across source deletion and startup GC; desktop JS covers action visibility/guards, conflict confirmation, fork payload, and main-window notification; migration and full regression remain green.
 
 ## 4. Open decisions for review
 

@@ -2,7 +2,7 @@
 
 > **翻译说明：** 本页是与 [英文源规格](/spec/03-runtime/23-session-state-tree) 一一对应的文档。代码、协议字段和标识符保持原文；如翻译与英文源事实有歧义，以英文版本为准。
 
-- 状态：**阶段 1–4 已实现**
+- 状态：**阶段 1–5 已实现**
 - 日期：2026-12-25
 - 产品名：**归元千树**（Guiyuan Qianshu；英文/技术标识继续使用 `state tree`、`session_states`、`session.tree` 等）
 - 范围：把用户的原始状态机设计与当前 `feat/session-tree` 实现逐项比对，并记录分期实现方案。
@@ -12,7 +12,7 @@
 
 归元千树把整个 agent 会话看作由若干不可变状态组成的状态机：一个状态是 agent 上下文与其外部资源状态的组合。名字中的“归元”指回到不可变快照，“千树”指根在顶端的状态树。上下文、目录快照以及把二者固定下来的不可变状态节点三位一体；同一节点分出的不同分支是彼此平行的世界，用户可以随时切换和探索。
 
-阶段 1–4 实现了下文所述存储、只读 RPC、独立状态树窗口、带目录/转录恢复与漂移确认/备份状态的事务式切换、`directory-git` provider 加固、旧会话惰性导入以及保留窗口/GC 覆盖；插件资源 provider 仍仅作为文档化扩展点。
+阶段 1–5 实现了下文所述存储、只读 RPC、独立状态树窗口、带目录/转录恢复与漂移确认/备份状态的事务式切换、`directory-git` provider 加固、旧会话惰性导入、保留窗口/GC 覆盖，以及从任一不可变状态派生独立会话；插件资源 provider 仍仅作为文档化扩展点。
 
 ## 0. 用户原始设计（原话）
 
@@ -134,13 +134,15 @@ CREATE INDEX idx_session_states_session_created
 
 CREATE TABLE session_state_resources (
   id              TEXT PRIMARY KEY,
-  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  session_id      TEXT NOT NULL,       -- 捕获该快照的会话；不设 FK（fork 会共享）
   provider        TEXT NOT NULL,       -- 内置：directory-git
   root_key        TEXT NOT NULL,       -- 受管目录的规范化身份
   commit_hash     TEXT NOT NULL,       -- host 快照仓库中的快照提交
   tree_hash       TEXT NOT NULL,       -- 目录状态的 git tree 对象
   created_at      INTEGER NOT NULL
 );
+CREATE INDEX idx_session_state_resources_session
+  ON session_state_resources(session_id);
 
 CREATE TABLE session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -151,7 +153,7 @@ CREATE TABLE session_state_heads (
 
 - `ContextSnapshot`：按顺序引用规范化消息/压缩 blob（`kind + recordHash`），加上有界的会话上下文配置摘要（相关的 provider/model/thinking/mode）和摘要元数据。新状态共享未变消息 blob，只追加增量引用，不复制整份转录。
 - `ResourceSnapshot`（`provider = directory-git`）：一个受管目录根的不可变 git tree（及其 host 快照提交）。该根是会话工作区目录（项目目录、隔离会话 worktree，或临时会话的 scratch 目录），由 `root_key` 标识；本期一个会话状态引用一个目录快照。SQLite 行只存哈希与元数据，文件字节存于 git 对象库。
-- 上下文清单写入采用临时文件 + fsync + 原子 rename；git 对象写入与 commit/tree 发布必须先于 SQLite 状态行/head 更新。启动时清理孤立临时文件/对象和快照仓库，并执行保留/GC：列表返回最近最多 1000 个状态（超出时 `truncated`），启动 GC 删除未被任何状态引用的上下文清单/对象、已删除会话的快照仓库、孤立资源行，以及不再被活跃会话资源行引用的快照 ref/提交；仍被可达状态或活跃会话 head 引用的对象绝不删除。删除会话时删除该会话的快照树/仓库。
+- 上下文清单写入采用临时文件 + fsync + 原子 rename；git 对象写入与 commit/tree 发布必须先于 SQLite 状态行/head 更新。启动时清理孤立临时文件/对象和快照仓库，并执行保留/GC：列表返回最近最多 1000 个状态（超出时 `truncated`），启动 GC 删除未被任何状态引用的上下文清单/对象、未被任何状态引用的资源行、不再被活跃会话或可达资源行需要的快照仓库，以及不再被可达状态引用的快照 ref/提交；仍被可达状态或活跃会话 head 引用的对象绝不删除。派生会话共享源会话的上下文清单与资源行，并通过相对 git alternate 链接源快照仓库，因此删除源会话只移除它自己的转录与不可达数据；共享的清单、资源行和仓库会保留到最后一个引用状态消失。删除会话时仅在其不再被引用后删除该会话自身的快照树/仓库。
 - `directory-git` 加固：单状态最多 10,000 个受管文件（超限标记 `incomplete` 并停止扫描，不阻塞会话）；嵌套 `.gitignore`、`.git/info/exclude` 与 `core.excludesFile` 通过 git 自身规则统一应用（被忽略文件既不进快照也不被恢复删除）；符号链接按链接对象记录且不跟随（目录链接也不展开），恢复时重建链接；submodule gitlink 与 LFS 指针记录在 `unmanaged` 中，恢复不改子模块 HEAD 或其内容；Windows 长路径由 git `core.longpaths` 与 `\\?\`/UNC 归一化处理；git 缺失、不可用或过旧时以 `GIT_UNAVAILABLE`/`GIT_TIMEOUT`/`GIT_VERSION_UNSUPPORTED` 等可观察错误降级，不 panic 也不破坏会话。
 - 旧会话在首次 `session.states.list` 或 `session.states.switch` 时惰性导入：根状态来自当前转录与受管目录，前缀可解析的已归档重生成变体映射为 context 边子状态，重复调用幂等，导入失败只留下 incomplete 根状态且旧会话仍可正常读取。
 
@@ -183,7 +185,7 @@ CREATE TABLE session_state_heads (
 - `session.states.list({sessionId})` → `{sessionId, currentStateId, states: [{id, parentId, edgeKind, resourceDepth, captureStatus, createdAt, summary}], truncated}`；返回窗口所需的紧凑节点/边元数据，不包含文件 payload。
 - `session.states.preview({sessionId, stateId})` → 有界状态摘要：上下文增量（消息数、最后用户/助手文本预览、模型/模式）、目录增量（新增/修改/删除路径及计数和有界 diff 统计）、父节点/边/深度，以及 `unmanaged`/不支持资源警告。悬浮预览懒调用 `preview` 并按状态 ID 缓存。
 - `session.states.switch({sessionId, stateId, expectedCurrentStateId, confirmResourceRestore?})` → 校验后的切换/恢复结果；发出 host 状态变更事件，让主窗口和状态树窗口刷新。
-- 后续可选 `session.states.fork({sessionId, stateId})`：以选中状态为根创建独立会话；第一阶段的切换/继续闭环不要求它。
+- `session.states.fork({sessionId, stateId, confirmResourceRestore?})` → `{sessionId, stateId, backupStateId?}`：以选中状态为根创建一个独立的新会话，不移动源会话的转录与当前 head。源会话必须本地、空闲，目标状态必须完整；在源会话迁移锁内把受管目录当前 tree 哈希与**目标状态**的 `resource_tree_hash` 比较（不同于 switch 对比当前 head）。漂移时返回与 switch 同形的 `STATE_CONFLICT`；`confirmResourceRestore: true` 时先把漂移目录保存为源会话当前 head 的子备份状态（`backupStateId`，不移动源 head），再用 switch 的恢复原语把目录恢复到目标 tree。新会话复制源会话的项目绑定/工作区（`project_id`/cwd）与当前 `permission_mode`；标题规则为源标题加 `" (branch)"`；转录与索引由目标上下文快照重写并保留不可变消息 ID（schema v26 将 `messages.id` 唯一性限定在会话内），上下文配置（provider/model/thinking/mode）取自目标状态捕获时的配置。根状态为 `edge_kind='root'`、`resource_depth=0`、`capture_status='complete'`，直接复用目标状态的 `context_snapshot_id` / `resource_snapshot_id` / `resource_tree_hash`（不复制快照或提交），`transition_kind='fork'`，摘要写入 `origin: { kind: "fork", sessionId, stateId }`（源会话与源状态），head 指向该根状态。源会话转录和 head 不变；确认恢复后源目录与源 head 不一致会在源会话下次切换时表现为漂移冲突，这是预期。共享的源会话上下文/资源数据会在源会话删除后保留到最后一个引用状态消失；派生会话仓库通过相对 git alternate 链接源快照对象。新会话行、索引、根状态与 head 在一个 SQLite 事务中落库，转录先行写入并在失败时清理，崩溃时通过 `state-snapshots/restore/` 的 `kind: "fork"` 日志前滚。成功后发 `session.statesForked` host 事件；Electron main 将其转成 `sessionsChanged`（`reason: "session.states.fork"`, `selectSessionId` 为新会话），主窗口刷新列表并切到新会话，状态树窗口仍留在源会话。
 
 独立状态树窗口由瘦 Electron main 进程创建的 `BrowserWindow`（窗口路由 `state-tree?sessionId=...`、隔离 preload；渲染器不直接访问 SQLite/文件系统）。从顶栏/菜单作为独立窗口打开；保存自身选中节点，监听状态事件，会话删除或项目切换时干净关闭。切换后用户仍在主窗口输入框继续。
 
@@ -235,6 +237,12 @@ CREATE TABLE session_state_heads (
 - 加固 `directory-git` 边界情况（大仓库、符号链接、submodule 作为 unmanaged、git 缺失/不可用、路径长度/Windows 行为、嵌套 ignore 规则），非目录资源仍不在范围内。
 - 惰性导入已有会话（当前转录 + 当前目录作为根状态；可选择性把旧重生成变体映射为 context 边分支），不破坏旧数据。
 - 增加保留上限/GC 验证、大会话性能基准、迁移/升级测试和完整回归覆盖。插件 provider 接口仅作为文档化扩展点，不在本期实现。E2E 仍须遵守同样的 10 分钟空闲约束。
+
+### 阶段 5 — 从状态派生会话
+
+- 添加 `session.states.fork`：校验源会话本地/空闲与目标状态完整，按目标 tree 做漂移冲突与显式备份/恢复，创建同项目、同上下文配置及权限策略的新会话；根状态直接引用目标状态的上下文/资源快照并写入 `origin`，源会话转录与 head 不变。
+- 接入状态树窗口的「从此状态新建会话」动作与冲突确认流程，守卫复用运行中/远程/只读守卫；成功后发 host 事件让主窗口刷新并切到新会话，状态树窗口保持源会话。schema v26 将消息 ID 唯一性限定到会话以支持共享不可变快照。
+- 验证：host-core 覆盖 fork 正常路径、incomplete/运行中/远程拒绝、漂移确认备份与恢复、失败原子性、崩溃恢复日志、fork 后继续捕获的边/深度，以及删除源会话与启动 GC 后共享快照仍可用；desktop JS 覆盖动作可见性与守卫、冲突确认、fork 调用载荷及主窗口通知；迁移与全量回归保持通过。
 
 ## 4. 待评审决策
 
