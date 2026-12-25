@@ -670,6 +670,7 @@ fn state_switch_rpc_err(error: crate::session_states::StateSwitchError) -> JsonR
                 "currentStateId": current,
             })),
         },
+        StateSwitchError::Unavailable { code, message } => rpc_err(1000, message, &code),
         StateSwitchError::ResourceConflict(conflict) => {
             let message = if conflict.paths.is_empty() {
                 "managed directory drifted from the current state; confirmResourceRestore is required".to_string()

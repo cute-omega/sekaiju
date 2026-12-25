@@ -84,6 +84,8 @@ pub struct GitRunner {
     program: PathBuf,
     path_env: Option<String>,
     timeout: Duration,
+    #[cfg(test)]
+    reported_version: Option<String>,
 }
 
 impl Default for GitRunner {
@@ -94,6 +96,8 @@ impl Default for GitRunner {
             // tool already uses (D181) so the same git is found.
             path_env: crate::tools::shell::user_login_path().map(str::to_string),
             timeout: DEFAULT_TIMEOUT,
+            #[cfg(test)]
+            reported_version: None,
         }
     }
 }
@@ -105,6 +109,26 @@ impl GitRunner {
             program: program.into(),
             ..Self::default()
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_reported_version(program: impl Into<PathBuf>, reported_version: &str) -> Self {
+        Self {
+            program: program.into(),
+            reported_version: Some(reported_version.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// `git --version` output. Tests may override the reported version to
+    /// exercise graceful degradation when the installed git is too old.
+    pub async fn version_text(&self) -> Result<String, GitError> {
+        #[cfg(test)]
+        if let Some(version) = &self.reported_version {
+            return Ok(version.clone());
+        }
+        let output = self.output(Path::new("."), &["--version"]).await?;
+        Self::checked(&["--version"], output)
     }
 
     /// Run git in `dir` and return stdout; a non-zero exit is an error.

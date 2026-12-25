@@ -76,8 +76,30 @@ pub enum StateSwitchError {
         expected: String,
         current: Option<String>,
     },
+    Unavailable {
+        code: String,
+        message: String,
+    },
     ResourceConflict(Box<StateConflict>),
     Internal(anyhow::Error),
+}
+
+const GIT_FAILURE_CODES: &[&str] = &["GIT_UNAVAILABLE", "GIT_TIMEOUT", "GIT_VERSION_UNSUPPORTED"];
+
+fn classify_git_failure(error: &anyhow::Error) -> Option<StateSwitchError> {
+    let message = error.to_string();
+    GIT_FAILURE_CODES
+        .iter()
+        .find(|code| message.starts_with(**code))
+        .map(|code| StateSwitchError::Unavailable {
+            code: (*code).to_string(),
+            message,
+        })
+}
+
+fn git_or_internal(context: &str, error: anyhow::Error) -> StateSwitchError {
+    classify_git_failure(&error)
+        .unwrap_or_else(|| StateSwitchError::Internal(anyhow!("{context}: {error}")))
 }
 
 impl From<anyhow::Error> for StateSwitchError {
@@ -530,7 +552,7 @@ pub async fn switch(
     let canonical = crate::workspace::simple_canonicalize(&root)
         .with_context(|| format!("resolve managed directory {}", root.display()))
         .map_err(StateSwitchError::Internal)?;
-    let root_key = canonical.to_string_lossy().replace('\\', "/");
+    let root_key = directory::root_key_for_path(&canonical);
     if root_key != target.resource_root_key {
         return Err(StateSwitchError::Invalid(
             "state snapshot belongs to a different managed directory".to_string(),
@@ -544,6 +566,9 @@ pub async fn switch(
     let git = GitRunner::default();
     let git_dir =
         directory::snapshot_repo_dir(&data_dir, &session_id).map_err(StateSwitchError::Internal)?;
+    directory::ensure_snapshot_git(&git)
+        .await
+        .map_err(|error| git_or_internal("git unavailable", error))?;
     verify_target_objects(&git, &git_dir, &target).await?;
 
     let actual_tree = directory::current_tree_hash(
@@ -554,9 +579,7 @@ pub async fn switch(
         SnapshotBudget::default(),
     )
     .await
-    .map_err(|error| {
-        StateSwitchError::Internal(anyhow!("scan managed directory failed: {error}"))
-    })?;
+    .map_err(|error| git_or_internal("scan managed directory failed", error))?;
     let expected_head_tree = current.resource_tree_hash.clone();
     let mut backup_state_id: Option<String> = None;
     let mut new_head_id = current.id.clone();
@@ -589,9 +612,7 @@ pub async fn switch(
             SnapshotBudget::default(),
         )
         .await
-        .map_err(|error| {
-            StateSwitchError::Internal(anyhow!("capture drift backup failed: {error}"))
-        })?;
+        .map_err(|error| git_or_internal("capture drift backup failed", error))?;
         if snapshot.tree_hash != actual_tree {
             // The workspace changed between the scan and the backup capture.
             // Return a fresh conflict instead of overwriting either version.
@@ -646,10 +667,11 @@ pub async fn switch(
         &target.resource_tree,
     )
     .await
-    .map_err(|error| {
-        StateSwitchError::Internal(anyhow!(
+    .map_err(|error| match classify_git_failure(&error) {
+        Some(failure) => failure,
+        None => StateSwitchError::Internal(anyhow!(
             "restore managed directory failed (recovery journal retained): {error}"
-        ))
+        )),
     })?;
     update_journal(&data_dir, &mut journal, JOURNAL_DIRECTORY_RESTORED)
         .map_err(StateSwitchError::Internal)?;

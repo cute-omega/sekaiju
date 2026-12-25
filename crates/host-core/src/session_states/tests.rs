@@ -507,7 +507,6 @@ async fn oversized_directory_and_remote_session_are_incomplete() {
         let error = state_node.summary.capture_error.as_deref().unwrap_or("");
         assert!(error.contains("exceeds budget"), "{error}");
     }
-
     let remote_dir = tempfile::tempdir().unwrap();
     let remote_data = remote_dir.path().join("data");
     fs::create_dir_all(&remote_data).unwrap();
@@ -1190,6 +1189,499 @@ async fn running_and_remote_sessions_reject_switch_and_publish_guards() {
     .await
     .unwrap_err();
     assert!(matches!(error, StateSwitchError::PermissionDenied(_)));
+}
+
+#[tokio::test]
+async fn git_ignore_sources_and_restore_consistency() {
+    let (dir, state, session_id, project) = setup_repo_session().await;
+    let git_cmd = crate::session_worktrees::test_support::git_cmd;
+    fs::create_dir_all(project.join("sub")).unwrap();
+    fs::write(project.join("sub/keep.txt"), "keep\n").unwrap();
+    fs::write(project.join("sub/.gitignore"), "nested-ignored.txt\n").unwrap();
+    fs::write(project.join("sub/nested-ignored.txt"), "nested\n").unwrap();
+    fs::write(
+        project.join(".gitignore"),
+        "ignored.txt\nbuild/\nroot-ignored.txt\n",
+    )
+    .unwrap();
+    fs::write(project.join("root-ignored.txt"), "root\n").unwrap();
+    let info_exclude = project.join(".git/info/exclude");
+    let mut info = fs::read_to_string(&info_exclude).unwrap_or_default();
+    info.push_str("info-ignored.txt\n");
+    fs::write(&info_exclude, info).unwrap();
+    fs::write(project.join("info-ignored.txt"), "info\n").unwrap();
+    let global_ignore = dir.path().join("global-ignore");
+    fs::write(&global_ignore, "global-ignored.txt\n").unwrap();
+    git_cmd(
+        &project,
+        &[
+            "config",
+            "core.excludesFile",
+            &global_ignore.to_string_lossy(),
+        ],
+    );
+    fs::write(project.join("global-ignored.txt"), "global\n").unwrap();
+    fs::write(project.join(".pi-desktopignore"), "workspace-ignored.txt\n").unwrap();
+    fs::write(project.join("workspace-ignored.txt"), "workspace\n").unwrap();
+    let ignored_files = [
+        "root-ignored.txt",
+        "info-ignored.txt",
+        "global-ignored.txt",
+        "sub/nested-ignored.txt",
+        "workspace-ignored.txt",
+    ];
+
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    let tree = state_row(&state, &session_id, &s1_id)
+        .await
+        .resource_tree_hash;
+    let git = GitRunner::default();
+    let repo_dir = directory::snapshot_repo_dir(&state.lock().await.data_dir, &session_id).unwrap();
+    let names = git
+        .run_git_dir(&repo_dir, &["ls-tree", "-r", "--name-only", "-z", &tree])
+        .await
+        .unwrap();
+    for ignored in ignored_files {
+        assert!(
+            !names.split('\0').any(|name| name == ignored),
+            "{ignored} leaked into snapshot tree: {names:?}"
+        );
+        assert!(
+            listed.states[1]
+                .summary
+                .resource
+                .unmanaged
+                .ignored
+                .iter()
+                .any(|path| path == ignored),
+            "{ignored} missing from unmanaged ignored report: {:?}",
+            listed.states[1].summary.resource.unmanaged
+        );
+    }
+    assert!(!listed.states[1]
+        .summary
+        .resource
+        .unmanaged
+        .ignored
+        .contains(&"sub/keep.txt".to_string()));
+
+    fs::write(project.join("README.md"), "state2\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    for ignored in ignored_files {
+        fs::write(project.join(ignored), format!("drift-{ignored}\n")).unwrap();
+    }
+    let result = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.current_state_id, s1_id);
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    for ignored in ignored_files {
+        assert_eq!(
+            fs::read_to_string(project.join(ignored)).unwrap(),
+            format!("drift-{ignored}\n"),
+            "restore touched ignored file {ignored}"
+        );
+    }
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s2_id.clone(),
+            expected_current_state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "state2\n"
+    );
+    for ignored in ignored_files {
+        assert_eq!(
+            fs::read_to_string(project.join(ignored)).unwrap(),
+            format!("drift-{ignored}\n"),
+            "forward restore touched ignored file {ignored}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn symlinks_are_snapshotted_and_restored_as_links_not_followed() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    let file_link = crate::session_worktrees::test_support::try_link_file(
+        std::path::Path::new("README.md"),
+        &project.join("link.txt"),
+    );
+    let dir_link = try_link_dir(std::path::Path::new("dir"), &project.join("linkdir"));
+    if !file_link && !dir_link {
+        eprintln!("symlink creation is not permitted on this host; skipping symlink assertions");
+        return;
+    }
+    fs::write(project.join("other.txt"), "other\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    assert_eq!(listed.states[1].capture_status, "complete");
+    let s1_tree = state_row(&state, &session_id, &s1_id)
+        .await
+        .resource_tree_hash;
+    let git = GitRunner::default();
+    let repo_dir = directory::snapshot_repo_dir(&state.lock().await.data_dir, &session_id).unwrap();
+    let tree_entries = git
+        .run_git_dir(&repo_dir, &["ls-tree", "-r", "-z", &s1_tree])
+        .await
+        .unwrap();
+    assert!(
+        !tree_entries.contains("linkdir/nested.txt"),
+        "symlinked directory was followed: {tree_entries:?}"
+    );
+    if file_link {
+        assert!(
+            tree_entries
+                .split('\0')
+                .any(|entry| entry.starts_with("120000 blob ") && entry.ends_with("\tlink.txt")),
+            "file symlink not stored as mode 120000: {tree_entries:?}"
+        );
+    }
+    if dir_link {
+        assert!(
+            tree_entries
+                .split('\0')
+                .any(|entry| entry.starts_with("120000 blob ") && entry.ends_with("\tlinkdir")),
+            "directory symlink not stored as mode 120000: {tree_entries:?}"
+        );
+    }
+
+    fs::write(project.join("README.md"), "state2\n").unwrap();
+    if file_link {
+        fs::remove_file(project.join("link.txt")).unwrap();
+        crate::session_worktrees::test_support::try_link_file(
+            std::path::Path::new("other.txt"),
+            &project.join("link.txt"),
+        );
+    }
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    if file_link {
+        let meta = fs::symlink_metadata(project.join("link.txt")).unwrap();
+        assert!(meta.file_type().is_symlink());
+        let target = fs::read_link(project.join("link.txt")).unwrap();
+        assert_eq!(target.to_string_lossy().replace('\\', "/"), "README.md");
+    }
+    if dir_link {
+        let meta = fs::symlink_metadata(project.join("linkdir")).unwrap();
+        assert!(meta.file_type().is_symlink());
+        let target = fs::read_link(project.join("linkdir")).unwrap();
+        assert_eq!(target.to_string_lossy().replace('\\', "/"), "dir");
+        assert_eq!(
+            fs::read_to_string(project.join("dir/nested.txt")).unwrap(),
+            "nested\n"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn try_link_dir(target: &std::path::Path, link: &std::path::Path) -> bool {
+    std::os::unix::fs::symlink(target, link).is_ok()
+}
+
+#[cfg(windows)]
+fn try_link_dir(target: &std::path::Path, link: &std::path::Path) -> bool {
+    const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+    match std::os::windows::fs::symlink_dir(target, link) {
+        Ok(()) => true,
+        Err(error) if error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) => false,
+        Err(error) => panic!("directory symlink failed: {error}"),
+    }
+}
+
+#[tokio::test]
+async fn submodule_and_lfs_pointer_stay_unmanaged_and_untouched_by_restore() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    let git_cmd = crate::session_worktrees::test_support::git_cmd;
+    let nested = crate::session_worktrees::test_support::init_repo(&project.join("sub"));
+    fs::write(nested.join("inside.txt"), "sub one\n").unwrap();
+    git_cmd(&nested, &["add", "inside.txt"]);
+    git_cmd(&nested, &["commit", "-q", "-m", "sub one"]);
+    let lfs_pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 3\n";
+    fs::write(project.join("asset.bin"), lfs_pointer).unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    let unmanaged = &listed.states[1].summary.resource.unmanaged;
+    assert!(unmanaged.submodules.iter().any(|path| path == "sub"));
+    assert!(unmanaged
+        .lfs_pointers
+        .iter()
+        .any(|path| path == "asset.bin"));
+    let tree = state_row(&state, &session_id, &s1_id)
+        .await
+        .resource_tree_hash;
+    let git = GitRunner::default();
+    let repo_dir = directory::snapshot_repo_dir(&state.lock().await.data_dir, &session_id).unwrap();
+    let names = git
+        .run_git_dir(&repo_dir, &["ls-tree", "-r", "--name-only", "-z", &tree])
+        .await
+        .unwrap();
+    assert!(!names.split('\0').any(|name| name == "sub"));
+    assert!(!names.split('\0').any(|name| name == "asset.bin"));
+
+    fs::write(project.join("README.md"), "state2\n").unwrap();
+    fs::write(project.join("asset.bin"), lfs_pointer.replace("abc", "def")).unwrap();
+    fs::write(nested.join("inside.txt"), "sub two\n").unwrap();
+    git_cmd(&nested, &["add", "inside.txt"]);
+    git_cmd(&nested, &["commit", "-q", "-m", "sub two"]);
+    let sub_head = git_cmd(&nested, &["rev-parse", "HEAD"]);
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    assert_eq!(git_cmd(&nested, &["rev-parse", "HEAD"]), sub_head);
+    assert_eq!(
+        fs::read_to_string(nested.join("inside.txt")).unwrap(),
+        "sub two\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("asset.bin")).unwrap(),
+        lfs_pointer.replace("abc", "def")
+    );
+}
+
+#[tokio::test]
+async fn over_ten_thousand_files_marks_the_root_incomplete_without_corrupting_the_session() {
+    let (_dir, state, session_id, project) = setup_local().await;
+    assert_eq!(directory::MAX_SNAPSHOT_FILES, 10_000);
+    for index in 0..10_000usize {
+        fs::write(project.join(format!("f{index:05}.txt")), b"x").unwrap();
+    }
+    let (guard, result) =
+        begin_transition_with_budget(&state, &session_id, SnapshotBudget::default()).await;
+    result.unwrap();
+    drop(guard);
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.states.len(), 1);
+    assert_eq!(listed.states[0].capture_status, "incomplete");
+    let error = listed.states[0]
+        .summary
+        .capture_error
+        .as_deref()
+        .unwrap_or("");
+    assert!(error.contains("exceeds budget"), "{error}");
+    assert!(error.contains("10000"), "{error}");
+    assert!(
+        listed.states[0]
+            .summary
+            .resource
+            .unmanaged
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("exceeds budget")),
+        "incomplete resource should carry the unmanaged note"
+    );
+    let st = state.lock().await;
+    assert!(
+        sessions::get_session(&st.db, &session_id)
+            .unwrap()
+            .is_some(),
+        "failed snapshot must not corrupt the legacy session"
+    );
+}
+
+#[tokio::test]
+async fn missing_old_or_unavailable_git_reports_codes_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let project = dir.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("README.md"), "hello\n").unwrap();
+    let missing = GitRunner::with_program(dir.path().join("missing-git"));
+    let error = directory::snapshot_directory(
+        &missing,
+        &data_dir,
+        "session-missing-git",
+        &project,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().starts_with("GIT_UNAVAILABLE:"), "{error}");
+    assert!(error.to_string().contains("git executable was not found"));
+
+    let old = GitRunner::with_reported_version("git", "git version 1.9.0\n");
+    let error = directory::snapshot_directory(
+        &old,
+        &data_dir,
+        "session-old-git",
+        &project,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.to_string().starts_with("GIT_VERSION_UNSUPPORTED:"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("older than required"));
+    let error = directory::restore_tree(&old, &data_dir, "session-old-git", &project, "a", "b")
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().starts_with("GIT_VERSION_UNSUPPORTED:"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn root_key_normalizes_windows_prefixes_and_long_paths_are_restorable() {
+    assert_eq!(
+        directory::root_key_for_path(std::path::Path::new(r"\\?\C:\work\app")),
+        "C:/work/app"
+    );
+    assert_eq!(
+        directory::root_key_for_path(std::path::Path::new(r"\\?\UNC\server\share\proj")),
+        "//server/share/proj"
+    );
+
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    let mut deep = project.clone();
+    for _ in 0..10 {
+        deep.push("long-segment-abcdefghijklmnopqrstuv");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let deep_file = deep.join("deep.txt");
+    assert!(deep_file.to_string_lossy().len() > 260);
+    fs::write(&deep_file, "long one\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    assert_eq!(
+        listed.states[1].capture_status, "complete",
+        "{:?}",
+        listed.states[1].summary.capture_error
+    );
+    fs::write(&deep_file, "long two\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fs::read_to_string(&deep_file).unwrap(), "long one\n");
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s2_id.clone(),
+            expected_current_state_id: s1_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fs::read_to_string(&deep_file).unwrap(), "long two\n");
 }
 
 #[tokio::test]

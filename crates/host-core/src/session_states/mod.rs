@@ -476,7 +476,8 @@ async fn capture_node(
             }
         }
         Err(reason) => {
-            capture_errors.push(reason);
+            capture_errors.push(reason.clone());
+            resource_summary.unmanaged.note = Some(reason);
             // Keep the last complete resource reference so later complete
             // captures compare against the nearest verified ancestor.
             if let Some((snapshot_id, tree_hash, base_depth)) = {

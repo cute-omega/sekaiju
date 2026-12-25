@@ -5,9 +5,8 @@
 //! snapshot repository under `data_dir/state-snapshots/git/<sessionId>.git`;
 //! the user's project `.git` refs/index/HEAD are never touched.
 
-use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -15,12 +14,17 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::ResourceDelta;
-use crate::session_worktrees::git::{GitError, GitOutput, GitRunner};
+use crate::session_worktrees::git::{parse_version, GitError, GitOutput, GitRunner};
 use crate::tools::ignore_rules;
 
 pub const PROVIDER: &str = "directory-git";
-pub const MAX_SNAPSHOT_FILES: usize = 50_000;
+/// Hard capture cap. A larger worktree marks the state incomplete instead of
+/// staging an unbounded tree; the scan stops as soon as the cap is crossed.
+pub const MAX_SNAPSHOT_FILES: usize = 10_000;
 pub const MAX_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Oldest git whose tree/index plumbing and `--git-dir` behavior this provider
+/// relies on.
+pub const MIN_GIT_VERSION: (u32, u32) = (2, 20);
 const MAX_UNMANAGED_ENTRIES: usize = 64;
 const MAX_LFS_POINTER_BYTES: u64 = 2048;
 const LFS_POINTER_PREFIX: &[u8] = b"version https://git-lfs.github.com/spec/v1";
@@ -77,6 +81,62 @@ pub fn snapshots_root(data_dir: &Path) -> PathBuf {
     data_dir.join("state-snapshots")
 }
 
+/// Stable root identity spelling: forward slashes, no Windows extended-length
+/// prefix (`\\?\` or `\\?\UNC\`). This keeps `root_key` comparable across
+/// short/long path spellings and UNC shares.
+pub fn root_key_for_path(path: &Path) -> String {
+    normalize_root_key(&path.to_string_lossy())
+}
+
+fn normalize_root_key(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    if let Some(rest) = normalized.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = normalized.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        normalized
+    }
+}
+
+/// Translate provider git failures into observable error codes. Callers
+/// record the message on an incomplete state instead of panicking or failing
+/// the surrounding session operation.
+pub(super) fn snapshot_git_error(context: &str, error: GitError) -> anyhow::Error {
+    match error {
+        GitError::Missing => {
+            anyhow!("GIT_UNAVAILABLE: {context}: git executable was not found")
+        }
+        GitError::Spawn(_) | GitError::Failed { .. } => {
+            anyhow!("GIT_UNAVAILABLE: {context}: {error}")
+        }
+        GitError::Timeout { .. } => anyhow!("GIT_TIMEOUT: {context}: {error}"),
+    }
+}
+
+pub(crate) async fn ensure_snapshot_git(git: &GitRunner) -> Result<()> {
+    let text = git
+        .version_text()
+        .await
+        .map_err(|error| snapshot_git_error("check git version", error))?;
+    let Some(version) = parse_version(&text) else {
+        return Err(anyhow!(
+            "GIT_VERSION_UNSUPPORTED: unreadable git version output {:?}",
+            text.trim()
+        ));
+    };
+    if version < MIN_GIT_VERSION {
+        return Err(anyhow!(
+            "GIT_VERSION_UNSUPPORTED: git {}.{} is older than required {}.{}",
+            version.0,
+            version.1,
+            MIN_GIT_VERSION.0,
+            MIN_GIT_VERSION.1
+        ));
+    }
+    Ok(())
+}
+
 pub fn tmp_dir(data_dir: &Path) -> PathBuf {
     snapshots_root(data_dir).join(SNAPSHOT_TMP_DIR)
 }
@@ -129,14 +189,14 @@ struct TempFiles {
 }
 
 impl TempFiles {
-    fn create(data_dir: &Path, root: &Path) -> Result<Self> {
+    fn create(data_dir: &Path, root: &Path, extra_excludes: &[PathBuf]) -> Result<Self> {
         let dir = tmp_dir(data_dir);
         fs::create_dir_all(&dir)?;
         let id = Uuid::new_v4().to_string();
         let index = dir.join(format!("index-{id}"));
         let excludes = dir.join(format!("excludes-{id}"));
         let attributes = dir.join(format!("attributes-{id}"));
-        write_excludes(&excludes, data_dir, root)?;
+        write_excludes(&excludes, data_dir, root, extra_excludes)?;
         fs::write(&attributes, "")?;
         Ok(Self {
             index,
@@ -144,6 +204,63 @@ impl TempFiles {
             attributes,
         })
     }
+}
+
+/// Resolve the ignore files that git would honor for the managed root outside
+/// `.gitignore` itself: the repository's `.git/info/exclude` and the
+/// configured/global `core.excludesFile`. They are passed into the host
+/// snapshot index so ignore behavior matches the user's repository.
+async fn resolved_git_exclude_files(git: &GitRunner, root: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    if let Ok(output) = git
+        .run(root, &["rev-parse", "--git-path", "info/exclude"])
+        .await
+    {
+        let raw = output.trim();
+        if !raw.is_empty() {
+            let path = PathBuf::from(raw);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            };
+            if path.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    let configured = match git
+        .run(root, &["config", "--path", "--get", "core.excludesFile"])
+        .await
+    {
+        Ok(output) if !output.trim().is_empty() => {
+            let path = PathBuf::from(output.trim());
+            let path = if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            };
+            Some(path)
+        }
+        _ => default_global_gitignore(),
+    };
+    if let Some(path) = configured {
+        if path.is_file() && !files.iter().any(|existing| existing == &path) {
+            files.push(path);
+        }
+    }
+    files
+}
+
+fn default_global_gitignore() -> Option<PathBuf> {
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|home| PathBuf::from(home).join(".config"))
+        })?;
+    Some(config_home.join("git").join("ignore"))
 }
 
 impl Drop for TempFiles {
@@ -155,7 +272,12 @@ impl Drop for TempFiles {
     }
 }
 
-fn write_excludes(path: &Path, data_dir: &Path, root: &Path) -> Result<()> {
+fn write_excludes(
+    path: &Path,
+    data_dir: &Path,
+    root: &Path,
+    extra_files: &[PathBuf],
+) -> Result<()> {
     let mut out = String::new();
     // App default ignore directories and files (spec 15 §4).
     for dir in ignore_rules::DEFAULT_IGNORE_DIRS {
@@ -195,6 +317,22 @@ fn write_excludes(path: &Path, data_dir: &Path, root: &Path) -> Result<()> {
     if user_ignore.is_file() {
         let extra = fs::read_to_string(&user_ignore)
             .with_context(|| format!("read global ignore file {}", user_ignore.display()))?;
+        out.push_str(&extra);
+        if !extra.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    for file in extra_files {
+        let extra = match fs::read(file) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) => {
+                tracing::warn!(path = %file.display(), %error, "git exclude file unreadable; skipped");
+                continue;
+            }
+        };
+        if !out.ends_with('\n') && !out.is_empty() {
+            out.push('\n');
+        }
         out.push_str(&extra);
         if !extra.ends_with('\n') {
             out.push('\n');
@@ -249,16 +387,19 @@ fn check_budget(root: &Path, budget: SnapshotBudget) -> Result<(), String> {
     Ok(())
 }
 
-fn checked(output: GitOutput, args: &[&str]) -> Result<String, GitError> {
+fn checked(output: GitOutput, args: &[&str]) -> Result<String> {
     if output.status == 0 {
         Ok(output.stdout)
     } else {
-        Err(GitError::Failed {
-            args: args.join(" "),
-            status: output.status,
-            stdout: output.stdout,
-            stderr: output.stderr.trim().to_string(),
-        })
+        Err(snapshot_git_error(
+            "run git snapshot command",
+            GitError::Failed {
+                args: args.join(" "),
+                status: output.status,
+                stdout: output.stdout,
+                stderr: output.stderr.trim().to_string(),
+            },
+        ))
     }
 }
 
@@ -268,16 +409,22 @@ async fn snapshot_cmd(
     root: &Path,
     index: &Path,
     args: &[&str],
-) -> Result<GitOutput, GitError> {
-    git.run_snapshot(git_dir, root, index, args).await
+) -> Result<GitOutput> {
+    git.run_snapshot(git_dir, root, index, args)
+        .await
+        .map_err(|error| snapshot_git_error("run git snapshot command", error))
 }
 
-async fn ensure_repo(git: &GitRunner, git_dir: &Path) -> Result<(), GitError> {
+async fn ensure_repo(git: &GitRunner, git_dir: &Path) -> Result<()> {
     if git_dir.join("HEAD").is_file() {
         return Ok(());
     }
-    fs::create_dir_all(git_dir).map_err(GitError::Spawn)?;
-    git.run(git_dir, &["init", "--bare", "--quiet"]).await?;
+    fs::create_dir_all(git_dir).map_err(|error| {
+        snapshot_git_error("create snapshot repository", GitError::Spawn(error))
+    })?;
+    git.run(git_dir, &["init", "--bare", "--quiet"])
+        .await
+        .map_err(|error| snapshot_git_error("init snapshot repository", error))?;
     Ok(())
 }
 
@@ -321,6 +468,8 @@ async fn stage_worktree_tree(
         &excludes_arg,
         "-c",
         &attributes_arg,
+        "-c",
+        "core.symlinks=true",
         "-c",
         "core.autocrlf=false",
         "-c",
@@ -413,6 +562,7 @@ pub async fn snapshot_directory(
     root: &Path,
     budget: SnapshotBudget,
 ) -> Result<DirectorySnapshot> {
+    ensure_snapshot_git(git).await?;
     let metadata = fs::metadata(root)
         .with_context(|| format!("managed directory unavailable: {}", root.display()))?;
     if !metadata.is_dir() {
@@ -423,10 +573,11 @@ pub async fn snapshot_directory(
     }
     let canonical =
         crate::workspace::simple_canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let root_key = canonical.to_string_lossy().replace('\\', "/");
+    let root_key = root_key_for_path(&canonical);
     let git_dir = snapshot_repo_dir(data_dir, session_id)?;
     ensure_repo(git, &git_dir).await?;
-    let temp = TempFiles::create(data_dir, &canonical)?;
+    let extra_excludes = resolved_git_exclude_files(git, &canonical).await;
+    let temp = TempFiles::create(data_dir, &canonical, &extra_excludes)?;
     check_budget(&canonical, budget).map_err(|reason| anyhow!(reason))?;
 
     let staged = stage_worktree_tree(git, &git_dir, &canonical, &temp, budget).await?;
@@ -457,7 +608,7 @@ pub async fn snapshot_directory(
     let snapshot_ref = format!("refs/pi-desktop/snapshots/{commit_hash}");
     git.run_git_dir(&git_dir, &["update-ref", &snapshot_ref, &commit_hash])
         .await
-        .map_err(|error| anyhow!(error.to_string()))?;
+        .map_err(|error| snapshot_git_error("anchor snapshot commit", error))?;
 
     // Ignored entries (including default/sensitive/workspace ignore patterns)
     // are not in the tree; collect a bounded report for the state summary.
@@ -502,6 +653,7 @@ pub async fn current_tree_hash(
     root: &Path,
     budget: SnapshotBudget,
 ) -> Result<String> {
+    ensure_snapshot_git(git).await?;
     let metadata = fs::metadata(root)
         .with_context(|| format!("managed directory unavailable: {}", root.display()))?;
     if !metadata.is_dir() {
@@ -514,7 +666,8 @@ pub async fn current_tree_hash(
         crate::workspace::simple_canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let git_dir = snapshot_repo_dir(data_dir, session_id)?;
     ensure_repo(git, &git_dir).await?;
-    let temp = TempFiles::create(data_dir, &canonical)?;
+    let extra_excludes = resolved_git_exclude_files(git, &canonical).await;
+    let temp = TempFiles::create(data_dir, &canonical, &extra_excludes)?;
     check_budget(&canonical, budget).map_err(|reason| anyhow!(reason))?;
     let staged = stage_worktree_tree(git, &git_dir, &canonical, &temp, budget).await?;
     Ok(staged.tree_hash)
@@ -528,7 +681,8 @@ async fn verify_tree_budget(
 ) -> Result<()> {
     let output = git
         .run_git_dir(git_dir, &["ls-tree", "-r", "-l", "-z", tree_hash])
-        .await?;
+        .await
+        .map_err(|error| snapshot_git_error("verify snapshot budget", error))?;
     let mut files = 0usize;
     let mut bytes = 0u64;
     for entry in output.split('\0').filter(|entry| !entry.is_empty()) {
@@ -614,7 +768,7 @@ pub async fn diff_trees(
             ],
         )
         .await
-        .map_err(|error| anyhow!(error.to_string()))?;
+        .map_err(|error| snapshot_git_error("diff snapshot trees", error))?;
     let mut delta = ResourceDelta::default();
     let mut tokens = output.split('\0').filter(|token| !token.is_empty());
     while let Some(first) = tokens.next() {
@@ -663,352 +817,6 @@ pub async fn diff_trees(
     Ok(delta)
 }
 
-/// Exact changed paths from `from_tree` to `to_tree` (`A`/`M`/`T`/`D`),
-/// used by directory restore. Unlike [`diff_trees`] this is not truncated.
-pub async fn changed_paths(
-    git: &GitRunner,
-    data_dir: &Path,
-    session_id: &str,
-    from_tree: &str,
-    to_tree: &str,
-) -> Result<Vec<(char, String)>> {
-    let git_dir = snapshot_repo_dir(data_dir, session_id)?;
-    let output = git
-        .run_git_dir(
-            &git_dir,
-            &[
-                "diff-tree",
-                "-r",
-                "--no-renames",
-                "--name-status",
-                "-z",
-                from_tree,
-                to_tree,
-            ],
-        )
-        .await
-        .map_err(|error| anyhow!(error.to_string()))?;
-    let mut changes = Vec::new();
-    let mut tokens = output.split('\0').filter(|token| !token.is_empty());
-    while let Some(first) = tokens.next() {
-        let (status, path) = if let Some((status, path)) = first.split_once('\t') {
-            (status.to_string(), path.to_string())
-        } else {
-            let Some(path) = tokens.next() else {
-                break;
-            };
-            (first.to_string(), path.to_string())
-        };
-        let kind = status.chars().next().unwrap_or('M');
-        changes.push((kind, path));
-    }
-    Ok(changes)
-}
-
-#[derive(Debug, Clone)]
-struct TreeEntry {
-    mode: String,
-    oid: String,
-}
-
-async fn list_tree_entries(
-    git: &GitRunner,
-    git_dir: &Path,
-    tree_hash: &str,
-) -> Result<HashMap<String, TreeEntry>> {
-    let output = git
-        .run_git_dir(git_dir, &["ls-tree", "-r", "-z", tree_hash])
-        .await
-        .map_err(|error| anyhow!(error.to_string()))?;
-    let mut entries = HashMap::new();
-    for entry in output.split('\0').filter(|entry| !entry.is_empty()) {
-        let Some((meta, path)) = entry.split_once('\t') else {
-            return Err(anyhow!("malformed ls-tree entry"));
-        };
-        let mut fields = meta.split_whitespace();
-        let mode = fields.next().unwrap_or("").to_string();
-        let kind = fields.next().unwrap_or("");
-        let oid = fields.next().unwrap_or("").to_string();
-        if kind != "blob" || !matches!(mode.as_str(), "100644" | "100755" | "120000") {
-            return Err(anyhow!(
-                "unsupported snapshot tree entry {mode} {kind} for {path}"
-            ));
-        }
-        entries.insert(path.to_string(), TreeEntry { mode, oid });
-    }
-    Ok(entries)
-}
-
-fn relative_components(path: &str) -> Result<Vec<String>> {
-    if path.is_empty() || path.contains('\0') || path.contains('\\') || path.starts_with('/') {
-        return Err(anyhow!("unsafe snapshot path: {path:?}"));
-    }
-    let mut out = Vec::new();
-    for segment in path.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(anyhow!("unsafe snapshot path: {path:?}"));
-        }
-        if segment.eq_ignore_ascii_case(".git") {
-            return Err(anyhow!("snapshot path targets git metadata: {path:?}"));
-        }
-        if segment.contains(':') {
-            return Err(anyhow!("unsafe snapshot path: {path:?}"));
-        }
-        out.push(segment.to_string());
-    }
-    if out.is_empty() {
-        return Err(anyhow!("unsafe snapshot path: {path:?}"));
-    }
-    Ok(out)
-}
-
-fn join_parts(root: &Path, parts: &[String]) -> PathBuf {
-    let mut path = root.to_path_buf();
-    for part in parts {
-        path.push(part);
-    }
-    path
-}
-
-/// Ensure every existing ancestor between `root` and the target is a real
-/// directory, creating missing ones. Symlinked ancestors are refused so a
-/// restore can never escape the managed root through a link planted in it.
-fn ensure_safe_parents(root: &Path, parts: &[String]) -> Result<PathBuf> {
-    let mut current = root.to_path_buf();
-    for part in &parts[..parts.len().saturating_sub(1)] {
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(anyhow!(
-                        "refusing snapshot path through symlink: {}",
-                        current.display()
-                    ));
-                }
-                if !meta.is_dir() {
-                    return Err(anyhow!(
-                        "snapshot parent is not a directory: {}",
-                        current.display()
-                    ));
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&current)
-                    .with_context(|| format!("create {}", current.display()))?;
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("inspect {}", current.display()));
-            }
-        }
-    }
-    Ok(current)
-}
-
-fn write_blob_file(root: &Path, parts: &[String], bytes: &[u8], executable: bool) -> Result<()> {
-    let parent = ensure_safe_parents(root, parts)?;
-    let target = join_parts(root, parts);
-    if let Ok(meta) = fs::symlink_metadata(&target) {
-        if meta.is_dir() {
-            return Err(anyhow!(
-                "snapshot file collides with a directory: {}",
-                target.display()
-            ));
-        }
-        if meta.file_type().is_symlink() {
-            fs::remove_file(&target)
-                .with_context(|| format!("replace symlink {}", target.display()))?;
-        }
-        // Windows refuses to replace a read-only target; clearing the readonly
-        // bit before the rename is the intended cross-platform fallback.
-        #[cfg(windows)]
-        #[allow(clippy::permissions_set_readonly_false)]
-        if meta.permissions().readonly() {
-            let mut permissions = meta.permissions();
-            permissions.set_readonly(false);
-            let _ = fs::set_permissions(&target, permissions);
-        }
-    }
-    let temp = parent.join(format!(".pi-state-restore-{}.tmp", Uuid::new_v4()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .with_context(|| format!("create restore temp {}", temp.display()))?;
-    let result = (|| -> Result<()> {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    drop(file);
-    if let Err(error) = result {
-        let _ = fs::remove_file(&temp);
-        return Err(error);
-    }
-    #[cfg(unix)]
-    if executable {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(0o755));
-    }
-    #[cfg(not(unix))]
-    let _ = executable;
-    if let Err(error) = fs::rename(&temp, &target) {
-        let _ = fs::remove_file(&temp);
-        return Err(error).with_context(|| format!("replace {}", target.display()));
-    }
-    #[cfg(unix)]
-    if let Ok(dir) = fs::File::open(&parent) {
-        let _ = dir.sync_all();
-    }
-    Ok(())
-}
-
-fn write_symlink_file(root: &Path, parts: &[String], target_text: &str) -> Result<()> {
-    let _parent = ensure_safe_parents(root, parts)?;
-    let target = join_parts(root, parts);
-    if let Ok(meta) = fs::symlink_metadata(&target) {
-        if meta.is_dir() {
-            return Err(anyhow!(
-                "snapshot symlink collides with a directory: {}",
-                target.display()
-            ));
-        }
-        fs::remove_file(&target).with_context(|| format!("replace {}", target.display()))?;
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target_text, &target)
-        .with_context(|| format!("create symlink {}", target.display()))?;
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(target_text, &target)
-        .with_context(|| format!("create symlink {}", target.display()))?;
-    Ok(())
-}
-
-fn remove_snapshot_path(root: &Path, parts: &[String]) -> Result<()> {
-    let mut current = root.to_path_buf();
-    for part in &parts[..parts.len().saturating_sub(1)] {
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-                return Err(anyhow!(
-                    "refusing snapshot delete through non-directory: {}",
-                    current.display()
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                return Err(error).with_context(|| format!("inspect {}", current.display()));
-            }
-        }
-    }
-    let target = join_parts(root, parts);
-    match fs::symlink_metadata(&target) {
-        Ok(meta) => {
-            if meta.is_dir() {
-                return Err(anyhow!(
-                    "snapshot delete collides with a directory: {}",
-                    target.display()
-                ));
-            }
-            fs::remove_file(&target).with_context(|| format!("delete {}", target.display()))?;
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).with_context(|| format!("inspect {}", target.display())),
-    }
-    // Prune directories emptied by the deletion, never touching a non-empty
-    // directory (ignored or out-of-scope files keep it alive).
-    for end in (1..parts.len()).rev() {
-        let dir = join_parts(root, &parts[..end]);
-        if fs::remove_dir(&dir).is_err() {
-            break;
-        }
-    }
-    Ok(())
-}
-
-/// Restore the managed directory from `from_tree` to `to_tree`. Only paths in
-/// the git diff are touched; writes go through a sibling temp file + rename and
-/// deletions remove files only. `.git`, ignored, and out-of-scope paths are
-/// unreachable from the snapshot trees and are additionally guarded by path
-/// validation. Returns the applied bounded delta.
-pub async fn restore_tree(
-    git: &GitRunner,
-    data_dir: &Path,
-    session_id: &str,
-    root: &Path,
-    from_tree: &str,
-    to_tree: &str,
-) -> Result<ResourceDelta> {
-    let metadata = fs::metadata(root)
-        .with_context(|| format!("managed directory unavailable: {}", root.display()))?;
-    if !metadata.is_dir() {
-        return Err(anyhow!(
-            "managed directory is not a directory: {}",
-            root.display()
-        ));
-    }
-    let canonical =
-        crate::workspace::simple_canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let git_dir = snapshot_repo_dir(data_dir, session_id)?;
-    if !git_dir.join("HEAD").is_file() {
-        return Err(anyhow!("state snapshot repository is missing"));
-    }
-    let target_kind = git
-        .run_git_dir(&git_dir, &["cat-file", "-t", to_tree])
-        .await
-        .map_err(|error| anyhow!("target snapshot tree unavailable: {error}"))?;
-    if target_kind.trim() != "tree" {
-        return Err(anyhow!("target snapshot object is not a tree"));
-    }
-    let delta = diff_trees(git, data_dir, session_id, from_tree, to_tree).await?;
-    let changes = changed_paths(git, data_dir, session_id, from_tree, to_tree).await?;
-    let entries = list_tree_entries(git, &git_dir, to_tree).await?;
-
-    // Delete first: replaced directories become empty after removing their
-    // files and are pruned before a file/symlink takes the same path.
-    for (status, path) in &changes {
-        if *status == 'D' {
-            let parts = relative_components(path)?;
-            remove_snapshot_path(&canonical, &parts)?;
-        }
-    }
-    for (status, path) in &changes {
-        if *status == 'D' {
-            continue;
-        }
-        let parts = relative_components(path)?;
-        let entry = entries
-            .get(path)
-            .ok_or_else(|| anyhow!("target tree missing changed path {path:?}"))?;
-        if entry.mode == "120000" {
-            let bytes = git
-                .run_git_dir_bytes(&git_dir, &["cat-file", "blob", &entry.oid])
-                .await
-                .map_err(|error| anyhow!("read symlink blob {path}: {error}"))?;
-            let text = String::from_utf8(bytes)
-                .with_context(|| format!("symlink target is not UTF-8: {path}"))?;
-            write_symlink_file(&canonical, &parts, &text)?;
-        } else {
-            let bytes = git
-                .run_git_dir_bytes(&git_dir, &["cat-file", "blob", &entry.oid])
-                .await
-                .map_err(|error| anyhow!("read blob {path}: {error}"))?;
-            write_blob_file(&canonical, &parts, &bytes, entry.mode == "100755")?;
-        }
-    }
-
-    let verified = current_tree_hash(
-        git,
-        data_dir,
-        session_id,
-        &canonical,
-        SnapshotBudget::default(),
-    )
-    .await?;
-    if verified != to_tree {
-        return Err(anyhow!(
-            "restored directory tree mismatch: expected {to_tree}, got {verified}"
-        ));
-    }
-    Ok(delta)
-}
+#[path = "directory_restore.rs"]
+mod restore;
+pub use restore::restore_tree;
