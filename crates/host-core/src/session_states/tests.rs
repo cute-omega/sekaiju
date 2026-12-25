@@ -3210,6 +3210,8 @@ struct MockProviderState {
     fail_restore: bool,
     timeout_capture: bool,
     calls: Vec<String>,
+    environments: Vec<(String, serde_json::Value)>,
+    restore_environment: Option<serde_json::Value>,
 }
 
 impl MockProviderState {
@@ -3224,6 +3226,8 @@ impl MockProviderState {
             fail_restore: false,
             timeout_capture: false,
             calls: Vec::new(),
+            environments: Vec::new(),
+            restore_environment: None,
         }
     }
 }
@@ -3252,6 +3256,13 @@ async fn mock_provider_response(
         .unwrap_or("")
         .to_string();
     mock.calls.push(format!("{operation}:{target}"));
+    mock.environments.push((
+        operation.clone(),
+        params
+            .get("environment")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    ));
     match operation.as_str() {
         "capture" if mock.fail_capture => return Err("mock capture failed".to_string()),
         "diff" if mock.fail_diff => return Err("mock diff failed".to_string()),
@@ -3308,11 +3319,15 @@ async fn mock_provider_response(
                 .cloned()
                 .ok_or_else(|| "missing target snapshot".to_string())?;
             mock.live = value;
-            Ok(json!({
+            let mut result = json!({
                 "managed": true,
                 "changed": false,
                 "snapshotRef": target
-            }))
+            });
+            if let Some(environment) = &mock.restore_environment {
+                result["environment"] = environment.clone();
+            }
+            Ok(result)
         }
         "classify" => Ok(json!({
             "managed": true,
@@ -3911,4 +3926,224 @@ async fn state_resource_provider_fork_conflicts_restores_and_shares_target_resou
         )
         .unwrap();
     assert!(!still_exists);
+}
+
+#[tokio::test]
+async fn state_resource_provider_carries_environment_and_restores_overlay() {
+    let (dir, state, session_id, _project) = setup_repo_session().await;
+    let mock = Arc::new(StdMutex::new(MockProviderState::new("v1")));
+    let provider_key = install_mock_provider_bridge(
+        &state,
+        &dir.path().join("provider-plugin"),
+        mock.clone(),
+        1_000,
+    )
+    .await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states.last().unwrap().id.clone();
+    {
+        let mock = mock.lock().unwrap();
+        let captures: Vec<&serde_json::Value> = mock
+            .environments
+            .iter()
+            .filter(|(operation, _)| operation == "capture")
+            .map(|(_, environment)| environment)
+            .collect();
+        assert!(!captures.is_empty());
+        assert!(captures
+            .iter()
+            .all(|environment| *environment == &json!([])));
+    }
+
+    let initial_overlay = vec![
+        super::env_overlay::EnvOverlayEntry {
+            name: "APP_MODE".into(),
+            value: Some("dev".into()),
+        },
+        super::env_overlay::EnvOverlayEntry {
+            name: "REMOVE_ME".into(),
+            value: None,
+        },
+    ];
+    {
+        let st = state.lock().await;
+        super::env_overlay::replace_provider_env_overlay(
+            st.db.conn(),
+            &session_id,
+            &provider_key,
+            &initial_overlay,
+        )
+        .unwrap();
+    }
+    append_message(
+        &state,
+        &session_id,
+        message("u2", "user", "second", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s2_id = listed.current_state_id.clone().unwrap();
+    {
+        let mock = mock.lock().unwrap();
+        let (_, environment) = mock
+            .environments
+            .iter()
+            .rev()
+            .find(|(operation, _)| operation == "capture")
+            .unwrap();
+        assert_eq!(
+            environment,
+            &json!([
+                { "name": "APP_MODE", "value": "dev" },
+                { "name": "REMOVE_ME", "value": null }
+            ])
+        );
+    }
+
+    {
+        let mut mock = mock.lock().unwrap();
+        mock.live = "v2".to_string();
+        mock.restore_environment = Some(json!([
+            { "name": "APP_MODE", "value": null },
+            { "name": "TARGET_ONLY", "value": "restored" }
+        ]));
+    }
+    let switched = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id,
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched.current_state_id, s1_id);
+    {
+        let mock = mock.lock().unwrap();
+        let (_, environment) = mock
+            .environments
+            .iter()
+            .rev()
+            .find(|(operation, _)| operation == "diff")
+            .unwrap();
+        assert_eq!(
+            environment,
+            &json!([
+                { "name": "APP_MODE", "value": "dev" },
+                { "name": "REMOVE_ME", "value": null }
+            ])
+        );
+    }
+    let st = state.lock().await;
+    let rows =
+        super::env_overlay::provider_env_overlay(st.db.conn(), &session_id, &provider_key).unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            super::env_overlay::EnvOverlayEntry {
+                name: "APP_MODE".into(),
+                value: None,
+            },
+            super::env_overlay::EnvOverlayEntry {
+                name: "TARGET_ONLY".into(),
+                value: Some("restored".into()),
+            }
+        ]
+    );
+    drop(st);
+
+    let invalid = super::providers::parse_provider_result(
+        &json!({
+            "managed": true,
+            "changed": false,
+            "snapshotRef": "notes-ref-1",
+            "environment": [{ "name": "PATH", "value": "evil" }]
+        }),
+        "plugin:demo.notes:notes",
+    );
+    assert!(invalid.unwrap_err().contains("forbidden"));
+}
+
+#[tokio::test]
+async fn state_resource_provider_fork_restores_and_copies_environment_overlay() {
+    let (dir, state, session_id, _project) = setup_repo_session().await;
+    let mock = Arc::new(StdMutex::new(MockProviderState::new("v1")));
+    let provider_key = install_mock_provider_bridge(
+        &state,
+        &dir.path().join("provider-plugin"),
+        mock.clone(),
+        1_000,
+    )
+    .await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states.last().unwrap().id.clone();
+    append_message(
+        &state,
+        &session_id,
+        message("u2", "user", "second", Some("complete")),
+        "user",
+    )
+    .await;
+    let initial = vec![super::env_overlay::EnvOverlayEntry {
+        name: "APP_MODE".into(),
+        value: Some("source".into()),
+    }];
+    {
+        let st = state.lock().await;
+        super::env_overlay::replace_provider_env_overlay(
+            st.db.conn(),
+            &session_id,
+            &provider_key,
+            &initial,
+        )
+        .unwrap();
+    }
+    {
+        let mut mock = mock.lock().unwrap();
+        mock.live = "v2".to_string();
+        mock.restore_environment = Some(json!([
+            { "name": "TARGET_ONLY", "value": "restored" }
+        ]));
+    }
+    let forked = super::fork(
+        &state,
+        StateForkRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id,
+            confirm_resource_restore: true,
+        },
+    )
+    .await
+    .unwrap();
+    let expected = vec![super::env_overlay::EnvOverlayEntry {
+        name: "TARGET_ONLY".into(),
+        value: Some("restored".into()),
+    }];
+    let st = state.lock().await;
+    assert_eq!(
+        super::env_overlay::provider_env_overlay(st.db.conn(), &session_id, &provider_key).unwrap(),
+        expected
+    );
+    assert_eq!(
+        super::env_overlay::provider_env_overlay(st.db.conn(), &forked.session_id, &provider_key)
+            .unwrap(),
+        expected
+    );
 }

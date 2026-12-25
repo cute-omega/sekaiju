@@ -39,12 +39,13 @@ CREATE TABLE IF NOT EXISTS session_state_heads (
 );
 "#;
 
-/// Current (v27) state-tree schema shared by fresh databases. Resource rows
+/// Current (v28) state-tree schema shared by fresh databases. Resource rows
 /// remember the session that captured them for repository naming, but they are
 /// not cascaded on session deletion: a forked session can still reference the
 /// source snapshot and startup GC removes rows only once unreachable. Plugin
 /// provider rows carry an opaque snapshot_ref and JSON summary, and are linked
-/// to states through `session_state_provider_resources`.
+/// to states through `session_state_provider_resources`. v28 adds per-session
+/// provider environment overlays applied to Bash children.
 pub(crate) const SESSION_STATES_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS session_states (
   id                    TEXT PRIMARY KEY,
@@ -86,6 +87,15 @@ CREATE TABLE IF NOT EXISTS session_state_provider_resources (
 );
 CREATE INDEX IF NOT EXISTS idx_session_state_provider_resources_resource
   ON session_state_provider_resources(resource_snapshot_id);
+
+CREATE TABLE IF NOT EXISTS session_state_env_overlays (
+  session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  provider_key TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  value        TEXT,
+  updated_at   INTEGER NOT NULL,
+  PRIMARY KEY (session_id, provider_key, name)
+);
 
 CREATE TABLE IF NOT EXISTS session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,

@@ -46,7 +46,9 @@ const OUTPUT_CHANNEL_CAPACITY: usize = 64;
 const OUTPUT_NOTIFICATION_INTERVAL: Duration = Duration::from_millis(100);
 const OUTPUT_NOTIFICATION_MAX_CHUNK_BYTES: usize = 16 * 1024;
 const MAX_OUTPUT_NOTIFICATIONS: usize = 1024;
-const RUNNER_CONFIG_MAX_BYTES: usize = 64 * 1024;
+/// Worst-case session overlay (8 providers * 128 entries * ~8 KiB values) has
+/// to fit alongside the command and host-injected environment.
+const RUNNER_CONFIG_MAX_BYTES: usize = 16 * 1024 * 1024;
 const RUNNER_SPAWN_BACKOFFS_MS: [u64; 3] = [50, 100, 250];
 const INTERNAL_RUNNER_ERROR_PREFIX: &str = "PI_DESKTOP_RUNNER_ERROR\t";
 
@@ -218,6 +220,10 @@ struct ToolRunnerStartConfig {
     /// (ADR 0329). Empty for every other call.
     #[serde(default)]
     extra_env: Vec<(String, String)>,
+    /// Session provider environment overlay applied after host-injected
+    /// variables, in provider-key then name order. `None` removes a variable.
+    #[serde(default)]
+    env_overlay: Vec<(String, Option<String>)>,
 }
 
 fn path_has_nul(path: &Path) -> bool {
@@ -247,6 +253,14 @@ fn validate_runner_config(config: &ToolRunnerStartConfig) -> Result<(), String> 
         .is_some_and(|path| path.contains('\0'))
     {
         return Err("runner config contains an environment PATH with an embedded NUL".into());
+    }
+    for (name, value) in &config.env_overlay {
+        if name.is_empty() || name.contains('\0') || name.contains('=') {
+            return Err("runner config contains an invalid overlay environment name".into());
+        }
+        if value.as_deref().is_some_and(|text| text.contains('\0')) {
+            return Err("runner config contains an overlay value with an embedded NUL".into());
+        }
     }
     Ok(())
 }
@@ -403,6 +417,16 @@ pub async fn run_internal_tool_runner() -> Result<i32> {
     }
     for (name, value) in &config.extra_env {
         command.env(name, value);
+    }
+    for (name, value) in &config.env_overlay {
+        match value {
+            Some(value) => {
+                command.env(name, value);
+            }
+            None => {
+                command.env_remove(name);
+            }
+        }
     }
     #[cfg(windows)]
     {
@@ -774,6 +798,9 @@ pub struct BashExecutionOptions {
     pub output_tx: Option<mpsc::UnboundedSender<String>>,
     /// Extra environment for the command, e.g. `PI_PORT` (ADR 0329).
     pub extra_env: Vec<(String, String)>,
+    /// Session provider environment overlay applied after `extra_env`.
+    /// Ordered by provider key then variable name; `None` removes a variable.
+    pub env_overlay: Vec<(String, Option<String>)>,
 }
 
 impl BashExecutionOptions {
@@ -786,6 +813,7 @@ impl BashExecutionOptions {
             cancellation: None,
             output_tx: None,
             extra_env: Vec::new(),
+            env_overlay: Vec::new(),
         }
     }
 }
@@ -2596,6 +2624,16 @@ async fn spawn_tool_runner(
         for (name, value) in &config.extra_env {
             command.env(name, value);
         }
+        for (name, value) in &config.env_overlay {
+            match value {
+                Some(value) => {
+                    command.env(name, value);
+                }
+                None => {
+                    command.env_remove(name);
+                }
+            }
+        }
     }
 
     #[cfg(not(test))]
@@ -2795,6 +2833,7 @@ async fn tool_bash(
         }),
         env_path: shell::user_login_path().map(str::to_string),
         extra_env: options.extra_env.clone(),
+        env_overlay: options.env_overlay.clone(),
     };
     let SpawnedToolRunner {
         pid,
@@ -3260,6 +3299,7 @@ mod tests {
             scratch_dir: None,
             env_path: None,
             extra_env: Vec::new(),
+            env_overlay: Vec::new(),
         };
         let frame = encode_runner_config(&config).unwrap();
         assert_eq!(decode_runner_config(&frame).unwrap().args, config.args);
@@ -3279,6 +3319,7 @@ mod tests {
             scratch_dir: None,
             env_path: None,
             extra_env: Vec::new(),
+            env_overlay: Vec::new(),
         };
         assert!(encode_runner_config(&nul_config).is_err());
     }
@@ -4747,6 +4788,7 @@ mod tests {
                 cancellation: None,
                 output_tx: None,
                 extra_env: Vec::new(),
+                env_overlay: Vec::new(),
             }),
         )
         .await;
@@ -4761,6 +4803,52 @@ mod tests {
         assert!(
             message.contains("timeoutMs"),
             "timeout message says how to extend the budget: {message:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bash_env_overlay_sets_and_removes_variables_after_host_injection() {
+        let ws = tempfile::tempdir().unwrap();
+        let effective = shell::catalog(None)
+            .effective
+            .expect("test platform must have a command shell");
+        let dialect = shell::dialect_for_id(&effective.id).unwrap_or("posix");
+        let command = match dialect {
+            "powershell" => {
+                r#"[Console]::Out.Write("${env:PHASE7_OVERLAY_SET},${env:PHASE7_OVERLAY_REMOVE}")"#
+            }
+            "cmd" => "echo %PHASE7_OVERLAY_SET%,%PHASE7_OVERLAY_REMOVE%",
+            _ => r#"printf '%s,%s' "$PHASE7_OVERLAY_SET" "$PHASE7_OVERLAY_REMOVE""#,
+        };
+        let result = execute_tool_with_options(
+            Some(ws.path()),
+            None,
+            "Bash",
+            &serde_json::json!({ "command": command }),
+            Some(15_000),
+            Some(BashExecutionOptions {
+                session_id: "overlay-session".into(),
+                tool_call_id: "overlay-call".into(),
+                command_shell_id: effective.id.clone(),
+                timeout_ms: Some(15_000),
+                cancellation: None,
+                output_tx: None,
+                extra_env: vec![
+                    ("PHASE7_OVERLAY_SET".into(), "from-host".into()),
+                    ("PHASE7_OVERLAY_REMOVE".into(), "from-host".into()),
+                ],
+                env_overlay: vec![
+                    ("PHASE7_OVERLAY_SET".into(), Some("from-overlay".into())),
+                    ("PHASE7_OVERLAY_REMOVE".into(), None),
+                ],
+            }),
+        )
+        .await;
+        assert!(result.ok, "bash overlay failed: {:?}", result.content);
+        let stdout = result.content["stdout"].as_str().unwrap_or_default().trim();
+        assert_eq!(
+            stdout, "from-overlay,",
+            "overlay must override extra_env and null must remove it"
         );
     }
 
@@ -4789,6 +4877,7 @@ mod tests {
                 cancellation: None,
                 output_tx: None,
                 extra_env: Vec::new(),
+                env_overlay: Vec::new(),
             }),
         )
         .await;
@@ -4826,6 +4915,7 @@ mod tests {
                 cancellation: None,
                 output_tx: None,
                 extra_env: Vec::new(),
+                env_overlay: Vec::new(),
             }),
         )
         .await;
@@ -4896,6 +4986,7 @@ mod tests {
             cancellation: None,
             output_tx: Some(tx),
             extra_env: Vec::new(),
+            env_overlay: Vec::new(),
         };
         let mut notifier = OutputNotifier::new(&options);
         for _ in 0..(MAX_OUTPUT_NOTIFICATIONS + 100) {
@@ -4922,6 +5013,7 @@ mod tests {
             cancellation: None,
             output_tx: None,
             extra_env: Vec::new(),
+            env_overlay: Vec::new(),
         };
 
         let output = execute_tool_with_options(

@@ -239,7 +239,8 @@ fn v24_database_gains_session_state_tables() {
         let db = Database::open(&path).unwrap();
         db.conn()
             .execute_batch(
-                "DROP TABLE session_state_provider_resources;
+                "DROP TABLE session_state_env_overlays;
+                 DROP TABLE session_state_provider_resources;
                  DROP TABLE session_state_heads;
                  DROP TABLE session_state_resources;
                  DROP TABLE session_states;
@@ -416,7 +417,8 @@ fn v26_to_v27_migration_adds_provider_columns_and_link_table() {
                 .unwrap();
         db.conn()
             .execute_batch(
-                "DROP TABLE session_state_provider_resources;
+                "DROP TABLE session_state_env_overlays;
+                 DROP TABLE session_state_provider_resources;
                  ALTER TABLE session_state_resources DROP COLUMN summary_json;
                  ALTER TABLE session_state_resources DROP COLUMN status;
                  ALTER TABLE session_state_resources DROP COLUMN snapshot_ref;
@@ -453,6 +455,56 @@ fn v26_to_v27_migration_adds_provider_columns_and_link_table() {
 }
 
 #[test]
+fn v27_to_v28_migration_adds_env_overlay_table_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pi.sqlite");
+    let session_id = {
+        let db = Database::open(&path).unwrap();
+        let session =
+            crate::sessions::create_session(&db, Some("v27".into()), None, None, None, None)
+                .unwrap();
+        db.conn()
+            .execute_batch(
+                "DROP TABLE session_state_env_overlays;
+                 PRAGMA user_version = 27;",
+            )
+            .unwrap();
+        session.id
+    };
+    let db = Database::open(&path).unwrap();
+    assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
+    assert_eq!(schema_version(db.conn()), 28);
+    assert!(migration_backup_path(&path, 27).exists());
+    assert!(table_exists(db.conn(), "session_state_env_overlays"));
+    assert!(table_exists(db.conn(), "session_state_provider_resources"));
+    assert!(crate::sessions::get_session(&db, &session_id)
+        .unwrap()
+        .is_some());
+    db.conn()
+        .execute(
+            "INSERT INTO session_state_env_overlays
+                (session_id, provider_key, name, value, updated_at)
+             VALUES (?1, 'plugin:demo.env:env', 'APP_MODE', 'dev', 1)",
+            params![&session_id],
+        )
+        .unwrap();
+    drop(db);
+    let reopened = Database::open(&path).unwrap();
+    assert_eq!(schema_version(reopened.conn()), 28);
+    let value: Option<String> = reopened
+        .conn()
+        .query_row(
+            "SELECT value FROM session_state_env_overlays
+             WHERE session_id = ?1 AND provider_key = 'plugin:demo.env:env'
+               AND name = 'APP_MODE'",
+            params![&session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(value.as_deref(), Some("dev"));
+}
+
+#[test]
 fn v24_to_v25_migration_preserves_data_and_reopen_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pi.sqlite");
@@ -469,7 +521,8 @@ fn v24_to_v25_migration_preserves_data_and_reopen_is_idempotent() {
         .unwrap();
         db.conn()
             .execute_batch(
-                "DROP TABLE session_state_provider_resources;
+                "DROP TABLE session_state_env_overlays;
+                 DROP TABLE session_state_provider_resources;
                  DROP TABLE session_state_heads;
                  DROP TABLE session_state_resources;
                  DROP TABLE session_states;

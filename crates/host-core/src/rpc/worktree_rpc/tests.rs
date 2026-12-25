@@ -138,6 +138,7 @@ async fn isolated_session_user_path_from_create_to_delete() {
             cancellation: None,
             output_tx: None,
             extra_env: env,
+            env_overlay: Vec::new(),
         })),
     )
     .await;

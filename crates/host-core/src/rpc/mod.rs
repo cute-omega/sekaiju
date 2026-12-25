@@ -4468,7 +4468,7 @@ async fn handle_request(
                 };
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
-                    let (shell_id, cancellation) = {
+                    let (shell_id, cancellation, env_overlay) = {
                         let st = state.lock().await;
                         let catalog = command_shell_catalog(&st)?;
                         let Some(effective) = catalog.effective.as_ref() else {
@@ -4508,7 +4508,16 @@ async fn handle_request(
                             return serde_json::to_value(result)
                                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
                         }
-                        (effective.id.clone(), cancellation_receiver.clone())
+                        let env_overlay = crate::session_states::env_overlay::session_env_overlay(
+                            st.db.conn(),
+                            &p.session_id,
+                        )
+                        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+                        (
+                            effective.id.clone(),
+                            cancellation_receiver.clone(),
+                            env_overlay,
+                        )
                     };
                     bash_options = Some(tools::BashExecutionOptions {
                         session_id: p.session_id.clone(),
@@ -4518,6 +4527,7 @@ async fn handle_request(
                         cancellation,
                         output_tx: Some(tx.clone()),
                         extra_env: worktree_env.clone(),
+                        env_overlay,
                     });
                 }
 
@@ -4865,6 +4875,93 @@ async fn handle_request(
                     "NOT_FOUND",
                 ))
             }
+        }
+        "stateResources.setEnvironment" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let plugin_id = params
+                .get("pluginId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+            let provider_id = params
+                .get("providerId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| rpc_err(1002, "providerId required", "INVALID_PARAMS"))?;
+            let entries_value = params
+                .get("entries")
+                .ok_or_else(|| rpc_err(1002, "entries required", "INVALID_PARAMS"))?;
+            let entries = crate::session_states::env_overlay::parse_env_overlay_entries(
+                entries_value,
+                "entries",
+            )
+            .map_err(|message| {
+                rpc_err(1009, format!("PLUGIN_INVALID: {message}"), "PLUGIN_INVALID")
+            })?;
+            let st = state.lock().await;
+            let session_exists = crate::sessions::session_summary(&st.db, session_id)
+                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
+                .is_some();
+            if !session_exists {
+                return Err(rpc_err(1007, "session not found", "NOT_FOUND"));
+            }
+            let key = crate::plugins::state_resource_provider_key(plugin_id, provider_id);
+            let declared = st.plugins.declared_state_resource_providers();
+            if !declared.iter().any(|provider| provider.key == key)
+                || st.state_resources.active_provider(&key).is_none()
+            {
+                return Err(rpc_err(
+                    1009,
+                    format!(
+                        "PLUGIN_INVALID: state resource provider is not declared or registered: {key}"
+                    ),
+                    "PLUGIN_INVALID",
+                ));
+            }
+            crate::session_states::env_overlay::replace_provider_env_overlay(
+                st.db.conn(),
+                session_id,
+                &key,
+                &entries,
+            )
+            .map_err(|error| rpc_err(1009, format!("PLUGIN_INVALID: {error}"), "PLUGIN_INVALID"))?;
+            Ok(json!({
+                "ok": true,
+                "sessionId": session_id,
+                "provider": key,
+                "count": entries.len()
+            }))
+        }
+        "stateResources.getEnvironment" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let session_exists = crate::sessions::session_summary(&st.db, session_id)
+                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
+                .is_some();
+            if !session_exists {
+                return Err(rpc_err(1007, "session not found", "NOT_FOUND"));
+            }
+            let providers = crate::session_states::env_overlay::session_env_overlays_by_provider(
+                st.db.conn(),
+                session_id,
+            )
+            .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+            Ok(json!({
+                "sessionId": session_id,
+                "providers": providers
+            }))
         }
         "plugins.setLocale" => {
             // The desktop shell owns the app language — `settings.language`, or

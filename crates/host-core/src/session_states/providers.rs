@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Mutex};
 use uuid::Uuid;
 
+use super::env_overlay::{self, EnvOverlayEntry};
 use super::{directory, ResourceDelta, StateResourceProviderSummary, StateRow};
 use crate::db::Database;
 use crate::plugins::{
@@ -88,6 +89,8 @@ pub(super) struct ProviderCallSpec {
     pub parent_snapshot_ref: Option<String>,
     pub target_snapshot_ref: Option<String>,
     pub current_snapshot_ref: Option<String>,
+    /// Current session environment overlay owned by this provider.
+    pub environment: Vec<EnvOverlayEntry>,
 }
 
 #[derive(Debug, Serialize)]
@@ -112,6 +115,8 @@ struct ProviderInvokeMessage {
     target_snapshot_ref: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     current_snapshot_ref: Option<String>,
+    /// Current overlay entries, always present (empty array when none).
+    environment: Vec<EnvOverlayEntry>,
     timeout_ms: u64,
 }
 
@@ -221,7 +226,7 @@ impl StateResourceRuntime {
         Ok((accepted, ignored))
     }
 
-    pub(super) fn active_provider(&self, key: &str) -> Option<ActiveProvider> {
+    pub(crate) fn active_provider(&self, key: &str) -> Option<ActiveProvider> {
         self.active.get(key).cloned()
     }
 
@@ -261,6 +266,7 @@ impl StateResourceRuntime {
             parent_snapshot_ref: spec.parent_snapshot_ref.clone(),
             target_snapshot_ref: spec.target_snapshot_ref.clone(),
             current_snapshot_ref: spec.current_snapshot_ref.clone(),
+            environment: spec.environment.clone(),
             timeout_ms,
         };
         let params = serde_json::to_value(&message).map_err(|error| {
@@ -401,6 +407,8 @@ pub(crate) struct ParsedProviderResult {
     pub snapshot_ref: Option<String>,
     pub delta: ResourceDelta,
     pub unmanaged: super::ProviderUnmanagedSummary,
+    /// Present only when restore returned an explicit replacement overlay.
+    pub environment: Option<Vec<EnvOverlayEntry>>,
 }
 
 fn parse_path_list(
@@ -561,12 +569,23 @@ pub(crate) fn parse_provider_result(
     }
     let delta = parse_delta(object.get("delta"), provider)?;
     let unmanaged = parse_unmanaged(object.get("unmanaged"), provider)?;
+    let environment = match object.get("environment") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            env_overlay::parse_env_overlay_entries(
+                value,
+                &format!("provider {provider} result environment"),
+            )
+            .map_err(|message| format!("provider {provider} result invalid: {message}"))?,
+        ),
+    };
     Ok(ParsedProviderResult {
         managed,
         changed,
         snapshot_ref,
         delta,
         unmanaged,
+        environment,
     })
 }
 
@@ -866,9 +885,14 @@ pub(super) async fn capture_providers(
             ));
             continue;
         }
-        let parent_snapshot_ref = {
+        let (parent_snapshot_ref, environment) = {
             let st = input.state.lock().await;
-            match nearest_provider_snapshot(&st.db, input.session_id, input.parent, &declared.key) {
+            let parent = match nearest_provider_snapshot(
+                &st.db,
+                input.session_id,
+                input.parent,
+                &declared.key,
+            ) {
                 Ok(value) => value,
                 Err(error) => {
                     let message = format!("read parent provider snapshot failed: {error}");
@@ -876,7 +900,21 @@ pub(super) async fn capture_providers(
                     capture_errors.push(format!("provider {}: {message}", declared.key));
                     continue;
                 }
-            }
+            };
+            let environment = match env_overlay::provider_env_overlay(
+                st.db.conn(),
+                input.session_id,
+                &declared.key,
+            ) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    let message = format!("read provider environment overlay failed: {error}");
+                    summaries[index] = Some(incomplete_summary(&declared, message.clone()));
+                    capture_errors.push(format!("provider {}: {message}", declared.key));
+                    continue;
+                }
+            };
+            (parent, environment)
         };
         let storage_dir =
             provider_storage_dir(input.data_dir, &declared.plugin_id, &declared.provider_id);
@@ -899,6 +937,7 @@ pub(super) async fn capture_providers(
                 parent_snapshot_ref,
                 target_snapshot_ref: None,
                 current_snapshot_ref: None,
+                environment,
             },
         ));
     }
@@ -1090,6 +1129,17 @@ pub(super) async fn check_target_provider_drift(
                     && !resource.snapshot_ref.is_empty()
             })
             .map(|resource| resource.snapshot_ref.clone());
+        let environment = {
+            let st = state.lock().await;
+            env_overlay::provider_env_overlay(st.db.conn(), session_id, &declared.key).map_err(
+                |error| {
+                    super::restore::StateSwitchError::Incomplete(format!(
+                        "state resource provider {} environment unavailable: {error}",
+                        declared.key
+                    ))
+                },
+            )?
+        };
         let spec = ProviderCallSpec {
             operation: "diff".to_string(),
             session_id: session_id.to_string(),
@@ -1100,6 +1150,7 @@ pub(super) async fn check_target_provider_drift(
             parent_snapshot_ref: None,
             target_snapshot_ref: Some(stored.snapshot_ref.clone()),
             current_snapshot_ref,
+            environment,
         };
         let parsed = invoke_single_provider(state, &declared, spec)
             .await
@@ -1237,6 +1288,7 @@ pub(super) async fn restore_providers(
     workspace_path: &str,
     drifts: &[ProviderDrift],
 ) -> std::result::Result<(), super::restore::StateSwitchError> {
+    let mut environment_replacements: Vec<(String, Vec<EnvOverlayEntry>)> = Vec::new();
     for drift in drifts.iter().filter(|drift| drift.changed) {
         let declared = {
             let st = state.lock().await;
@@ -1273,6 +1325,17 @@ pub(super) async fn restore_providers(
                     ))
                 },
             )?;
+        let environment = {
+            let st = state.lock().await;
+            env_overlay::provider_env_overlay(st.db.conn(), session_id, &declared.key).map_err(
+                |error| {
+                    super::restore::StateSwitchError::Incomplete(format!(
+                        "state resource provider {} environment unavailable: {error}",
+                        declared.key
+                    ))
+                },
+            )?
+        };
         let spec = ProviderCallSpec {
             operation: "restore".to_string(),
             session_id: session_id.to_string(),
@@ -1283,6 +1346,7 @@ pub(super) async fn restore_providers(
             parent_snapshot_ref: None,
             target_snapshot_ref: Some(drift.snapshot_ref.clone()),
             current_snapshot_ref: None,
+            environment,
         };
         let parsed = invoke_single_provider(state, &declared, spec)
             .await
@@ -1299,6 +1363,22 @@ pub(super) async fn restore_providers(
                 declared.key
             )));
         }
+        if let Some(entries) = parsed.environment {
+            environment_replacements.push((declared.key.clone(), entries));
+        }
+    }
+    if !environment_replacements.is_empty() {
+        let st = state.lock().await;
+        env_overlay::replace_provider_env_overlays(
+            st.db.conn(),
+            session_id,
+            &environment_replacements,
+        )
+        .map_err(|error| {
+            super::restore::StateSwitchError::Incomplete(format!(
+                "replace state resource provider environment overlay failed: {error}"
+            ))
+        })?;
     }
     Ok(())
 }

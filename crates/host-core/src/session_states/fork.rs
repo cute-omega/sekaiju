@@ -203,6 +203,8 @@ async fn create_fork_session(
         .map_err(|error| StateSwitchError::Internal(error.into()))?;
         providers::copy_provider_links(&tx, &target.state.id, &root_state_id)
             .map_err(StateSwitchError::Internal)?;
+        super::env_overlay::copy_session_env_overlays(&tx, source_session_id, new_session_id, now)
+            .map_err(StateSwitchError::Internal)?;
         tx.execute(
             "INSERT INTO session_state_heads (session_id, current_state_id, updated_at)
              VALUES (?1, ?2, ?3)",

@@ -7,7 +7,7 @@ pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 27;
+pub const SCHEMA_VERSION: i64 = 28;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -15,6 +15,7 @@ pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
 /// Durable notification rows kept globally.
 pub const NOTIFICATION_KEEP: i64 = 200;
 
+mod env_overlay_migration;
 mod messages_identity_migration;
 mod migrations;
 mod model;
@@ -27,6 +28,7 @@ mod session_state_migration;
 mod session_title_source_migration;
 mod state_resource_provider_migration;
 mod worktree_migration;
+pub(crate) use env_overlay_migration::migrate_v27_to_v28;
 pub(crate) use messages_identity_migration::migrate_v25_to_v26;
 pub(crate) use migrations::{
     archive_legacy_db, create_migration_backup, migrate_and_validate_top_level_mode,

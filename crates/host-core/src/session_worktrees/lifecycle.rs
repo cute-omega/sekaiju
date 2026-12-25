@@ -437,6 +437,7 @@ pub(super) async fn run_setup(
                 cancellation: None,
                 output_tx: None,
                 extra_env: env_for(&row, Some(&project_path)),
+                env_overlay: Vec::new(),
             }),
             allow_external_paths: false,
             hashline: None,

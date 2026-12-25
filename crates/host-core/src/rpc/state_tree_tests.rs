@@ -498,6 +498,196 @@ async fn state_resources_configure_intersects_declared_manifests() {
 }
 
 #[tokio::test]
+async fn state_resources_environment_roundtrip_and_validation_over_rpc() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let plugin_dir = dir.path().join("env-provider-plugin");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(plugin_dir.join("main.js"), "module.exports = {};\n").unwrap();
+    std::fs::write(
+        plugin_dir.join("manifest.json"),
+        json!({
+            "schemaVersion": 1,
+            "id": "demo.env",
+            "name": "Env Provider",
+            "version": "0.1.0",
+            "main": "main.js",
+            "permissions": ["state.resourceProvider"],
+            "contributes": {
+                "stateResourceProviders": [{
+                    "id": "env",
+                    "title": "Session environment",
+                    "capabilities": ["capture", "diff", "restore"]
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut app_state = AppState::open(&data_dir).unwrap();
+    app_state.handshook = true;
+    app_state
+        .plugins
+        .load_dev(plugin_dir.to_str().unwrap())
+        .unwrap();
+    let session_id = crate::sessions::create_session(
+        &app_state.db,
+        Some("overlay rpc".into()),
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap()
+    .id;
+    let declared = app_state.plugins.declared_state_resource_providers();
+    app_state.state_resources.install_test_bridge(
+        &declared,
+        move |_params: Value| -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = std::result::Result<Value, String>> + Send>,
+        > {
+            Box::pin(async {
+                Ok(json!({
+                    "managed": true,
+                    "changed": false,
+                    "snapshotRef": "env-ref",
+                    "unmanaged": { "entries": [], "truncated": false }
+                }))
+            })
+        },
+        1_000,
+    );
+    let state = Arc::new(Mutex::new(app_state));
+    let tx = || mpsc::unbounded_channel().0;
+
+    let empty = handle_request(
+        state.clone(),
+        "stateResources.getEnvironment",
+        json!({ "sessionId": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(empty["sessionId"], json!(session_id));
+    assert_eq!(empty["providers"], json!([]));
+
+    let set = handle_request(
+        state.clone(),
+        "stateResources.setEnvironment",
+        json!({
+            "sessionId": session_id,
+            "pluginId": "demo.env",
+            "providerId": "env",
+            "entries": [
+                { "name": "APP_MODE", "value": "dev" },
+                { "name": "OLD_VAR", "value": null }
+            ]
+        }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(set["ok"], json!(true));
+    assert_eq!(set["provider"], json!("plugin:demo.env:env"));
+    assert_eq!(set["count"], json!(2));
+
+    let listed = handle_request(
+        state.clone(),
+        "stateResources.getEnvironment",
+        json!({ "sessionId": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        listed["providers"],
+        json!([{
+            "providerKey": "plugin:demo.env:env",
+            "pluginId": "demo.env",
+            "providerId": "env",
+            "entries": [
+                { "name": "APP_MODE", "value": "dev" },
+                { "name": "OLD_VAR", "value": null }
+            ]
+        }])
+    );
+
+    handle_request(
+        state.clone(),
+        "stateResources.setEnvironment",
+        json!({
+            "sessionId": session_id,
+            "pluginId": "demo.env",
+            "providerId": "env",
+            "entries": [{ "name": "NEW_VAR", "value": "1" }]
+        }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let replaced = handle_request(
+        state.clone(),
+        "stateResources.getEnvironment",
+        json!({ "sessionId": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        replaced["providers"][0]["entries"],
+        json!([{ "name": "NEW_VAR", "value": "1" }])
+    );
+
+    let forbidden = handle_request(
+        state.clone(),
+        "stateResources.setEnvironment",
+        json!({
+            "sessionId": session_id,
+            "pluginId": "demo.env",
+            "providerId": "env",
+            "entries": [{ "name": "PATH", "value": "evil" }]
+        }),
+        tx(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        forbidden.data.unwrap()["errorCode"],
+        json!("PLUGIN_INVALID")
+    );
+    let undeclared = handle_request(
+        state.clone(),
+        "stateResources.setEnvironment",
+        json!({
+            "sessionId": session_id,
+            "pluginId": "demo.env",
+            "providerId": "missing",
+            "entries": []
+        }),
+        tx(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        undeclared.data.unwrap()["errorCode"],
+        json!("PLUGIN_INVALID")
+    );
+    let missing_session = handle_request(
+        state,
+        "stateResources.getEnvironment",
+        json!({ "sessionId": "missing-session" }),
+        tx(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        missing_session.data.unwrap()["errorCode"],
+        json!("NOT_FOUND")
+    );
+}
+
+#[tokio::test]
 async fn session_states_switch_reports_conflict_and_emits_host_event() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");

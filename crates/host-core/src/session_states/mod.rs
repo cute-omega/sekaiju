@@ -6,6 +6,7 @@
 
 pub mod context;
 pub mod directory;
+pub(crate) mod env_overlay;
 mod fork;
 mod gc;
 mod legacy_import;
