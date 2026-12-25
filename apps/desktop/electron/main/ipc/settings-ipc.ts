@@ -26,6 +26,7 @@ export type SettingsIpcDependencies = {
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
   applyWebAccessSettings?: (settings: unknown) => Promise<unknown>;
+  applyComputerUseSettings?: (settings: unknown) => unknown;
   applyUpdatePreference: (preference: UpdatePreference) => void;
   resolveEffectiveCommandShell: () => Promise<unknown>;
   liveCallService?: Pick<LiveCallService, "beginSettingsWrite" | "settingsWritten">;
@@ -47,6 +48,7 @@ export function registerSettingsIpc({
   applyPreventScreenSleep,
   applyKeepAwakeWhileRunning,
   applyWebAccessSettings,
+  applyComputerUseSettings,
   applyUpdatePreference,
   resolveEffectiveCommandShell,
   liveCallService,
@@ -101,6 +103,7 @@ export function registerSettingsIpc({
     }
     await applyNetworkProxyFromAppSettings(validatedSettings);
     await applyWebAccessSettings?.(prospectiveSettings);
+    applyComputerUseSettings?.(prospectiveSettings);
     if (sidecar) {
       try {
         await sidecar.call("sidecar.configure", {

@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  globalShortcut,
   ipcMain,
   powerMonitor,
   session,
@@ -61,6 +62,7 @@ import { installLiveMicrophonePermissionHandlers } from "./live-voice/microphone
 import { MainProcessState } from "./bootstrap/main-state";
 import { StateTreeWindowManager } from "./state-tree-window";
 import { WebAccessManager } from "./web-access/manager";
+import { ComputerUseManager } from "./computer-use/manager";
 import { registerApplicationActivation } from "./bootstrap/app-activation";
 import { createHostRuntime } from "./runtime/host";
 import { createSidecarRuntime } from "./runtime/sidecar";
@@ -683,7 +685,41 @@ const planUiProbe = createPlanUiProbe({
   logger,
 });
 
+// Declared before the Computer manager; assigned once the sidecar runtime is
+// built. Emergency-stop notices only fire after boot, when this is populated.
 let emitAgentEvent: (envelope: AgentEventEnvelope) => void = () => undefined;
+
+const computerUse = new ComputerUseManager({
+  registerShortcut: (accelerator, handler) =>
+    globalShortcut.register(accelerator, handler),
+  unregisterShortcut: (accelerator) => globalShortcut.unregister(accelerator),
+  callHost: async (method, params) => {
+    const host = getHost();
+    if (!host) throw new Error("host unavailable");
+    return host.call(method, params);
+  },
+  onSettingsDisabled: (settings) => {
+    sendToRenderer(IPC.event.settingsChanged, { computerUse: settings });
+  },
+  onSystemMessages: (items) => {
+    for (const item of items) {
+      if (!item.message || typeof item.message !== "object") continue;
+      const envelope = {
+        sessionId: item.sessionId,
+        ts: Date.now(),
+        event: { type: "message_end", message: item.message },
+      } as AgentEventEnvelope;
+      emitAgentEvent(envelope);
+    }
+  },
+  log: (level, message, data) =>
+    logger.app(
+      "tool",
+      level,
+      message,
+      data === undefined ? undefined : { data },
+    ),
+});
 
 const sessionCollaboration = createSessionCollaborationService({
   getHost,
@@ -811,6 +847,7 @@ const { startHost } = createHostRuntime({
   superviseRestart,
   isQuitting: () => mainState.quitting,
   ensureSystemProxyRelay,
+  computerUse,
 });
 
 runtimeLifecycle = createRuntimeLifecycle({
@@ -970,6 +1007,7 @@ function registerIpc() {
     pluginPanels,
     stateTreeWindows: stateTreeWindows!,
     webAccess,
+    computerUse,
     getUpdaterLocale: () => mainState.updaterLocale,
     getPluginPanelTheme: () => mainState.pluginPanelTheme,
     isDeveloperMode: () => mainState.developerMode,
@@ -1052,6 +1090,7 @@ registerApplicationStartup({
   applyPreventScreenSleep,
   applyKeepAwakeWhileRunning,
   applyWebAccessSettings: (settings) => webAccess.applySettings(settings),
+  applyComputerUseSettings: (settings) => computerUse.applySettings(settings),
   applyPluginLauncherShortcut,
   applyToggleWindowShortcut,
   ensureWindow,
@@ -1087,6 +1126,7 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   webAccess,
+  computerUse,
   disposeSystemProxyRelay,
 });
 

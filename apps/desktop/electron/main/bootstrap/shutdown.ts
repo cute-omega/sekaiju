@@ -16,6 +16,7 @@ import type { McpOAuthManager } from "../mcp-oauth";
 import { getActiveRemoteHostsBoot, setActiveRemoteHostsBoot } from "./remote-hosts";
 import type { LiveCallService } from "../live-voice/call-service";
 import type { WebAccessManager } from "../web-access/manager";
+import type { ComputerUseManager } from "../computer-use/manager";
 
 const QUIT_TURN_SETTLE_BUDGET_MS = 2_000;
 
@@ -52,6 +53,7 @@ export type ShutdownDependencies = {
   disposePowerSaveBlockers: () => void;
   liveCallService?: Pick<LiveCallService, "endForLifecycle">;
   webAccess?: Pick<WebAccessManager, "stop">;
+  computerUse?: Pick<ComputerUseManager, "dispose">;
   disposeSystemProxyRelay?: () => Promise<void>;
 };
 
@@ -78,6 +80,7 @@ export function registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   webAccess,
+  computerUse,
   disposeSystemProxyRelay,
 }: ShutdownDependencies): void {
   app.on("window-all-closed", () => {
@@ -195,6 +198,7 @@ export function registerShutdownHandlers({
       }
       await persistenceOutbox.flush(getHost);
       const webAccessShutdown = webAccess?.stop();
+      computerUse?.dispose();
       const hostShutdown = getHost()?.dispose();
       const mcpShutdown = getMcpControl()?.stop();
       updater.dispose();

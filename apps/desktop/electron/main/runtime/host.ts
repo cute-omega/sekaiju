@@ -9,6 +9,7 @@ import type { RuntimeState } from "./context";
 import type { FinishTurn } from "./plans";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createRemoteWorkspaceToolRelay, type RemoteWorkspaceToolRequest } from "../remote/remote-workspace-tools";
+import type { ComputerHostRequest, ComputerUseManager } from "../computer-use/manager";
 
 export type HostRuntimeDependencies = {
   runtimeState: RuntimeState;
@@ -44,6 +45,7 @@ export type HostRuntimeDependencies = {
   superviseRestart: (kind: "host" | "sidecar") => Promise<void>;
   isQuitting: () => boolean;
   ensureSystemProxyRelay: () => Promise<string>;
+  computerUse?: ComputerUseManager;
 };
 
 export function createHostRuntime({
@@ -70,6 +72,7 @@ export function createHostRuntime({
   superviseRestart,
   isQuitting,
   ensureSystemProxyRelay,
+  computerUse,
 }: HostRuntimeDependencies): {
   wireHost: (host: HostProcess) => void;
   startHost: () => Promise<void>;
@@ -148,6 +151,45 @@ export function createHostRuntime({
     }
     if (method === "tools.remoteAbort") {
       remoteTools.cancel(params as { sessionId: string; toolCallId: string });
+      return;
+    }
+    if (method === "computer.execute") {
+      const query = (params ?? {}) as ComputerHostRequest;
+      const requestId = typeof query.requestId === "string" ? query.requestId : "";
+      if (!requestId) return;
+      if (!computerUse) {
+        void h
+          .call("computer.resolveExecution", {
+            requestId,
+            ok: false,
+            errorCode: "CAPABILITY_UNAVAILABLE",
+            error: "computer use backend is unavailable",
+          })
+          .catch((error) =>
+            logger.app("tool", "warn", "computer execution resolution failed", {
+              data: String(error),
+            }),
+          );
+        return;
+      }
+      void computerUse
+        .handleHostRequest(query, async (payload) => {
+          await h.call("computer.resolveExecution", { requestId, ...payload });
+        })
+        .catch((error) =>
+          logger.app("tool", "warn", "computer execution handling failed", {
+            data: String(error),
+          }),
+        );
+      return;
+    }
+    if (method === "computer.abort") {
+      const query = (params ?? {}) as {
+        requestId?: string;
+        sessionId?: string;
+        toolCallId?: string;
+      };
+      computerUse?.abortHostRequest(query);
       return;
     }
     // An install reports itself, so the dialog that shows it can follow the

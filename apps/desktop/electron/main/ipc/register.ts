@@ -33,7 +33,9 @@ import { registerWorktreeIpc } from "./worktree-ipc";
 import { registerStateTreeIpc } from "./state-tree-ipc";
 import type { StateTreeWindowManager } from "../state-tree-window";
 import type { WebAccessManager } from "../web-access/manager";
+import type { ComputerUseManager } from "../computer-use/manager";
 import { registerWebAccessIpc } from "./web-access-ipc";
+import { registerComputerUseIpc } from "./computer-use-ipc";
 import { createComposerTemplateLoader, registerWorkspaceIpc } from "./workspace-ipc";
 import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
@@ -54,6 +56,7 @@ export type RegisterIpcDependencies = {
   taskbarUnreadBadge: ReturnType<typeof createTaskbarUnreadBadge>;
   stateTreeWindows: StateTreeWindowManager;
   webAccess?: WebAccessManager;
+  computerUse?: ComputerUseManager;
   getSidecar: () => AgentSidecar | null;
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
@@ -173,6 +176,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     pluginPanels,
     stateTreeWindows,
     webAccess,
+    computerUse,
     getUpdaterLocale,
     getPluginPanelTheme,
     isDeveloperMode,
@@ -298,12 +302,18 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     applyWebAccessSettings: webAccess
       ? (settings) => webAccess.applySettings(settings)
       : undefined,
+    applyComputerUseSettings: computerUse
+      ? (settings) => computerUse.applySettings(settings)
+      : undefined,
     applyUpdatePreference: (preference) => updater.setPreference(preference),
     resolveEffectiveCommandShell,
     liveCallService,
   });
   if (webAccess) {
     registerWebAccessIpc({ registrar, webAccess });
+  }
+  if (computerUse) {
+    registerComputerUseIpc({ registrar, computerUse });
   }
   registerConfigSyncIpc({
     registrar,

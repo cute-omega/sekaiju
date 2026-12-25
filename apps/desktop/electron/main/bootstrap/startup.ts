@@ -103,6 +103,7 @@ export type StartupDependencies = {
   applyPreventScreenSleep: (settings?: { preventScreenSleep?: unknown } | null) => void;
   applyKeepAwakeWhileRunning: (settings?: { keepAwakeWhileRunning?: unknown } | null) => void;
   applyWebAccessSettings: (settings: unknown) => Promise<unknown>;
+  applyComputerUseSettings?: (settings: unknown) => unknown;
   applyPluginLauncherShortcut: (keybindings?: KeybindingOverrides) => void;
   applyToggleWindowShortcut: (keybindings?: KeybindingOverrides) => void;
   ensureWindow: () => Promise<boolean>;
@@ -164,6 +165,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       applyPreventScreenSleep,
       applyKeepAwakeWhileRunning,
       applyWebAccessSettings,
+      applyComputerUseSettings,
       applyPluginLauncherShortcut,
       applyToggleWindowShortcut,
       ensureWindow,
@@ -175,6 +177,9 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     // create a window, a tray, or a child process on top of the running app.
     if (!hasSingleInstanceLock) return;
     applyDevelopmentBranding();
+    // Register the default emergency-stop shortcut before host boot so the
+    // hard stop is available even while settings are still loading.
+    applyComputerUseSettings?.(undefined);
 
     // A Chromium-process crash from a previous run left a minidump, and nothing
     // else would ever mention it. Report one durable line per new dump set,
@@ -330,12 +335,14 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         applyKeepAwakeWhileRunning(stored);
         await applyNetworkProxyFromAppSettings(stored);
         await applyWebAccessSettings(stored);
+        applyComputerUseSettings?.(stored);
       } catch {
         // Keep the OS-locale menu until settings can be read again, while
         // retaining the historical default launcher fallback for this failure.
         applyPluginLauncherShortcut();
         applyPluginLauncherShortcut();
         applyToggleWindowShortcut();
+        applyComputerUseSettings?.(undefined);
       }
     } else {
       // If the backend never started, retain the default focused/global path.
