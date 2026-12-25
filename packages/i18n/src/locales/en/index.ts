@@ -819,6 +819,24 @@ export const en = {
     dismiss: "Dismiss",
   },
   settings: {
+    computerUse: {
+      title: "Computer use",
+      description: "Let the agent inspect and control the local Windows desktop through the Computer tool.",
+      enable: "Enable computer use",
+      enableDesc: "Off by default. While off, the Computer tool returns CAPABILITY_UNAVAILABLE. Input actions still ask for approval when enabled.",
+      emergencyStop: "Emergency stop shortcut",
+      emergencyStopDesc: "Global shortcut {{shortcut}}. Press it to cancel active and queued desktop actions and disable computer use until you turn it back on.",
+      backendStatus: "Backend status",
+      backendStatusDesc: "Windows uses a persistent PowerShell helper; other platforms return NOT_SUPPORTED.",
+      backendDetail: "Windows PowerShell helper · {{helper}} · emergency stop {{shortcut}}",
+      backendUnsupported: "Unsupported on this platform (Windows only)",
+      helperRunning: "running",
+      helperIdle: "idle",
+      shortcutRegistered: "registered",
+      shortcutUnavailable: "unavailable",
+      loadError: "Could not read computer-use backend status.",
+      saveError: "Could not save computer-use settings.",
+    },
     webAccess: {
       title: "Web access",
       description:

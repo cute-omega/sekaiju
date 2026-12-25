@@ -807,6 +807,24 @@ export const es = {
     "dismiss": "Descartar"
   },
   "settings": {
+    computerUse: {
+      "title": "Uso del ordenador",
+      "description": "Permite al agente inspeccionar y controlar el escritorio local de Windows mediante la herramienta Computer.",
+      "enable": "Activar el uso del ordenador",
+      "enableDesc": "Desactivado por defecto. Mientras está desactivado, la herramienta Computer devuelve CAPABILITY_UNAVAILABLE. Las acciones de entrada siguen pidiendo aprobación cuando se activa.",
+      "emergencyStop": "Atajo de parada de emergencia",
+      "emergencyStopDesc": "Atajo global {{shortcut}}. Púlsalo para cancelar al instante las acciones de escritorio activas y en cola y desactivar el uso del ordenador hasta que lo vuelvas a activar.",
+      "backendStatus": "Estado del backend",
+      "backendStatusDesc": "Windows usa un ayudante de PowerShell persistente; otras plataformas devuelven NOT_SUPPORTED.",
+      "backendDetail": "Ayudante de PowerShell de Windows · {{helper}} · parada de emergencia {{shortcut}}",
+      "backendUnsupported": "No compatible con esta plataforma (solo Windows)",
+      "helperRunning": "en ejecución",
+      "helperIdle": "inactivo",
+      "shortcutRegistered": "registrado",
+      "shortcutUnavailable": "no disponible",
+      "loadError": "No se pudo leer el estado del backend de uso del ordenador.",
+      "saveError": "No se pudieron guardar los ajustes de uso del ordenador.",
+    },
     webAccess: {
       title: "Acceso web",
       description:

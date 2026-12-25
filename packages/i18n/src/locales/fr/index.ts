@@ -807,6 +807,24 @@ export const fr = {
     "dismiss": "Ignorer"
   },
   "settings": {
+    computerUse: {
+      "title": "Utilisation de l’ordinateur",
+      "description": "Permet à l’agent d’inspecter et de contrôler le bureau Windows local via l’outil Computer.",
+      "enable": "Activer l’utilisation de l’ordinateur",
+      "enableDesc": "Désactivé par défaut. Tant que c’est désactivé, l’outil Computer renvoie CAPABILITY_UNAVAILABLE. Les actions de saisie demandent toujours une autorisation une fois activé.",
+      "emergencyStop": "Raccourci d’arrêt d’urgence",
+      "emergencyStopDesc": "Raccourci global {{shortcut}}. Appuyez dessus pour annuler immédiatement les actions de bureau actives et en attente, et désactiver l’utilisation de l’ordinateur jusqu’à sa réactivation.",
+      "backendStatus": "État du backend",
+      "backendStatusDesc": "Windows utilise un assistant PowerShell persistant ; les autres plateformes renvoient NOT_SUPPORTED.",
+      "backendDetail": "Assistant PowerShell Windows · {{helper}} · arrêt d’urgence {{shortcut}}",
+      "backendUnsupported": "Non pris en charge sur cette plateforme (Windows uniquement)",
+      "helperRunning": "actif",
+      "helperIdle": "inactif",
+      "shortcutRegistered": "enregistré",
+      "shortcutUnavailable": "indisponible",
+      "loadError": "Impossible de lire l’état du backend d’utilisation de l’ordinateur.",
+      "saveError": "Impossible d’enregistrer les paramètres d’utilisation de l’ordinateur.",
+    },
     webAccess: {
       title: "Accès web",
       description:

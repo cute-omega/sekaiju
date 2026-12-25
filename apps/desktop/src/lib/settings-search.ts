@@ -100,6 +100,10 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.webAccess.pairingCode",
       "settings.webAccess.regeneratePairingCode",
       "settings.webAccess.revokeAllClients",
+      "settings.computerUse.title",
+      "settings.computerUse.enable",
+      "settings.computerUse.emergencyStop",
+      "settings.computerUse.backendStatus",
     ],
   },
   {

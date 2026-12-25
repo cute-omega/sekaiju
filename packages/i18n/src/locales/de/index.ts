@@ -807,6 +807,24 @@ export const de = {
     "dismiss": "Verwerfen"
   },
   "settings": {
+    computerUse: {
+      "title": "Computersteuerung",
+      "description": "Erlaubt dem Agenten, den lokalen Windows-Desktop über das Tool Computer zu prüfen und zu steuern.",
+      "enable": "Computersteuerung aktivieren",
+      "enableDesc": "Standardmäßig deaktiviert. Solange deaktiviert, liefert das Tool Computer CAPABILITY_UNAVAILABLE. Eingabeaktionen fragen auch aktiviert weiterhin nach Freigabe.",
+      "emergencyStop": "Not-Aus-Kurzbefehl",
+      "emergencyStopDesc": "Globaler Kurzbefehl {{shortcut}}. Bricht aktive und wartende Desktop-Aktionen sofort ab und deaktiviert die Computersteuerung, bis Sie sie wieder einschalten.",
+      "backendStatus": "Backend-Status",
+      "backendStatusDesc": "Windows nutzt einen dauerhaften PowerShell-Helfer; andere Plattformen liefern NOT_SUPPORTED.",
+      "backendDetail": "Windows-PowerShell-Helfer · {{helper}} · Not-Aus {{shortcut}}",
+      "backendUnsupported": "Auf dieser Plattform nicht unterstützt (nur Windows)",
+      "helperRunning": "läuft",
+      "helperIdle": "inaktiv",
+      "shortcutRegistered": "registriert",
+      "shortcutUnavailable": "nicht verfügbar",
+      "loadError": "Status des Computersteuerungs-Backends konnte nicht gelesen werden.",
+      "saveError": "Computersteuerungseinstellungen konnten nicht gespeichert werden.",
+    },
     webAccess: {
       title: "Webzugriff",
       description:

@@ -816,6 +816,24 @@ export const ko = {
     dismiss: "닫기",
   },
   settings: {
+    computerUse: {
+      title: "컴퓨터 사용",
+      description: "에이전트가 Computer 도구로 로컬 Windows 데스크톱을 확인하고 제어할 수 있도록 허용합니다.",
+      enable: "컴퓨터 사용 활성화",
+      enableDesc: "기본적으로 꺼져 있습니다. 꺼져 있으면 Computer 도구가 CAPABILITY_UNAVAILABLE을 반환합니다. 활성화해도 입력 작업은 계속 승인이 필요합니다.",
+      emergencyStop: "비상 정지 단축키",
+      emergencyStopDesc: "전역 단축키 {{shortcut}}. 누르면 진행 중이거나 대기 중인 데스크톱 작업을 즉시 취소하고 다시 켤 때까지 컴퓨터 사용을 끕니다.",
+      backendStatus: "백엔드 상태",
+      backendStatusDesc: "Windows는 상주 PowerShell 도우미를 사용하며, 다른 플랫폼은 NOT_SUPPORTED를 반환합니다.",
+      backendDetail: "Windows PowerShell 도우미 · {{helper}} · 비상 정지 {{shortcut}}",
+      backendUnsupported: "이 플랫폼에서는 지원되지 않음(Windows 전용)",
+      helperRunning: "실행 중",
+      helperIdle: "대기 중",
+      shortcutRegistered: "등록됨",
+      shortcutUnavailable: "사용 불가",
+      loadError: "컴퓨터 사용 백엔드 상태를 읽을 수 없습니다.",
+      saveError: "컴퓨터 사용 설정을 저장할 수 없습니다.",
+    },
     webAccess: {
       title: "웹 액세스",
       description:

@@ -806,6 +806,24 @@ export const ptBR = {
     dismiss: "Dispensar"
   },
   settings: {
+    computerUse: {
+      title: "Uso do computador",
+      description: "Permite ao agente inspecionar e controlar a área de trabalho local do Windows pela ferramenta Computer.",
+      enable: "Ativar uso do computador",
+      enableDesc: "Desativado por padrão. Enquanto desativado, a ferramenta Computer retorna CAPABILITY_UNAVAILABLE. As ações de entrada continuam pedindo aprovação quando ativado.",
+      emergencyStop: "Atalho de parada de emergência",
+      emergencyStopDesc: "Atalho global {{shortcut}}. Pressione-o para cancelar imediatamente ações de desktop ativas e enfileiradas e desativar o uso do computador até você ativá-lo novamente.",
+      backendStatus: "Status do backend",
+      backendStatusDesc: "O Windows usa um auxiliar PowerShell persistente; outras plataformas retornam NOT_SUPPORTED.",
+      backendDetail: "Auxiliar PowerShell do Windows · {{helper}} · parada de emergência {{shortcut}}",
+      backendUnsupported: "Sem suporte nesta plataforma (somente Windows)",
+      helperRunning: "em execução",
+      helperIdle: "ocioso",
+      shortcutRegistered: "registrado",
+      shortcutUnavailable: "indisponível",
+      loadError: "Não foi possível ler o status do backend de uso do computador.",
+      saveError: "Não foi possível salvar as configurações de uso do computador.",
+    },
     webAccess: {
       title: "Acesso web",
       description:

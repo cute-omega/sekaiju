@@ -31,6 +31,7 @@ import type {
   PendingInteractiveRequests,
   AgentInstructionFile,
   AppSettings,
+  ComputerUseBackendStatus,
   JevKeyCheckResult,
   CommandShellCatalog,
   AppVersionInfo,
@@ -154,12 +155,14 @@ import {
   IPC,
   isCommandShellId,
   normalizeLargePasteThreshold,
+  normalizeComputerUseSettings,
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
   normalizeWebAccessSettings,
   resolveFontScale,
   normalizeChatContentMaxWidth,
+  validateComputerUseSettings,
   validateNetworkPolicy,
   validateNetworkProxy,
   validateSpeechSettings,
@@ -416,6 +419,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     webAccess: normalizeWebAccessSettings(
       (settings as { webAccess?: unknown }).webAccess,
     ),
+    computerUse: normalizeComputerUseSettings(
+      (settings as { computerUse?: unknown }).computerUse,
+    ),
   };
 }
 
@@ -545,6 +551,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       });
     }
     value.webAccess = webAccess.value;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "computerUse")) {
+    const computerUse = validateComputerUseSettings(value.computerUse);
+    if (!computerUse.ok) {
+      throw Object.assign(new Error(computerUse.error), {
+        errorCode: "INVALID_PARAMS",
+      });
+    }
+    value.computerUse = computerUse.value;
   }
   if (Object.prototype.hasOwnProperty.call(value, "speech")) {
     (value as AppSettings).speech = validateSpeechSettings(
@@ -742,6 +757,8 @@ export const api = {
     invoke(IPC.invoke.settingsSet, validateSettingsWrite(settings)),
   getWebAccessStatus: () =>
     invoke<WebAccessStatus>(IPC.invoke.webAccessStatus),
+  getComputerUseStatus: () =>
+    invoke<ComputerUseBackendStatus>(IPC.invoke.computerUseStatus),
   rotateWebAccessToken: () =>
     invoke<WebAccessStatus>(IPC.invoke.webAccessRotateToken),
   copyWebAccessLink: () =>

@@ -816,6 +816,24 @@ export const tr = {
     dismiss: "Kapat",
   },
   settings: {
+    computerUse: {
+      title: "Bilgisayar kullanımı",
+      description: "Ajanın Computer aracıyla yerel Windows masaüstünü incelemesine ve denetlemesine izin verir.",
+      enable: "Bilgisayar kullanımını etkinleştir",
+      enableDesc: "Varsayılan olarak kapalıdır. Kapalıyken Computer aracı CAPABILITY_UNAVAILABLE döndürür. Etkinleştirildiğinde giriş eylemleri yine onay ister.",
+      emergencyStop: "Acil durdurma kısayolu",
+      emergencyStopDesc: "Genel kısayol {{shortcut}}. Etkin ve kuyruktaki masaüstü eylemlerini hemen iptal etmek ve siz yeniden açana kadar bilgisayar kullanımını devre dışı bırakmak için basın.",
+      backendStatus: "Arka uç durumu",
+      backendStatusDesc: "Windows kalıcı bir PowerShell yardımcısı kullanır; diğer platformlar NOT_SUPPORTED döndürür.",
+      backendDetail: "Windows PowerShell yardımcısı · {{helper}} · acil durdurma {{shortcut}}",
+      backendUnsupported: "Bu platform desteklenmiyor (yalnızca Windows)",
+      helperRunning: "çalışıyor",
+      helperIdle: "boşta",
+      shortcutRegistered: "kayıtlı",
+      shortcutUnavailable: "kullanılamıyor",
+      loadError: "Bilgisayar kullanımı arka uç durumu okunamadı.",
+      saveError: "Bilgisayar kullanımı ayarları kaydedilemedi.",
+    },
     webAccess: {
       title: "Web erişimi",
       description:

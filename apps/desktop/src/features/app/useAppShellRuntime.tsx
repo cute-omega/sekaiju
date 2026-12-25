@@ -6,6 +6,7 @@ import {
   type KeyboardShortcutId,
   keybindingDisplayParts,
   keybindingMatchesEvent,
+  normalizeComputerUseSettings,
   resolveFontScale,
   resolveKeybinding,
   type ShortcutPlatform,
@@ -461,11 +462,19 @@ export function useAppShellRuntime() {
     // Host-originated settings writes (plugin `app.setTheme`) must reach the
     // renderer store or the shell keeps painting the previous preference.
     return api.onSettingsChanged((patch) => {
-      if (patch.theme === undefined) return;
+      if (patch.theme === undefined && patch.computerUse === undefined) return;
       const current = useAppStore.getState().settings;
       if (!current) return;
       useAppStore.setState({
-        settings: { ...current, theme: String(patch.theme) as typeof current.theme },
+        settings: {
+          ...current,
+          ...(patch.theme !== undefined
+            ? { theme: String(patch.theme) as typeof current.theme }
+            : {}),
+          ...(patch.computerUse !== undefined
+            ? { computerUse: normalizeComputerUseSettings(patch.computerUse) }
+            : {}),
+        },
       });
     });
   }, [ready]);
