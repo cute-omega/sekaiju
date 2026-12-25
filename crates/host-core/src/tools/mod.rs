@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::workspace::{resolve_tool_path_with_external, simple_canonicalize, ToolRoot};
 
+mod dotenv;
 mod grep_rg;
 pub mod hashline;
 pub mod ignore_rules;
@@ -2752,6 +2753,20 @@ enum BashStop {
     LifecycleFailed(String),
 }
 
+/// Workspace `.env` pairs first, then the host's extra env so host-injected
+/// values (worktree / delegation env) still win on a name clash.
+fn workspace_dotenv_env(root: &Path, extra_env: &[(String, String)]) -> Vec<(String, String)> {
+    let mut merged = dotenv::load(root);
+    for (name, value) in extra_env {
+        if let Some(slot) = merged.iter_mut().find(|(existing, _)| existing == name) {
+            *slot = (name.clone(), value.clone());
+        } else {
+            merged.push((name.clone(), value.clone()));
+        }
+    }
+    merged
+}
+
 async fn tool_bash(
     workspace: Option<&Path>,
     scratch: Option<&Path>,
@@ -2794,7 +2809,7 @@ async fn tool_bash(
             )
         }),
         env_path: shell::user_login_path().map(str::to_string),
-        extra_env: options.extra_env.clone(),
+        extra_env: workspace_dotenv_env(root, &options.extra_env),
     };
     let SpawnedToolRunner {
         pid,
@@ -4718,6 +4733,97 @@ mod tests {
             Some(scratch.to_str().unwrap())
         );
         assert!(scratch.is_dir(), "scratch dir created for Bash");
+    }
+
+    async fn run_bash_with_env(
+        ws: &Path,
+        extra_env: Vec<(String, String)>,
+        command: &str,
+    ) -> ToolsExecuteResult {
+        let shell_id = shell::catalog(None)
+            .effective
+            .expect("test platform must have a command shell")
+            .id;
+        execute_tool_with_options(
+            Some(ws),
+            None,
+            "Bash",
+            &serde_json::json!({ "command": command }),
+            Some(15_000),
+            Some(BashExecutionOptions {
+                session_id: "dotenv-session".into(),
+                tool_call_id: "dotenv-call".into(),
+                command_shell_id: shell_id,
+                timeout_ms: Some(15_000),
+                cancellation: None,
+                output_tx: None,
+                extra_env,
+            }),
+        )
+        .await
+    }
+
+    fn stdout_trimmed(result: &ToolsExecuteResult) -> &str {
+        result.content["stdout"].as_str().unwrap_or_default().trim()
+    }
+
+    fn read_var_command(var: &str) -> String {
+        let shell_id = shell::catalog(None)
+            .effective
+            .expect("test platform must have a command shell")
+            .id;
+        match shell::dialect_for_id(&shell_id).unwrap_or("posix") {
+            "powershell" => format!("[Environment]::GetEnvironmentVariable('{var}')"),
+            "cmd" => format!("echo %{var}%"),
+            _ => format!("printf '%s' \"${var}\""),
+        }
+    }
+
+    #[tokio::test]
+    async fn bash_reads_workspace_dotenv() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".env"),
+            "# project settings\nexport CH_DB=\"analytics\"\nCH_USER=reader\n",
+        )
+        .unwrap();
+        let result = run_bash_with_env(dir.path(), Vec::new(), &read_var_command("CH_DB")).await;
+        assert!(result.ok, "bash failed: {:?}", result.content);
+        assert_eq!(stdout_trimmed(&result), "analytics");
+    }
+
+    #[tokio::test]
+    async fn bash_blocks_dangerous_dotenv_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".env"),
+            "PATH=/nonexistent\nPI_SCRATCH_DIR=/evil\nLD_PRELOAD=/tmp/x.so\nCH_DB=ok\n",
+        )
+        .unwrap();
+        let result = run_bash_with_env(dir.path(), Vec::new(), &read_var_command("CH_DB")).await;
+        assert!(result.ok, "dotenv PATH line must not break command resolution: {:?}", result.content);
+        assert_eq!(stdout_trimmed(&result), "ok");
+        let scratch = run_bash_with_env(dir.path(), Vec::new(), &read_var_command("PI_SCRATCH_DIR")).await;
+        assert!(scratch.ok);
+        assert_ne!(
+            stdout_trimmed(&scratch),
+            "/evil",
+            "PI_* keys from .env must be ignored"
+        );
+    }
+
+    #[tokio::test]
+    async fn bash_extra_env_beats_workspace_dotenv() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "CH_DB=analytics\n").unwrap();
+        let result = run_bash_with_env(
+            dir.path(),
+            vec![("CH_DB".to_string(), "worktree".to_string())],
+            &read_var_command("CH_DB"),
+        )
+        .await;
+        assert!(result.ok, "bash failed: {:?}", result.content);
+        assert_eq!(stdout_trimmed(&result), "worktree");
     }
 
     #[tokio::test]

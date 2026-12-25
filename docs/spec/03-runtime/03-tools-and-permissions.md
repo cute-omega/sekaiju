@@ -231,6 +231,21 @@ as binary content.
   native path spelling. In a temporary session, that same scratch directory is
   the session workspace root, so relative Read/Glob/Grep/Write/Edit/Bash paths
   work there without inheriting a project.
+- **Workspace `.env`.** Every `Bash` spawn reads `<workspace>/.env` (if present)
+  and merges it into the child environment, so variables written there are in
+  effect for commands the agent runs; the daemon itself and already-running
+  processes are unaffected. Blank lines, `#` comments, an optional `export `
+  prefix and matching quotes are accepted, a later assignment wins, and `.env`
+  overrides inherited process variables while host-supplied env (worktree /
+  delegation env, `PI_SCRATCH_DIR`, the login `PATH`) still wins. Loader and
+  interpreter keys are refused outright (`PATH`, `PATHEXT`, `COMSPEC`,
+  `SYSTEMROOT`, `WINDIR`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`,
+  `TEMP`, `TMP`, `TMPDIR`, `SHELL`, `LD_PRELOAD`, `LD_LIBRARY_PATH`,
+  `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `NODE_OPTIONS`, `BASH_ENV`,
+  `ENV`, `PS4`, `PROMPT_COMMAND`, `PYTHONSTARTUP`, `PYTHONPATH`, `RUBYOPT`,
+  `PERL5OPT`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`)
+  together with the host's own `PI_*` namespace. A `.env` larger than 64 KiB,
+  more than 256 variables, or a value over 8 KiB is skipped, not truncated.
 - **Containment.** `resolve_tool_path` tries the workspace root first, then
   the scratch root, applying the identical two-layer defense (lexical `..`
   normalization + canonicalized-ancestor symlink check) to each. A symlink
