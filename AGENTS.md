@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Policy-Sync: 2026-09-26.1
+Policy-Sync: 2026-12-26.1
 
 Mandatory rules for AI coding agents working in PI-Desktop.
 
@@ -969,3 +969,16 @@ not actually executed.
   otherwise the critical constraints get diluted.
 * Every change here bumps `Policy-Sync` in both this file and
   `CLAUDE.md`, and passes `pnpm check:agent-policy`.
+
+---
+
+## 20. Product Naming
+
+* Chinese product name: **归元千树**. English product name: **Sekaiju** (世界樹).
+* "Kiri" (桐) is a back-story nickname only - never a product, UI, package,
+  or external-facing name. Do not reintroduce it into copy, docs, or code.
+* Rejected alternatives, reason on record: Kiri (kiri.build is a same-niche
+  local AI workspace; KIRI Engine also uses the name); Senju (Senju 千手 is a
+  computer-use agent swarm; NRI Senju Family is an established product).
+* A naming change is a product decision, not a drive-by edit: check same-niche
+  collisions (search + domain) before proposing one.

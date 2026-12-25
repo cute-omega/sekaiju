@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Policy-Sync: 2026-09-26.1
+Policy-Sync: 2026-12-26.1
 
 Instructions for Claude Code CLI and Claude Cowork on PI-Desktop.
 
@@ -338,3 +338,5 @@ Security reports are private via `SECURITY.md` — never open a public issue for
 | Cross-cutting protocol types | `packages/shared/` |
 
 When unsure which layer owns a concern, follow the frozen process model and existing domain modules — do not invent a new boundary without an ADR.
+
+**Product naming:** Chinese name 归元千树, English name Sekaiju (世界樹). "Kiri" (桐) is a back-story nickname only - never in UI, docs, package names, or external copy.
