@@ -1,6 +1,6 @@
 # 23. 归元千树 — Session State Tree (Design Capture and Gap Analysis)
 
-- Status: **Phases 1–3 implemented; Phase 4 not implemented**
+- Status: **Phases 1–4 implemented**
 - Date: 2026-12-25
 - Product name: **归元千树** (Guiyuan Qianshu; English/technical identifiers
   keep using `state tree`, `session_states`, `session.tree`, etc.)
@@ -17,10 +17,11 @@ top). Context, directory snapshot, and the immutable state node that ties them
 together form one indivisible unit (“三位一体”); branches growing from the same
 node are parallel worlds the user can switch between and explore.
 
-Phases 1–3 add the storage/read RPC, the separate state-tree window, and
-transactional switching with directory/transcript restore, drift confirmation,
-and backup states; Phase 4 (provider hardening, legacy import, and performance)
-remains unimplemented.
+Phases 1–4 add the storage/read RPC, the separate state-tree window,
+transactional switching with directory/transcript restore, drift confirmation
+and backup states, `directory-git` provider hardening, lazy legacy-session
+import, and retention-window/GC coverage. Plugin resource providers remain a
+documented extension point only.
 
 ## 0. User's original design (verbatim, Chinese)
 
@@ -210,9 +211,31 @@ CREATE TABLE session_state_heads (
   stores only hashes and metadata; file bytes live in git objects.
 - Snapshot writes use temp file + fsync + atomic rename for context manifests;
   git object writes and commit/tree publication happen before the SQLite state
-  row/head update. Startup reconciles orphan temp/objects and snapshot repos;
-  session deletion removes that session's snapshot tree/repo. Retention/GC must
-  never delete objects referenced by a reachable state or a live session head.
+  row/head update. Startup cleans orphan temp files/objects and snapshot
+  repositories and runs retention/GC: `list` returns at most the newest 1000
+  states (`truncated` beyond that); startup GC removes context manifests and
+  objects unreferenced by any state, snapshot repositories of deleted sessions,
+  orphan resource rows, and snapshot refs/commits no longer referenced by a
+  live session resource row. Objects reachable from any state or the live head
+  are never deleted. Session deletion removes that session's snapshot
+  tree/repository.
+- `directory-git` hardening: one state captures at most 10,000 managed files
+  (crossing the cap marks the state `incomplete` and stops scanning without
+  blocking the session); nested `.gitignore`, `.git/info/exclude`, and
+  `core.excludesFile` are applied through git consistently (ignored files
+  neither enter the snapshot nor are deleted by restore); symlinks are stored
+  and restored as links without following directory links; submodule gitlinks
+  and LFS pointers stay in `unmanaged` and restore never changes a submodule
+  HEAD or its contents; Windows long paths are handled with git
+  `core.longpaths` plus `\\?\`/UNC root-key normalization; missing, unavailable,
+  or too-old git degrades to observable codes (`GIT_UNAVAILABLE`, `GIT_TIMEOUT`,
+  `GIT_VERSION_UNSUPPORTED`) without panicking or corrupting the session.
+- Sessions created before the state recorder are imported lazily on the first
+  `session.states.list` or `session.states.switch`: a root state comes from the
+  current transcript and managed directory, archived regenerate variants map
+  to context-edge children when their prefix resolves, repeat calls are
+  idempotent, and import failure leaves an incomplete root while the legacy
+  session stays readable.
 
 ### 2.3 Directory snapshot and git restore
 

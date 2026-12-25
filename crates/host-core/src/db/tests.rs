@@ -254,6 +254,97 @@ fn v24_database_gains_session_state_tables() {
     assert!(migration_backup_path(&path, 24).exists());
 }
 
+#[test]
+fn v24_to_v25_migration_preserves_data_and_reopen_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pi.sqlite");
+    let session_id = {
+        let db = Database::open(&path).unwrap();
+        let session = crate::sessions::create_session(
+            &db,
+            Some("legacy v24 session".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.conn()
+            .execute_batch(
+                "DROP TABLE session_state_heads;
+                 DROP TABLE session_state_resources;
+                 DROP TABLE session_states;
+                 PRAGMA user_version = 24;",
+            )
+            .unwrap();
+        session.id
+    };
+    let backup = migration_backup_path(&path, 24);
+    {
+        let db = Database::open(&path).unwrap();
+        assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
+        assert!(table_exists(db.conn(), "session_states"));
+        assert!(backup.exists());
+        let (title, mode): (String, String) = db
+            .conn()
+            .query_row(
+                "SELECT title, mode FROM sessions WHERE id = ?1",
+                params![session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "legacy v24 session");
+        assert_eq!(mode, "agent");
+        // Seed state rows after the upgrade; the second open must not migrate
+        // again or disturb them.
+        db.conn()
+            .execute(
+                "INSERT INTO session_states
+                    (id, session_id, parent_state_id, edge_kind, resource_depth,
+                     context_snapshot_id, resource_snapshot_id, resource_tree_hash,
+                     capture_status, transition_kind, summary_json, created_at)
+                 VALUES ('state-1', ?1, NULL, 'root', 0, '', '', '', 'complete', 'root', '{}', 10)",
+                params![session_id],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO session_state_heads (session_id, current_state_id, updated_at)
+                 VALUES (?1, 'state-1', 10)",
+                params![session_id],
+            )
+            .unwrap();
+    }
+    let backup_len = std::fs::metadata(&backup).unwrap().len();
+    let backup_modified = std::fs::metadata(&backup).unwrap().modified().unwrap();
+    let db = Database::open(&path).unwrap();
+    assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
+    let state_count: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM session_states WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state_count, 1);
+    let head: String = db
+        .conn()
+        .query_row(
+            "SELECT current_state_id FROM session_state_heads WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(head, "state-1");
+    assert_eq!(std::fs::metadata(&backup).unwrap().len(), backup_len);
+    assert_eq!(
+        std::fs::metadata(&backup).unwrap().modified().unwrap(),
+        backup_modified,
+        "reopening an already-migrated database must not rerun migration"
+    );
+}
+
 /// Deleting a session through any path must keep the worktree row, with its
 /// session cleared, so the orphan cleanup can still remove the directory and
 /// branch that exist on disk.

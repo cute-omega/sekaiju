@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tokio::sync::Mutex;
@@ -1947,4 +1948,452 @@ async fn startup_recovery_rolls_an_interrupted_switch_forward() {
     assert_eq!(next.parent_id.as_deref(), Some(s1_id.as_str()));
     assert_eq!(next.edge_kind, "context");
     assert_eq!(next.resource_depth, listed.states[1].resource_depth);
+}
+
+#[tokio::test]
+async fn list_retention_window_caps_rows_but_keeps_head_and_preview() {
+    let (_dir, state, session_id, _project) = setup_local().await;
+    let summary = StateSummary {
+        transition_kind: "context".into(),
+        context: super::context::ContextSummary {
+            message_count: 1,
+            compaction_count: 0,
+            message_delta: 0,
+            compaction_delta: 0,
+            ..Default::default()
+        },
+        resource: ResourceSummary::default(),
+        capture_error: None,
+    };
+    let summary_json = serde_json::to_string(&summary).unwrap();
+    {
+        let st = state.lock().await;
+        let tx = st.db.conn().unchecked_transaction().unwrap();
+        for index in 0..1005usize {
+            let id = format!("state-{index:04}");
+            let parent = (index > 0).then(|| format!("state-{:04}", index - 1));
+            tx.execute(
+                "INSERT INTO session_states
+                    (id, session_id, parent_state_id, edge_kind, resource_depth,
+                     context_snapshot_id, resource_snapshot_id, resource_tree_hash,
+                     capture_status, transition_kind, summary_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, 0, '', '', '', 'complete', 'context', ?5, ?6)",
+                params![
+                    id,
+                    session_id,
+                    parent,
+                    if index == 0 { "root" } else { "context" },
+                    &summary_json,
+                    1000 + index as i64
+                ],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "INSERT INTO session_state_heads (session_id, current_state_id, updated_at)
+             VALUES (?1, 'state-1004', 9999)",
+            params![session_id],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    let listed = list(&state, &session_id).await;
+    assert_eq!(MAX_LIST_STATES, 1000);
+    assert!(listed.truncated);
+    assert_eq!(listed.states.len(), 1000);
+    assert_eq!(listed.current_state_id.as_deref(), Some("state-1004"));
+    assert_eq!(listed.states.first().unwrap().id, "state-0005");
+    assert_eq!(listed.states.last().unwrap().id, "state-1004");
+    let st = state.lock().await;
+    let older = super::preview(&st.db, &session_id, "state-0000")
+        .unwrap()
+        .expect("older state preview still exists outside the list window");
+    assert_eq!(older.state_id, "state-0000");
+}
+
+#[tokio::test]
+async fn startup_gc_removes_orphans_and_preserves_reachable_snapshots() {
+    let (_dir2, state, session_id, project) = setup_repo_session().await;
+    append_message(
+        &state,
+        &session_id,
+        message("u1", "user", "first", Some("complete")),
+        "user",
+    )
+    .await;
+    fs::write(project.join("README.md"), "state2\n").unwrap();
+    append_message(
+        &state,
+        &session_id,
+        message("a1", "assistant", "answer", Some("complete")),
+        "assistant",
+    )
+    .await;
+    let listed = list(&state, &session_id).await;
+    let s1_id = listed.states[1].id.clone();
+    let s2_id = listed.current_state_id.clone().unwrap();
+    let data_dir = state.lock().await.data_dir.clone();
+
+    let reachable_contexts = {
+        let st = state.lock().await;
+        session_context_ids(&st.db, &session_id).unwrap()
+    };
+    let mut reachable_objects = Vec::new();
+    for context_id in &reachable_contexts {
+        let manifest_path = context::contexts_dir(&data_dir).join(format!("{context_id}.json"));
+        assert!(manifest_path.is_file());
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        for entry in manifest["entries"].as_array().unwrap() {
+            reachable_objects.push(entry["hash"].as_str().unwrap().to_string());
+        }
+    }
+    let reachable_commits: Vec<(String, String)> = {
+        let st = state.lock().await;
+        let mut stmt = st
+            .db
+            .conn()
+            .prepare(
+                "SELECT DISTINCT commit_hash, tree_hash FROM session_state_resources
+                 WHERE session_id = ?1",
+            )
+            .unwrap();
+        stmt.query_map(params![session_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+    };
+    assert!(!reachable_commits.is_empty());
+
+    // Orphan context manifest + object.
+    let orphan_hash = "a".repeat(64);
+    let orphan_object = context::objects_dir(&data_dir).join(&orphan_hash);
+    fs::write(&orphan_object, b"orphan object").unwrap();
+    let orphan_manifest = context::contexts_dir(&data_dir).join("orphan-context.json");
+    fs::write(
+        &orphan_manifest,
+        serde_json::to_vec(&json!({
+            "schema": 1,
+            "sessionId": "orphan",
+            "entries": [{ "kind": "message", "hash": orphan_hash }],
+            "config": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Orphan snapshot repository for a session that no longer exists.
+    let orphan_repo = directory::snapshots_root(&data_dir)
+        .join("git")
+        .join("orphan-session.git");
+    fs::create_dir_all(&orphan_repo).unwrap();
+    fs::write(orphan_repo.join("stale"), b"x").unwrap();
+
+    // Unreferenced snapshot commit anchored in the live session repo, plus an
+    // orphan resource row that points at it.
+    fs::write(project.join("README.md"), "orphan snapshot\n").unwrap();
+    let git = GitRunner::default();
+    let orphan_snapshot = directory::snapshot_directory(
+        &git,
+        &data_dir,
+        &session_id,
+        &project,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap();
+    let orphan_commit = orphan_snapshot.commit_hash.clone();
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute(
+                "INSERT INTO session_state_resources
+                    (id, session_id, provider, root_key, commit_hash, tree_hash, created_at)
+                 VALUES ('orphan-resource', ?1, 'directory-git', ?2, ?3, ?4, 1)",
+                params![
+                    session_id,
+                    orphan_snapshot.root_key,
+                    orphan_commit,
+                    orphan_snapshot.tree_hash
+                ],
+            )
+            .unwrap();
+    }
+    fs::write(project.join("README.md"), "state2\n").unwrap();
+    let repo_dir = directory::snapshot_repo_dir(&data_dir, &session_id).unwrap();
+    assert!(git
+        .run_git_dir(&repo_dir, &["cat-file", "-t", &orphan_commit])
+        .await
+        .is_ok());
+
+    super::gc::gc_for_test(&state).await;
+
+    assert!(!orphan_manifest.exists());
+    assert!(!orphan_object.exists());
+    assert!(!orphan_repo.exists());
+    {
+        let st = state.lock().await;
+        let orphan_rows: i64 = st
+            .db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM session_state_resources WHERE id = 'orphan-resource'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphan_rows, 0);
+    }
+    assert!(
+        git.run_git_dir(&repo_dir, &["cat-file", "-t", &orphan_commit])
+            .await
+            .is_err(),
+        "unreferenced commit should be pruned by snapshot GC"
+    );
+    let refs = git
+        .run_git_dir(&repo_dir, &["for-each-ref", "--format=%(objectname)"])
+        .await
+        .unwrap();
+    assert!(!refs.lines().any(|line| line == orphan_commit));
+    for context_id in &reachable_contexts {
+        assert!(context::contexts_dir(&data_dir)
+            .join(format!("{context_id}.json"))
+            .is_file());
+    }
+    for hash in &reachable_objects {
+        assert!(
+            context::objects_dir(&data_dir).join(hash).is_file(),
+            "reachable context object {hash} was deleted"
+        );
+    }
+    for (commit, tree) in &reachable_commits {
+        assert_eq!(
+            git.run_git_dir(&repo_dir, &["cat-file", "-t", commit])
+                .await
+                .unwrap()
+                .trim(),
+            "commit"
+        );
+        assert_eq!(
+            git.run_git_dir(&repo_dir, &["cat-file", "-t", tree])
+                .await
+                .unwrap()
+                .trim(),
+            "tree"
+        );
+    }
+
+    // Reachable snapshots remain restorable after GC.
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: s1_id.clone(),
+            expected_current_state_id: s2_id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+}
+
+#[tokio::test]
+async fn large_session_list_preview_and_switch_performance() {
+    const STATES: usize = 250;
+    const MESSAGES: usize = 120;
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    {
+        let st = state.lock().await;
+        for index in 0..MESSAGES {
+            let role = if index % 2 == 0 { "user" } else { "assistant" };
+            sessions::append_message(
+                &st.db,
+                &session_id,
+                &message(
+                    &format!("m{index:03}"),
+                    role,
+                    &format!("message {index}"),
+                    Some("complete"),
+                ),
+                None,
+            )
+            .unwrap();
+        }
+    }
+    let data_dir = state.lock().await.data_dir.clone();
+    let transcript =
+        crate::transcripts::read_transcript_with_compactions(&data_dir, &session_id).unwrap();
+    assert_eq!(transcript.messages.len(), MESSAGES);
+    let config = ContextConfig {
+        provider_id: Some("provider".into()),
+        model_id: Some("model".into()),
+        thinking_level: Some("off".into()),
+        mode: Some("agent".into()),
+    };
+    let capture = context::capture_context(
+        &data_dir,
+        &session_id,
+        &transcript.messages,
+        &transcript.compactions,
+        &config,
+        None,
+    )
+    .unwrap();
+    let git = GitRunner::default();
+    let snapshot = directory::snapshot_directory(
+        &git,
+        &data_dir,
+        &session_id,
+        &project,
+        SnapshotBudget::default(),
+    )
+    .await
+    .unwrap();
+    let canonical = crate::workspace::simple_canonicalize(&project).unwrap();
+    let root_key = directory::root_key_for_path(&canonical);
+    let summary = StateSummary {
+        transition_kind: "user".into(),
+        context: capture.summary.clone(),
+        resource: ResourceSummary::default(),
+        capture_error: None,
+    };
+    let summary_json = serde_json::to_string(&summary).unwrap();
+    {
+        let st = state.lock().await;
+        let tx = st.db.conn().unchecked_transaction().unwrap();
+        tx.execute(
+            "INSERT INTO session_state_resources
+                (id, session_id, provider, root_key, commit_hash, tree_hash, created_at)
+             VALUES ('bench-resource', ?1, 'directory-git', ?2, ?3, ?4, 1)",
+            params![
+                session_id,
+                root_key,
+                snapshot.commit_hash,
+                snapshot.tree_hash
+            ],
+        )
+        .unwrap();
+        for index in 0..STATES {
+            let id = format!("bench-state-{index:04}");
+            let parent = (index > 0).then(|| format!("bench-state-{:04}", index - 1));
+            tx.execute(
+                "INSERT INTO session_states
+                    (id, session_id, parent_state_id, edge_kind, resource_depth,
+                     context_snapshot_id, resource_snapshot_id, resource_tree_hash,
+                     capture_status, transition_kind, summary_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, 0, ?5, 'bench-resource', ?6, 'complete', ?7, ?8, ?9)",
+                params![
+                    id,
+                    session_id,
+                    parent,
+                    if index == 0 { "root" } else { "context" },
+                    capture.snapshot_id,
+                    snapshot.tree_hash,
+                    if index == 0 { "root" } else { "user" },
+                    &summary_json,
+                    1_000 + index as i64
+                ],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "INSERT INTO session_state_heads (session_id, current_state_id, updated_at)
+             VALUES (?1, 'bench-state-0249', 9999)",
+            params![session_id],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    let (list_avg, preview_avg) = {
+        let st = state.lock().await;
+        // Warm once, then average measured calls.
+        let warm = super::list(&st.db, &session_id).unwrap().unwrap();
+        assert_eq!(warm.states.len(), STATES);
+        let listed = super::list(&st.db, &session_id).unwrap().unwrap();
+        assert_eq!(listed.states.len(), STATES);
+        assert!(!listed.truncated);
+        let mut list_total = Duration::ZERO;
+        for _ in 0..10 {
+            let started = Instant::now();
+            let listed = super::list(&st.db, &session_id).unwrap().unwrap();
+            assert_eq!(listed.states.len(), STATES);
+            list_total += started.elapsed();
+        }
+        let preview = super::preview(&st.db, &session_id, "bench-state-0120")
+            .unwrap()
+            .expect("preview");
+        assert_eq!(preview.context.message_count, MESSAGES);
+        let mut preview_total = Duration::ZERO;
+        for _ in 0..20 {
+            let started = Instant::now();
+            let preview = super::preview(&st.db, &session_id, "bench-state-0120")
+                .unwrap()
+                .expect("preview");
+            assert_eq!(preview.state_id, "bench-state-0120");
+            preview_total += started.elapsed();
+        }
+        (list_total / 10, preview_total / 20)
+    };
+
+    let started = Instant::now();
+    let switched = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: "bench-state-0120".into(),
+            expected_current_state_id: "bench-state-0249".into(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    let switch_elapsed = started.elapsed();
+    assert_eq!(switched.current_state_id, "bench-state-0120");
+    let detail = {
+        let st = state.lock().await;
+        sessions::get_session(&st.db, &session_id).unwrap().unwrap()
+    };
+    assert_eq!(detail.messages.len(), MESSAGES);
+
+    let started = Instant::now();
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: "bench-state-0249".into(),
+            expected_current_state_id: "bench-state-0120".into(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    let switch_back_elapsed = started.elapsed();
+
+    let list_ms = list_avg.as_secs_f64() * 1000.0;
+    let preview_ms = preview_avg.as_secs_f64() * 1000.0;
+    let switch_ms = switch_elapsed.as_secs_f64() * 1000.0;
+    let switch_back_ms = switch_back_elapsed.as_secs_f64() * 1000.0;
+    eprintln!(
+        "BENCH_STATE_TREE states={STATES} messages={MESSAGES} list_avg_ms={list_ms:.2} preview_avg_ms={preview_ms:.2} switch_ms={switch_ms:.2} switch_back_ms={switch_back_ms:.2}"
+    );
+    assert!(
+        list_avg < Duration::from_millis(500),
+        "list took {list_ms:.2}ms"
+    );
+    assert!(
+        preview_avg < Duration::from_millis(500),
+        "preview took {preview_ms:.2}ms"
+    );
+    assert!(
+        switch_elapsed < Duration::from_secs(10),
+        "switch took {switch_ms:.2}ms"
+    );
 }

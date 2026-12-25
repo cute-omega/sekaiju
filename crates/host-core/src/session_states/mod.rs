@@ -6,6 +6,7 @@
 
 pub mod context;
 pub mod directory;
+mod gc;
 mod legacy_import;
 mod restore;
 
@@ -673,9 +674,10 @@ pub fn remove_session_files(data_dir: &Path, session_id: &str, context_ids: &[St
     context::remove_context_files(data_dir, context_ids);
 }
 
-/// Startup recovery: clean orphan temp files and roll any interrupted state
-/// restore journal forward before the host starts serving requests.
+/// Startup recovery: remove unreachable snapshot data and roll any interrupted
+/// state restore journal forward before the host starts serving requests.
 pub async fn recover(state: &Arc<Mutex<AppState>>) {
+    gc::collect_garbage(state).await;
     restore::recover(state).await;
 }
 

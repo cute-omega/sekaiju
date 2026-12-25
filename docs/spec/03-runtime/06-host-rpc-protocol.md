@@ -428,7 +428,11 @@ to later refresh and inference; the vendor picker does not collect them.
 - `session.states.list({sessionId})` — read-only state tree index for
   归元千树: `{ sessionId, currentStateId, states: [{ id, parentId,
   edgeKind, resourceDepth, captureStatus, createdAt, summary }], truncated,
-  switchGuard }`. `edgeKind` is `root | context | resources`; `context` edges
+  switchGuard }`. A session with no recorded state (created before the state
+  recorder) lazily gets a root state from the current transcript and managed
+  directory on first list/switch access; archived regenerate variants are
+  mapped to context-edge children when their prefix resolves, and failures
+  leave an incomplete root without blocking normal session reads. `edgeKind` is `root | context | resources`; `context` edges
   are parallel edges and `resources` edges increase `resourceDepth`.
   `switchGuard` is `{ canSwitch, running, remote, readOnlyReason? }` derived
   from live session state so the isolated window can disable switching.

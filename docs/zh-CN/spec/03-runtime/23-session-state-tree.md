@@ -2,7 +2,7 @@
 
 > **翻译说明：** 本页是与 [英文源规格](/spec/03-runtime/23-session-state-tree) 一一对应的文档。代码、协议字段和标识符保持原文；如翻译与英文源事实有歧义，以英文版本为准。
 
-- 状态：**阶段 1–3 已实现；阶段 4 未实现**
+- 状态：**阶段 1–4 已实现**
 - 日期：2026-12-25
 - 产品名：**归元千树**（Guiyuan Qianshu；英文/技术标识继续使用 `state tree`、`session_states`、`session.tree` 等）
 - 范围：把用户的原始状态机设计与当前 `feat/session-tree` 实现逐项比对，并记录分期实现方案。
@@ -12,7 +12,7 @@
 
 归元千树把整个 agent 会话看作由若干不可变状态组成的状态机：一个状态是 agent 上下文与其外部资源状态的组合。名字中的“归元”指回到不可变快照，“千树”指根在顶端的状态树。上下文、目录快照以及把二者固定下来的不可变状态节点三位一体；同一节点分出的不同分支是彼此平行的世界，用户可以随时切换和探索。
 
-阶段 1–3 实现了下文所述存储、只读 RPC、独立状态树窗口，以及带目录/转录恢复、漂移确认与备份状态的事务式切换；阶段 4（provider 加固、旧数据导入与性能）尚未实现。
+阶段 1–4 实现了下文所述存储、只读 RPC、独立状态树窗口、带目录/转录恢复与漂移确认/备份状态的事务式切换、`directory-git` provider 加固、旧会话惰性导入以及保留窗口/GC 覆盖；插件资源 provider 仍仅作为文档化扩展点。
 
 ## 0. 用户原始设计（原话）
 
@@ -151,7 +151,9 @@ CREATE TABLE session_state_heads (
 
 - `ContextSnapshot`：按顺序引用规范化消息/压缩 blob（`kind + recordHash`），加上有界的会话上下文配置摘要（相关的 provider/model/thinking/mode）和摘要元数据。新状态共享未变消息 blob，只追加增量引用，不复制整份转录。
 - `ResourceSnapshot`（`provider = directory-git`）：一个受管目录根的不可变 git tree（及其 host 快照提交）。该根是会话工作区目录（项目目录、隔离会话 worktree，或临时会话的 scratch 目录），由 `root_key` 标识；本期一个会话状态引用一个目录快照。SQLite 行只存哈希与元数据，文件字节存于 git 对象库。
-- 上下文清单写入采用临时文件 + fsync + 原子 rename；git 对象写入与 commit/tree 发布必须先于 SQLite 状态行/head 更新。启动时清理孤立临时文件/对象和快照仓库；删除会话时删除该会话的快照树/仓库。保留/GC 不得删除仍被可达状态或活跃会话 head 引用的对象。
+- 上下文清单写入采用临时文件 + fsync + 原子 rename；git 对象写入与 commit/tree 发布必须先于 SQLite 状态行/head 更新。启动时清理孤立临时文件/对象和快照仓库，并执行保留/GC：列表返回最近最多 1000 个状态（超出时 `truncated`），启动 GC 删除未被任何状态引用的上下文清单/对象、已删除会话的快照仓库、孤立资源行，以及不再被活跃会话资源行引用的快照 ref/提交；仍被可达状态或活跃会话 head 引用的对象绝不删除。删除会话时删除该会话的快照树/仓库。
+- `directory-git` 加固：单状态最多 10,000 个受管文件（超限标记 `incomplete` 并停止扫描，不阻塞会话）；嵌套 `.gitignore`、`.git/info/exclude` 与 `core.excludesFile` 通过 git 自身规则统一应用（被忽略文件既不进快照也不被恢复删除）；符号链接按链接对象记录且不跟随（目录链接也不展开），恢复时重建链接；submodule gitlink 与 LFS 指针记录在 `unmanaged` 中，恢复不改子模块 HEAD 或其内容；Windows 长路径由 git `core.longpaths` 与 `\\?\`/UNC 归一化处理；git 缺失、不可用或过旧时以 `GIT_UNAVAILABLE`/`GIT_TIMEOUT`/`GIT_VERSION_UNSUPPORTED` 等可观察错误降级，不 panic 也不破坏会话。
+- 旧会话在首次 `session.states.list` 或 `session.states.switch` 时惰性导入：根状态来自当前转录与受管目录，前缀可解析的已归档重生成变体映射为 context 边子状态，重复调用幂等，导入失败只留下 incomplete 根状态且旧会话仍可正常读取。
 
 ### 2.3 目录快照与 git 恢复
 

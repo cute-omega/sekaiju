@@ -348,7 +348,7 @@ fn check_budget(root: &Path, budget: SnapshotBudget) -> Result<(), String> {
         .hidden(false)
         .parents(false)
         .git_ignore(true)
-        .git_global(false)
+        .git_global(true)
         .git_exclude(true)
         .ignore(false)
         .require_git(false)
