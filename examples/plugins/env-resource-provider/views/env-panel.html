@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="pi-plugin-chrome" content="v2" />
+    <title>Session Environment</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #181818;
+        --surface: #212121;
+        --surface-hover: color-mix(in oklab, #ffffff 6%, transparent);
+        --fg: #ffffff;
+        --secondary: color-mix(in oklab, #ffffff 70%, transparent);
+        --muted: color-mix(in oklab, #ffffff 52%, transparent);
+        --border: color-mix(in oklab, #ffffff 10%, transparent);
+        --accent: #ffffff;
+        --danger: #f87171;
+        --warning: #f59e0b;
+        --ok: #4ade80;
+      }
+      :root[data-base="light"] {
+        color-scheme: light;
+        --bg: #ffffff;
+        --surface: #f9f9f9;
+        --surface-hover: color-mix(in oklab, #1a1c1f 5%, transparent);
+        --fg: #1a1c1f;
+        --secondary: color-mix(in oklab, #1a1c1f 74%, transparent);
+        --muted: #5d5d5d;
+        --border: color-mix(in oklab, #1a1c1f 10%, transparent);
+        --accent: #1a1c1f;
+        --danger: #b91c1c;
+        --warning: #b45309;
+        --ok: #15803d;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100%;
+        padding: var(--pi-plugin-titlebar-height, 0px) 12px 12px;
+        font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      h2 { margin: 0; font-size: 14px; }
+      .actions { display: flex; gap: 8px; }
+      button {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 6px 10px;
+        background: var(--surface);
+        color: var(--fg);
+        cursor: pointer;
+        font: inherit;
+      }
+      button:hover { background: var(--surface-hover); }
+      button.primary { background: var(--accent); color: var(--bg); }
+      button.danger { color: var(--danger); }
+      button:disabled { opacity: 0.5; cursor: default; }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .status { min-height: 18px; margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+      .status.error { color: var(--danger); }
+      .rows { display: flex; flex-direction: column; gap: 6px; }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(100px, 1.2fr) minmax(100px, 1.4fr) auto auto auto;
+        align-items: center;
+        gap: 8px;
+        padding: 8px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+      }
+      .name { font-weight: 600; overflow-wrap: anywhere; }
+      .value { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--secondary); overflow-wrap: anywhere; }
+      .provider { color: var(--muted); font-size: 12px; }
+      .badge {
+        display: inline-block;
+        padding: 1px 7px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        font-size: 11px;
+        color: var(--secondary);
+      }
+      .badge.set { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 45%, transparent); }
+      .badge.unset { color: var(--warning); border-color: color-mix(in oklab, var(--warning) 45%, transparent); }
+      .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+      .empty { padding: 16px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); text-align: center; }
+      @media (max-width: 620px) {
+        .row { grid-template-columns: 1fr auto; }
+        .value, .provider { grid-column: 1 / -1; }
+        .row-actions { grid-column: 1 / -1; justify-content: flex-start; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h2 id="title">Session Environment</h2>
+      <div class="actions">
+        <button id="refresh" type="button">Refresh</button>
+        <button id="clear" type="button" class="primary">Clear</button>
+      </div>
+    </header>
+    <p id="status" class="status" role="status"></p>
+    <div id="rows" class="rows"></div>
+    <script>
+      const PROVIDER_ID = "env";
+      const MASK = "••••••";
+      const revealed = new Set();
+      let locale = "en";
+      let entries = [];
+
+      const labels = {
+        en: {
+          title: "Session Environment",
+          refresh: "Refresh",
+          clear: "Clear",
+          show: "Show",
+          hide: "Hide",
+          remove: "Delete",
+          empty: "No environment overlay entries for this session.",
+          loaded: "Overlay refreshed.",
+          cleared: "Overlay cleared.",
+          updated: "Overlay updated.",
+          unset: "unset",
+          set: "set",
+        },
+        "zh-CN": {
+          title: "会话环境",
+          refresh: "刷新",
+          clear: "清空",
+          show: "显示",
+          hide: "隐藏",
+          remove: "删除",
+          empty: "当前会话没有环境覆盖层条目。",
+          loaded: "覆盖层已刷新。",
+          cleared: "覆盖层已清空。",
+          updated: "覆盖层已更新。",
+          unset: "未设置",
+          set: "已设置",
+        },
+      };
+
+      const t = (key) => (labels[locale] ?? labels.en)[key] ?? key;
+      const status = document.getElementById("status");
+      const rowsEl = document.getElementById("rows");
+
+      function applyAppearance(appearance) {
+        const base = appearance?.base;
+        document.documentElement.dataset.base = base === "light" || base === "dark"
+          ? base
+          : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        locale = String(appearance?.locale ?? navigator.language ?? "en").toLowerCase().startsWith("zh")
+          ? "zh-CN"
+          : "en";
+        document.getElementById("title").textContent = t("title");
+        document.getElementById("refresh").textContent = t("refresh");
+        document.getElementById("clear").textContent = t("clear");
+        render();
+      }
+
+      function setStatus(message, isError = false) {
+        status.textContent = message;
+        status.className = isError ? "status error" : "status";
+      }
+
+      function render() {
+        rowsEl.textContent = "";
+        if (!entries.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = t("empty");
+          rowsEl.append(empty);
+          return;
+        }
+        for (const entry of entries) {
+          const isUnset = entry.value === null;
+          const row = document.createElement("div");
+          row.className = "row";
+          row.dataset.name = entry.name;
+          row.dataset.status = isUnset ? "unset" : "set";
+
+          const name = document.createElement("div");
+          name.className = "name";
+          name.textContent = entry.name;
+
+          const value = document.createElement("div");
+          value.className = "value";
+          // Values are masked by default; revealing is local-only UI state and is never persisted or logged.
+          value.dataset.masked = isUnset || !revealed.has(entry.name) ? "true" : "false";
+          value.textContent = isUnset
+            ? "(unset)"
+            : revealed.has(entry.name)
+              ? String(entry.value)
+              : MASK;
+
+          const provider = document.createElement("div");
+          provider.className = "provider";
+          provider.textContent = entry.providerId;
+
+          const badge = document.createElement("span");
+          badge.className = `badge ${isUnset ? "unset" : "set"}`;
+          badge.textContent = isUnset ? t("unset") : t("set");
+
+          const actions = document.createElement("div");
+          actions.className = "row-actions";
+          if (!isUnset) {
+            const toggle = document.createElement("button");
+            toggle.type = "button";
+            toggle.textContent = revealed.has(entry.name) ? t("hide") : t("show");
+            toggle.addEventListener("click", () => {
+              if (revealed.has(entry.name)) revealed.delete(entry.name);
+              else revealed.add(entry.name);
+              render();
+            });
+            actions.append(toggle);
+          }
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "danger";
+          remove.textContent = t("remove");
+          remove.addEventListener("click", () => {
+            void removeEntry(entry.name);
+          });
+          actions.append(remove);
+
+          row.append(name, value, provider, badge, actions);
+          rowsEl.append(row);
+        }
+      }
+
+      async function refresh(showStatus = true) {
+        try {
+          const result = await window.pluginBridge.invoke("stateResources.getEnvironment", {
+            providerId: PROVIDER_ID,
+          });
+          entries = Array.isArray(result) ? result : [];
+          for (const revealedName of [...revealed]) {
+            if (!entries.some((entry) => entry.name === revealedName && entry.value !== null)) {
+              revealed.delete(revealedName);
+            }
+          }
+          render();
+          if (showStatus) setStatus(t("loaded"));
+        } catch (error) {
+          setStatus(String(error?.message ?? error), true);
+        }
+      }
+
+      async function writeEntries(nextEntries) {
+        await window.pluginBridge.invoke("stateResources.setEnvironment", {
+          providerId: PROVIDER_ID,
+          entries: nextEntries.map((entry) => ({ name: entry.name, value: entry.value })),
+        });
+      }
+
+      async function removeEntry(name) {
+        try {
+          const next = entries.filter((entry) => entry.name !== name);
+          await writeEntries(next);
+          revealed.delete(name);
+          await refresh(false);
+          setStatus(t("updated"));
+        } catch (error) {
+          setStatus(String(error?.message ?? error), true);
+        }
+      }
+
+      async function clearEntries() {
+        try {
+          await writeEntries([]);
+          revealed.clear();
+          await refresh(false);
+          setStatus(t("cleared"));
+        } catch (error) {
+          setStatus(String(error?.message ?? error), true);
+        }
+      }
+
+      window.pluginBridge?.on("appearance:changed", applyAppearance);
+      window.pluginBridge?.invoke("app.getAppearance").then(applyAppearance).catch(() => applyAppearance(null));
+      document.getElementById("refresh").addEventListener("click", () => void refresh(true));
+      document.getElementById("clear").addEventListener("click", () => void clearEntries());
+      void refresh(false);
+    </script>
+  </body>
+</html>

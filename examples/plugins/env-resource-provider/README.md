@@ -50,8 +50,33 @@ and unset one that did not exist then.
 
 Plugins that need to update their overlay outside restore can call
 `pi.stateResources.setEnvironment(providerId, entries)` while a session context
-(provider callback or plugin tool invocation) is active. Host-core exposes the
-stored entries through `stateResources.getEnvironment({ sessionId })`.
+(provider callback or plugin tool invocation) is active. `pi.stateResources.getEnvironment(providerId?)`
+reads the active session's overlay entries sorted by providerId then name;
+without `providerId` it returns all providers' entries for that session, and
+with `providerId` it requires a manifest-declared, registered provider of this
+plugin and filters to it. Host-core exposes the stored entries through
+`stateResources.getEnvironment({ sessionId })`.
+
+## Tool, commands, and view
+
+- Agent tool `session_env` (risk `medium`, `planSafeActions: ["list"]`):
+  - `action: "list"` returns only variable names with `set`/`unset` status —
+    never values.
+  - `action: "set"` with `name` and string `value` merges the entry and writes
+    the whole overlay back, returning the sorted name list.
+  - `action: "unset"` writes `value: null` for `name` (even if it was not
+    previously present), returning the sorted name list.
+  - The tool requires `ctx.sessionId` and returns a clear error when no session
+    context is available.
+- Commands `env.clear` and `env.show` clear the plugin's overlay with a
+  confirmation toast and toast the current overlay variable names (never
+  values).
+- Work-panel view `env-panel` (`views/env-panel.html`) lists this plugin's
+  overlay entries with `name`, masked `value`, `providerId`, and `set`/`unset`
+  badge. Each row has a local-only Show/Hide toggle and Delete button; the
+  header has Clear and Refresh. Delete and Clear call `setEnvironment` through
+  the panel bridge (`stateResources.getEnvironment` / `setEnvironment`), and
+  values stay masked unless revealed locally; nothing is logged.
 
 The plugin owns its snapshot files under `storageDir` and is responsible for
 their retention. Host-core stores only the opaque `snapshotRef`, bounded

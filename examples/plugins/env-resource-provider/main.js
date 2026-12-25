@@ -130,13 +130,161 @@ async function restore(input) {
   };
 }
 
+const PROVIDER_ID = "env";
+
+function isZhLocale(locale) {
+  return String(locale ?? "").toLowerCase().startsWith("zh");
+}
+
+async function sessionEnvironmentEntries() {
+  return pi.stateResources.getEnvironment(PROVIDER_ID);
+}
+
+function sortedOverlayMap(entries) {
+  const map = new Map();
+  for (const entry of entries) map.set(entry.name, entry.value);
+  return map;
+}
+
+async function writeOverlayMap(map) {
+  const entries = [...map.keys()]
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .map((name) => ({ name, value: map.get(name) }));
+  await pi.stateResources.setEnvironment(PROVIDER_ID, entries);
+  return entries.map((entry) => entry.name);
+}
+
+async function onLoad() {
+  await pi.stateResources.registerProvider({
+    id: PROVIDER_ID,
+    capture,
+    diff,
+    restore,
+  });
+
+  const locale = await pi.app.getLocale().catch(() => "en");
+  const zh = isZhLocale(locale);
+
+  await pi.commands.register({
+    id: "env.clear",
+    title: zh ? "会话环境：清空覆盖层" : "Session environment: Clear overlay",
+    keywords: ["env", "environment", "clear", "环境"],
+    category: zh ? "会话环境" : "Session environment",
+    run: async () => {
+      try {
+        await pi.stateResources.setEnvironment(PROVIDER_ID, []);
+        await pi.ui.showToast(zh ? "已清空本插件的会话环境覆盖层" : "Session environment overlay cleared");
+      } catch (error) {
+        await pi.ui.showToast(String(error?.message ?? error), "error");
+      }
+    },
+  });
+
+  await pi.commands.register({
+    id: "env.show",
+    title: zh ? "会话环境：查看覆盖层" : "Session environment: Show overlay",
+    keywords: ["env", "environment", "show", "list", "环境"],
+    category: zh ? "会话环境" : "Session environment",
+    run: async () => {
+      try {
+        const entries = await sessionEnvironmentEntries();
+        if (entries.length === 0) {
+          await pi.ui.showToast(zh ? "会话环境覆盖层为空" : "Session environment overlay is empty");
+          return;
+        }
+        const names = entries.map((entry) => entry.name).join(", ");
+        await pi.ui.showToast(names);
+      } catch (error) {
+        await pi.ui.showToast(String(error?.message ?? error), "error");
+      }
+    },
+  });
+
+  await pi.agent.registerTool({
+    name: "session_env",
+    description:
+      "List, set, or unset variables in this plugin's session environment overlay. list never returns values; set/unset return variable names.",
+    risk: "medium",
+    planSafeActions: ["list"],
+    schema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "set", "unset"],
+          description: "Overlay action to perform",
+        },
+        name: {
+          type: "string",
+          description: "Variable name for set/unset",
+        },
+        value: {
+          type: "string",
+          description: "Variable value for set (use unset to remove)",
+        },
+      },
+      required: ["action"],
+    },
+    execute: async (args, ctx) => {
+      const sessionId = typeof ctx?.sessionId === "string" ? ctx.sessionId.trim() : "";
+      if (!sessionId) {
+        return {
+          ok: false,
+          error: "session_env requires an active session (missing sessionId)",
+        };
+      }
+      const action = String(args?.action ?? "");
+      const current = await sessionEnvironmentEntries();
+      const map = sortedOverlayMap(current);
+      if (action === "list") {
+        return {
+          ok: true,
+          action,
+          entries: [...map.keys()]
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+            .map((name) => ({
+              name,
+              status: map.get(name) === null ? "unset" : "set",
+            })),
+        };
+      }
+      if (action === "set") {
+        const name = typeof args?.name === "string" ? args.name.trim() : "";
+        if (!name) {
+          return { ok: false, error: "session_env set requires name" };
+        }
+        if (typeof args?.value !== "string") {
+          return { ok: false, error: "session_env set requires a string value" };
+        }
+        map.set(name, args.value);
+        const names = await writeOverlayMap(map);
+        return { ok: true, action, names };
+      }
+      if (action === "unset") {
+        const name = typeof args?.name === "string" ? args.name.trim() : "";
+        if (!name) {
+          return { ok: false, error: "session_env unset requires name" };
+        }
+        map.set(name, null);
+        const names = await writeOverlayMap(map);
+        return { ok: true, action, names };
+      }
+      return {
+        ok: false,
+        error: "session_env action must be list, set, or unset",
+      };
+    },
+  });
+}
+
+async function onUnload() {
+  await pi.agent.unregisterTool("session_env");
+  await pi.commands.unregister("env.clear");
+  await pi.commands.unregister("env.show");
+  await pi.stateResources.unregisterProvider(PROVIDER_ID);
+}
+
 module.exports = {
-  async onLoad() {
-    await pi.stateResources.registerProvider({
-      id: "env",
-      capture,
-      diff,
-      restore,
-    });
-  },
+  onLoad,
+  onUnload,
 };
