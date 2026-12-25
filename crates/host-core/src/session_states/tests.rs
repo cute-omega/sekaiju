@@ -1685,6 +1685,178 @@ async fn root_key_normalizes_windows_prefixes_and_long_paths_are_restorable() {
 }
 
 #[tokio::test]
+async fn legacy_session_gets_root_and_revision_variants_lazily_and_idempotently() {
+    let (_dir, state, session_id, project) = setup_repo_session().await;
+    {
+        let st = state.lock().await;
+        sessions::append_message(
+            &st.db,
+            &session_id,
+            &message("u1", "user", "old question", Some("complete")),
+            None,
+        )
+        .unwrap();
+        sessions::append_message(
+            &st.db,
+            &session_id,
+            &message("a1", "assistant", "live answer", Some("complete")),
+            None,
+        )
+        .unwrap();
+        sessions::save_message_revision(
+            &st.db,
+            &session_id,
+            "u1",
+            &[
+                message("u1", "user", "old question", Some("complete")),
+                message("a2", "assistant", "archived answer", Some("complete")),
+            ],
+            false,
+        )
+        .unwrap();
+        let count: i64 = st
+            .db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM session_states WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0, "legacy session starts with no state rows");
+        assert!(sessions::get_session(&st.db, &session_id)
+            .unwrap()
+            .is_some());
+        let after_read: i64 = st
+            .db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM session_states WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(after_read, 0, "normal session read must stay lazy");
+    }
+
+    assert!(super::ensure_initial_state(&state, &session_id)
+        .await
+        .unwrap());
+    assert!(!super::ensure_initial_state(&state, &session_id)
+        .await
+        .unwrap());
+    let listed = list(&state, &session_id).await;
+    assert_eq!(
+        listed.states.len(),
+        2,
+        "root plus archived regenerate variant"
+    );
+    let root = &listed.states[0];
+    assert_eq!(root.edge_kind, "root");
+    assert_eq!(root.parent_id, None);
+    assert_eq!(root.resource_depth, 0);
+    assert_eq!(root.capture_status, "complete");
+    assert_eq!(root.summary.context.message_count, 2);
+    assert_eq!(listed.current_state_id.as_deref(), Some(root.id.as_str()));
+    let variant = &listed.states[1];
+    assert_eq!(variant.parent_id.as_deref(), Some(root.id.as_str()));
+    assert_eq!(variant.edge_kind, "context");
+    assert_eq!(variant.resource_depth, 0);
+    assert_eq!(variant.summary.transition_kind, "switch-branch");
+    assert_eq!(variant.summary.context.message_count, 2);
+    assert_eq!(
+        variant.summary.context.last_assistant_preview.as_deref(),
+        Some("archived answer")
+    );
+
+    // The mapped legacy variant is switchable and restores its transcript.
+    let switched = super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: variant.id.clone(),
+            expected_current_state_id: root.id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched.current_state_id, variant.id);
+    let messages = current_messages(&state, &session_id).await;
+    assert_eq!(
+        messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["u1", "a2"]
+    );
+    assert_eq!(messages[1].content, "archived answer");
+    assert_eq!(
+        fs::read_to_string(project.join("README.md")).unwrap(),
+        "base\n"
+    );
+    super::switch(
+        &state,
+        StateSwitchRequest {
+            session_id: session_id.clone(),
+            state_id: root.id.clone(),
+            expected_current_state_id: variant.id.clone(),
+            confirm_resource_restore: false,
+        },
+    )
+    .await
+    .unwrap();
+    let messages = current_messages(&state, &session_id).await;
+    assert_eq!(
+        messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+}
+
+#[tokio::test]
+async fn legacy_import_failure_marks_incomplete_without_blocking_the_session() {
+    let (dir, state, session_id, project) = setup_repo_session().await;
+    {
+        let st = state.lock().await;
+        sessions::append_message(
+            &st.db,
+            &session_id,
+            &message("u1", "user", "still readable", Some("complete")),
+            None,
+        )
+        .unwrap();
+    }
+    fs::remove_dir_all(&project).unwrap();
+    assert!(super::ensure_initial_state(&state, &session_id)
+        .await
+        .unwrap());
+    let listed = list(&state, &session_id).await;
+    assert_eq!(listed.states.len(), 1);
+    assert_eq!(listed.states[0].edge_kind, "root");
+    assert_eq!(listed.states[0].capture_status, "incomplete");
+    let error = listed.states[0]
+        .summary
+        .capture_error
+        .as_deref()
+        .unwrap_or("");
+    assert!(error.contains("managed directory unavailable"), "{error}");
+    assert_eq!(
+        listed.states[0]
+            .summary
+            .resource
+            .unmanaged
+            .note
+            .as_deref()
+            .unwrap_or(""),
+        error
+    );
+    let st = state.lock().await;
+    let detail = sessions::get_session(&st.db, &session_id)
+        .unwrap()
+        .expect("legacy session remains readable after failed import");
+    assert_eq!(detail.messages.len(), 1);
+    assert_eq!(detail.messages[0].content, "still readable");
+    let _ = dir;
+}
+
+#[tokio::test]
 async fn startup_recovery_rolls_an_interrupted_switch_forward() {
     let (_dir, state, session_id, project) = setup_repo_session().await;
     append_message(

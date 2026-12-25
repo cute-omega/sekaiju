@@ -466,6 +466,10 @@ pub async fn switch(
     let session_id = request.session_id.clone();
     let target_state_id = request.state_id.clone();
     let expected = request.expected_current_state_id.clone();
+    // Legacy sessions get their root state on first switch touch too.
+    super::ensure_initial_state(state, &session_id)
+        .await
+        .map_err(StateSwitchError::Internal)?;
 
     let lock = {
         let mut st = state.lock().await;

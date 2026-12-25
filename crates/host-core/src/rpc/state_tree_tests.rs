@@ -149,6 +149,148 @@ async fn session_state_rpc_captures_boundaries_and_serves_list_and_preview() {
 }
 
 #[tokio::test]
+async fn legacy_session_first_list_and_switch_trigger_lazy_root_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let project = dir.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("README.md"), "hello\n").unwrap();
+    let mut app_state = AppState::open(&data_dir).unwrap();
+    app_state.handshook = true;
+    let state = Arc::new(Mutex::new(app_state));
+    let tx = || mpsc::unbounded_channel().0;
+
+    let created = handle_request(
+        state.clone(),
+        "session.create",
+        json!({ "title": "Legacy lazy", "projectPath": project.to_string_lossy() }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let session_id = created["session"]["id"].as_str().unwrap().to_string();
+    handle_request(
+        state.clone(),
+        "session.appendMessage",
+        json!({ "sessionId": session_id, "message": message("u1", "user", "legacy question") }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute_batch("DELETE FROM session_state_heads; DELETE FROM session_state_resources; DELETE FROM session_states;")
+            .unwrap();
+    }
+    // Normal session read does not trigger lazy import.
+    let detail = handle_request(
+        state.clone(),
+        "session.get",
+        json!({ "id": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(detail["session"]["messages"].as_array().unwrap().len(), 1);
+    {
+        let st = state.lock().await;
+        let count: i64 = st
+            .db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM session_states", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    let listed = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed["states"].as_array().unwrap().len(), 1);
+    let root_id = listed["states"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(listed["states"][0]["edgeKind"], json!("root"));
+    assert_eq!(listed["states"][0]["captureStatus"], json!("complete"));
+    assert_eq!(
+        listed["states"][0]["summary"]["context"]["messageCount"],
+        json!(1)
+    );
+    let again = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": session_id }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again["states"].as_array().unwrap().len(), 1);
+    assert_eq!(again["states"][0]["id"], json!(root_id));
+
+    // A fresh legacy session whose first state-tree call is switch imports
+    // the root before rejecting the stale expected cursor.
+    fs::write(project.join("second.txt"), "two\n").unwrap();
+    let created = handle_request(
+        state.clone(),
+        "session.create",
+        json!({ "title": "Legacy switch first", "projectPath": project.to_string_lossy() }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    let second_session = created["session"]["id"].as_str().unwrap().to_string();
+    handle_request(
+        state.clone(),
+        "session.appendMessage",
+        json!({ "sessionId": second_session, "message": message("u1", "user", "first") }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    {
+        let st = state.lock().await;
+        st.db
+            .conn()
+            .execute_batch(&format!(
+                "DELETE FROM session_state_heads WHERE session_id = '{second_session}';
+                 DELETE FROM session_state_resources WHERE session_id = '{second_session}';
+                 DELETE FROM session_states WHERE session_id = '{second_session}';"
+            ))
+            .unwrap();
+    }
+    let mismatch = handle_request(
+        state.clone(),
+        "session.states.switch",
+        json!({
+            "sessionId": second_session,
+            "stateId": root_id,
+            "expectedCurrentStateId": "stale",
+        }),
+        tx(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        mismatch.data.as_ref().unwrap()["errorCode"],
+        json!("STATE_CURRENT_CHANGED")
+    );
+    let imported = handle_request(
+        state.clone(),
+        "session.states.list",
+        json!({ "sessionId": second_session }),
+        tx(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported["states"].as_array().unwrap().len(), 1);
+    assert_eq!(imported["states"][0]["edgeKind"], json!("root"));
+}
+
+#[tokio::test]
 async fn session_states_switch_reports_conflict_and_emits_host_event() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");

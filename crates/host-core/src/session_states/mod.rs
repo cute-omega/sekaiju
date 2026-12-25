@@ -6,8 +6,10 @@
 
 pub mod context;
 pub mod directory;
+mod legacy_import;
 mod restore;
 
+pub use legacy_import::ensure_initial_state;
 pub use restore::{switch, StateSwitchError, StateSwitchRequest};
 
 use std::path::{Path, PathBuf};

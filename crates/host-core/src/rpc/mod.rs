@@ -3110,6 +3110,11 @@ async fn handle_request(
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            if let Err(error) =
+                crate::session_states::ensure_initial_state(&state, session_id).await
+            {
+                tracing::warn!(%session_id, %error, "lazy state import failed; listing as-is");
+            }
             let st = state.lock().await;
             let states = crate::session_states::list(&st.db, session_id)
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
