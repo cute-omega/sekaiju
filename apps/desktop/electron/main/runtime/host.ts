@@ -102,6 +102,7 @@ export function createHostRuntime({
         "parentSnapshotRef",
         "targetSnapshotRef",
         "currentSnapshotRef",
+        "environment",
       ]) {
         if (q[key] !== undefined) providerInput[key] = q[key];
       }

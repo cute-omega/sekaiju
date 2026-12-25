@@ -1150,6 +1150,11 @@ export type PluginStateResourceUnmanaged = {
   note?: string;
 };
 
+export type PluginStateResourceEnvironmentEntry = {
+  name: string;
+  value: string | null;
+};
+
 /** Required result shape returned by every state resource provider callback. */
 export type PluginStateResourceResult = {
   managed: boolean;
@@ -1158,6 +1163,12 @@ export type PluginStateResourceResult = {
   snapshotRef?: string | null;
   delta?: PluginStateResourceDelta;
   unmanaged?: PluginStateResourceUnmanaged;
+  /**
+   * Restore-only replacement for this provider's session environment overlay:
+   * an array replaces the whole overlay (`[]` clears it); omitted leaves it
+   * untouched. Values are never logged by the host.
+   */
+  environment?: PluginStateResourceEnvironmentEntry[];
 };
 
 /** Input passed from host-core through the broker to a provider callback. */
@@ -1174,6 +1185,8 @@ export type PluginStateResourceInput = {
   parentSnapshotRef?: string;
   targetSnapshotRef?: string;
   currentSnapshotRef?: string;
+  /** Current session overlay entries owned by this provider (empty when none). */
+  environment: PluginStateResourceEnvironmentEntry[];
 };
 
 export type PluginStateResourceCallback = (
@@ -1226,6 +1239,15 @@ export type PluginHostApi = {
   stateResources: {
     registerProvider: (provider: PluginStateResourceProvider) => Promise<void>;
     unregisterProvider: (id: string) => Promise<void>;
+    /**
+     * Replace this provider's whole session environment overlay while a
+     * session context is active. `[]` clears it; `value: null` removes the
+     * variable. Requires a manifest-declared, registered provider id.
+     */
+    setEnvironment: (
+      providerId: string,
+      entries: PluginStateResourceEnvironmentEntry[],
+    ) => Promise<void>;
   };
   ui: {
     openPanel: (opts?: { title?: string }) => Promise<void>;

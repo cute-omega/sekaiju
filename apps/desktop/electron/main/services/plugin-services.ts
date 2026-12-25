@@ -356,6 +356,14 @@ export function createPluginServices({
       }>("session.get", { id: sessionId });
       return pluginSessionContextFromSession(sessionId, detail?.session, stripToolName);
     },
+    stateResources: {
+      setEnvironment: async (input) => {
+        if (!getHost()) {
+          throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
+        }
+        return getHost()!.call("stateResources.setEnvironment", input);
+      },
+    },
     session: {
       list: (pluginId, input) => callPluginSessionHost("plugin.session.list", pluginId, input),
       get: (pluginId, input) => callPluginSessionHost("plugin.session.get", pluginId, input),

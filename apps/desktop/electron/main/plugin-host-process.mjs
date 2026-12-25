@@ -277,6 +277,9 @@ function buildApi() {
         stateResourceProviders.delete(String(id ?? ""));
         await call("stateResources.unregisterProvider", [id]);
       },
+      setEnvironment: async (providerId, entries) => {
+        await call("stateResources.setEnvironment", [providerId, entries]);
+      },
     },
     ui: {
       openPanel: (options) => call("ui.openPanel", [options]),
@@ -621,7 +624,20 @@ async function handleParentCall(method, payload, invocationId, callId) {
         error.code = "STATE_RESOURCE_CAPABILITY_UNSUPPORTED";
         throw error;
       }
-      return handler(payload?.input ?? {});
+      if (typeof invocationId !== "string" || !invocationId) {
+        return handler(payload?.input ?? {});
+      }
+      if (invocations.has(invocationId)) {
+        throw toolAbortedError("A unique host tool invocation ID is required");
+      }
+      const invocation = { id: invocationId, controller: new AbortController() };
+      invocations.set(invocationId, invocation);
+      try {
+        return await invocationContext.run(invocation, () => handler(payload?.input ?? {}));
+      } finally {
+        invocations.delete(invocationId);
+        rejectInvocationCalls(invocationId, toolAbortedError("Plugin provider invocation finished"));
+      }
     }
     case "tool.execute": {
       if (typeof invocationId !== "string" || !invocationId || invocations.has(invocationId)) {

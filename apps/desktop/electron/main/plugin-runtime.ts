@@ -68,6 +68,7 @@ import {
   type PluginProviderContrib,
   type PluginServiceContrib,
   type PluginSettingContrib,
+  type PluginStateResourceEnvironmentEntry,
   type PluginComposerTransformInput,
   type PluginSkillContrib,
   type PluginThemeVariableContrib,
@@ -472,6 +473,15 @@ export type PluginHostServices = {
     console: (limit?: number) => unknown;
     cdp: (method: string, params?: unknown) => Promise<unknown>;
   };
+  /** Session environment overlay writes forwarded to host-core (`state.resourceProvider`). */
+  stateResources?: {
+    setEnvironment: (input: {
+      sessionId: string;
+      pluginId: string;
+      providerId: string;
+      entries: PluginStateResourceEnvironmentEntry[];
+    }) => Promise<unknown>;
+  };
   onPluginUnload?: (pluginId: string) => void;
   listModels?: () => Promise<PluginModelInfo[]>;
   getSessionContext?: (sessionId: string, stripToolName?: string) => Promise<PluginLlmContext>;
@@ -600,6 +610,7 @@ const HOST_API_ALLOWLIST = new Set([
   "keyboard.listGlobalShortcuts",
   "stateResources.registerProvider",
   "stateResources.unregisterProvider",
+  "stateResources.setEnvironment",
 ]);
 
 /** Load must finish (module eval + onLoad) inside this budget. */
@@ -1569,12 +1580,20 @@ export class PluginRuntime {
       ),
     );
     const timestamp = Date.now();
+    const sessionId =
+      typeof input.input?.sessionId === "string" ? input.input.sessionId.trim() : "";
+    const invocation = this.toolInvocations.begin(loaded, {
+      pluginId: input.pluginId,
+      sessionId,
+      toolName: "stateResourceProvider",
+    });
     try {
       const value = await this.sendToChild(
         loaded,
         {
           t: "call",
           method: "stateResourceProvider.invoke",
+          invocationId: invocation.id,
           payload: {
             providerId: input.providerId,
             operation: input.operation,
@@ -1601,6 +1620,8 @@ export class PluginRuntime {
         ts: timestamp,
       });
       throw error;
+    } finally {
+      this.toolInvocations.finish(invocation);
     }
   }
 
@@ -3091,6 +3112,63 @@ export class PluginRuntime {
           this.notifyStateResourceProvidersChanged();
         }
         return { ok: true };
+      }
+      case "stateResources.setEnvironment": {
+        this.assertPermission(loaded, "state.resourceProvider");
+        const providerId = typeof args[0] === "string" ? args[0].trim() : "";
+        const contribution = (loaded.manifest.contributes?.stateResourceProviders ?? []).find(
+          (item) => item.id === providerId,
+        );
+        if (!contribution || !loaded.stateResourceProviders.has(providerId)) {
+          throw apiError(
+            "PLUGIN_INVALID",
+            `state resource provider is not declared or registered: ${providerId || "(empty)"}`,
+          );
+        }
+        const rawEntries = args[1];
+        if (!Array.isArray(rawEntries)) {
+          throw apiError("PLUGIN_INVALID", "environment entries must be an array");
+        }
+        const entries: PluginStateResourceEnvironmentEntry[] = rawEntries.map((entry, index) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            throw apiError("PLUGIN_INVALID", `environment entry ${index} must be an object`);
+          }
+          const { name, value } = entry as { name?: unknown; value?: unknown };
+          if (typeof name !== "string") {
+            throw apiError("PLUGIN_INVALID", `environment entry ${index} name must be a string`);
+          }
+          if (value !== null && typeof value !== "string") {
+            throw apiError("PLUGIN_INVALID", `environment entry ${index} value must be a string or null`);
+          }
+          return { name, value };
+        });
+        const invocation = this.toolInvocations.current(loaded);
+        const sessionId = invocation?.sessionId.trim() ?? "";
+        if (!sessionId) {
+          throw apiError(
+            "PLUGIN_INVALID",
+            "stateResources.setEnvironment requires an active session context",
+          );
+        }
+        if (!this.services.stateResources?.setEnvironment) {
+          throw apiError("UNSUPPORTED", "host api not available: stateResources.setEnvironment");
+        }
+        const result = await this.services.stateResources.setEnvironment({
+          sessionId,
+          pluginId,
+          providerId,
+          entries,
+        });
+        this.services.audit?.({
+          pluginId,
+          api: "stateResources.setEnvironment",
+          ok: true,
+          providerId,
+          sessionId,
+          count: entries.length,
+          ts: Date.now(),
+        });
+        return result ?? { ok: true };
       }
       case "speech.registerAdapter": {
         this.assertPermission(loaded, "speech.adapter.register");

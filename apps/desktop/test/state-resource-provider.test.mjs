@@ -106,6 +106,7 @@ test("plugin runtime registers state resource providers and proxies bounded call
       workspacePath: "C:/work/app",
       storageDir,
       targetStateId: "state-1",
+      environment: [{ name: "APP_MODE", value: "dev" }, { name: "OLD_VAR", value: null }],
     },
   });
   assert.deepEqual(result, {
@@ -120,6 +121,10 @@ test("plugin runtime registers state resource providers and proxies bounded call
   assert.equal(captured.rootKey, "C:/work/app");
   assert.equal(captured.targetStateId, "state-1");
   assert.equal(captured.storageDir, storageDir);
+  assert.deepEqual(captured.environment, [
+    { name: "APP_MODE", value: "dev" },
+    { name: "OLD_VAR", value: null },
+  ]);
 
   await assert.rejects(
     runtime.invokeStateResourceProvider({
@@ -155,6 +160,78 @@ test("provider registration must match the manifest's declared capability callba
     };`,
   });
   await assert.rejects(runtime.loadFromPath(join(temp, "plugin")), /callbacks must match declared capabilities/);
+});
+
+test("plugin runtime forwards stateResources.setEnvironment with the active callback session", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "pi-state-resource-env-"));
+  const calls = [];
+  const runtime = new PluginRuntime({
+    hostEntry: hostProcessEntry,
+    spawnProcess: forkPluginProcess,
+    stateResources: {
+      setEnvironment: async (input) => {
+        calls.push(input);
+        return { ok: true, count: input.entries.length };
+      },
+    },
+  });
+  t.after(async () => {
+    for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
+    await rm(temp, { recursive: true, force: true });
+  });
+  await writeProviderPlugin(join(temp, "plugin"), {
+    register: `module.exports = {
+      async onLoad() {
+        await pi.stateResources.registerProvider({
+          id: "notes",
+          capture: async () => {
+            await pi.stateResources.setEnvironment("notes", [
+              { name: "APP_MODE", value: "dev" },
+              { name: "OLD_VAR", value: null },
+            ]);
+            let missingCode = "";
+            try {
+              await pi.stateResources.setEnvironment("missing", []);
+            } catch (error) {
+              missingCode = String(error?.code ?? "");
+            }
+            return { managed: true, changed: false, snapshotRef: "notes-ref-1", unmanaged: { note: missingCode } };
+          },
+          diff: async () => ({ managed: true, changed: false, snapshotRef: "notes-ref-1" }),
+          restore: async () => ({ managed: true, changed: false, snapshotRef: "notes-ref-1" }),
+        });
+      },
+    };`,
+  });
+  await runtime.loadFromPath(join(temp, "plugin"));
+  const result = await runtime.invokeStateResourceProvider({
+    pluginId: "demo.provider",
+    providerId: "notes",
+    operation: "capture",
+    timeoutMs: 2_000,
+    input: {
+      operation: "capture",
+      sessionId: "session-7",
+      pluginId: "demo.provider",
+      providerId: "notes",
+      rootKey: "C:/work/app",
+      workspacePath: "C:/work/app",
+      storageDir: join(temp, "provider-store"),
+      environment: [],
+    },
+  });
+  assert.equal(result.unmanaged.note, "PLUGIN_INVALID");
+  assert.deepEqual(calls, [
+    {
+      sessionId: "session-7",
+      pluginId: "demo.provider",
+      providerId: "notes",
+      entries: [
+        { name: "APP_MODE", value: "dev" },
+        { name: "OLD_VAR", value: null },
+      ],
+    },
+  ]);
 });
 
 test("host runtime forwards stateResources.invoke notifications to the plugin provider bridge", async () => {
@@ -217,6 +294,7 @@ test("host runtime forwards stateResources.invoke notifications to the plugin pr
     storageDir: "/tmp/provider-store",
     targetStateId: "state-1",
     parentSnapshotRef: "notes-ref-parent",
+    environment: [{ name: "APP_MODE", value: "dev" }],
     timeoutMs: 1_000,
   });
   const deadline = Date.now() + 5_000;
@@ -230,6 +308,7 @@ test("host runtime forwards stateResources.invoke notifications to the plugin pr
   assert.equal(received[0].input.sessionId, "session-1");
   assert.equal(received[0].input.storageDir, "/tmp/provider-store");
   assert.equal(received[0].input.targetStateId, "state-1");
+  assert.deepEqual(received[0].input.environment, [{ name: "APP_MODE", value: "dev" }]);
   assert.equal("requestId" in received[0].input, false);
   assert.equal(resolveCalls.length, 1);
   assert.equal(resolveCalls[0].method, "stateResources.resolve");
