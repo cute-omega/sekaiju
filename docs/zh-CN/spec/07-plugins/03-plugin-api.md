@@ -175,6 +175,15 @@ pi.stateResources.registerProvider(provider: {
   classify?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
 }): Promise<void>
 pi.stateResources.unregisterProvider(id: string): Promise<void>
+pi.stateResources.setEnvironment(
+  providerId: string,
+  entries: PluginStateResourceEnvironmentEntry[],
+): Promise<void>
+
+type PluginStateResourceEnvironmentEntry = {
+  name: string
+  value: string | null // null 明确删除该变量
+}
 
 type PluginStateResourceInput = {
   operation: "capture" | "diff" | "restore" | "classify"
@@ -188,6 +197,7 @@ type PluginStateResourceInput = {
   parentSnapshotRef?: string
   targetSnapshotRef?: string
   currentSnapshotRef?: string
+  environment: PluginStateResourceEnvironmentEntry[]
 }
 
 type PluginStateResourceResult = {
@@ -196,6 +206,7 @@ type PluginStateResourceResult = {
   snapshotRef?: string | null
   delta?: { added?: string[]; modified?: string[]; deleted?: string[]; truncated?: boolean }
   unmanaged?: { entries?: string[]; truncated?: boolean; note?: string }
+  environment?: PluginStateResourceEnvironmentEntry[]
 }
 ```
 
@@ -213,6 +224,21 @@ provider/状态标为 `incomplete`（捕获仍保留状态），并让 switch/fo
 不是报告成功。不可用 provider（包括没有桌面插件运行时的 headless 宿主）记为
 `unmanaged`，不改变既有目录状态行为。插件拥有 `storageDir` 下的快照文件；
 host-core 只拥有不透明 `snapshotRef`、有界摘要、SQLite 行/链接与 GC 可达性。
+
+每个 provider 可以拥有一个**会话环境覆盖层**。host-core 在 `capture` 与
+`diff` 的 `input.environment` 中传入该 provider 当前覆盖层条目（始终是数组，
+没有时为空数组；`value: null` 是明确删除语义）。
+`pi.stateResources.setEnvironment(providerId, entries)` 在活跃会话上下文（provider
+回调或插件工具调用）中整组替换该 provider 的覆盖层；`[]` 清空。provider 必须是
+manifest 已声明且当前已注册，插件持有 `state.resourceProvider`，否则以
+`PLUGIN_INVALID` 拒绝。host-core 在校验每个 `(session, provider)` 最多 128 项、
+名称匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、值 ≤ 8192 字节，并拒绝禁键（shell/解释器/
+git 配置变量及任何大小写不敏感的 `PI_*` 前缀）后写入 schema v28 的
+`session_state_env_overlays`。`restore` 返回 `result.environment` 时，宿主在一个
+SQLite 事务中替换该 provider 覆盖层（`[]` 清空；省略则不变）。Bash 子进程先继承
+宿主进程环境，再应用宿主注入项（`PI_SCRATCH_DIR`、登录 PATH、worktree/委派
+`extra_env`），最后按 provider 键字典序应用所有 provider 覆盖层：字符串设置变量，
+`null` 删除变量。
 结果上限：序列化 1 MB，delta 每列表最多 64 项且每项 512 字符，unmanaged 最多 64 项
 且每项 512 字符，快照引用 2048 字符。见
 [23-session-state-tree.md](/zh-CN/spec/03-runtime/23-session-state-tree) §2.5。
@@ -1109,7 +1135,7 @@ window.pluginBridge.on(event, handler)
 - session.getLlmContext（会话 id、消息数、truncated 标志 —— 不含转录文本）
 - agent.complete（模型 key、体积、usage —— 不含提示或补全文本）
 - provider.oauth（插件 id、声明的 provider id、操作、结果/错误码——绝不记录凭据内容）
-- state.resourceProvider.<operation>（插件 id、provider id、操作、ok/错误码——绝不记录快照内容或工作区文件）
+- state.resourceProvider.<operation>（插件 id、provider id、操作、ok/错误码——绝不记录快照内容、工作区文件或环境变量值）
 
 日志字段：
 - 插件ID
@@ -1137,7 +1163,7 @@ window.pluginBridge.on(event, handler)
   范围由 `manifest.fs` 限定（ADR 0088）
 - `agent.registerTool` / `unregisterTool` / `agent.complete`
 - `speech.registerAdapter` / `unregisterAdapter`（`speech.adapter.register`）
-- `stateResources.registerProvider` / `unregisterProvider`
+- `stateResources.registerProvider` / `unregisterProvider` / `setEnvironment`
   （`state.resourceProvider`；host-core 通过 Electron 桥调用 `capture` / `diff` / `restore`，有超时上界）
 
 - `models.list`、`session.getLlmContext`

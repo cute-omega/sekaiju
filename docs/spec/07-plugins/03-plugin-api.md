@@ -204,6 +204,15 @@ pi.stateResources.registerProvider(provider: {
   classify?: (input: PluginStateResourceInput) => Promise<PluginStateResourceResult> | PluginStateResourceResult
 }): Promise<void>
 pi.stateResources.unregisterProvider(id: string): Promise<void>
+pi.stateResources.setEnvironment(
+  providerId: string,
+  entries: PluginStateResourceEnvironmentEntry[],
+): Promise<void>
+
+type PluginStateResourceEnvironmentEntry = {
+  name: string
+  value: string | null // null explicitly removes the variable
+}
 
 type PluginStateResourceInput = {
   operation: "capture" | "diff" | "restore" | "classify"
@@ -217,6 +226,7 @@ type PluginStateResourceInput = {
   parentSnapshotRef?: string
   targetSnapshotRef?: string
   currentSnapshotRef?: string
+  environment: PluginStateResourceEnvironmentEntry[]
 }
 
 type PluginStateResourceResult = {
@@ -225,6 +235,7 @@ type PluginStateResourceResult = {
   snapshotRef?: string | null
   delta?: { added?: string[]; modified?: string[]; deleted?: string[]; truncated?: boolean }
   unmanaged?: { entries?: string[]; truncated?: boolean; note?: string }
+  environment?: PluginStateResourceEnvironmentEntry[]
 }
 ```
 
@@ -247,9 +258,27 @@ state) and fail switch/fork restores instead of reporting success. Unavailable
 providers, including a headless host without the desktop plugin runtime, are
 recorded `unmanaged` without changing existing directory state behavior. The
 plugin owns snapshot files under `storageDir`; host-core owns only the opaque
-`snapshotRef`, bounded summary, SQLite rows/links, and GC reachability. Result
-caps: 1 MB serialized, delta paths 64 per list and 512 chars each, unmanaged
-entries 64 and 512 chars each, snapshot references 2048 chars. See
+`snapshotRef`, bounded summary, SQLite rows/links, and GC reachability.
+
+Each provider may own a **session environment overlay**. Host-core sends this
+provider's current overlay entries in `input.environment` for `capture` and
+`diff` (always an array, empty when none; `value: null` is an explicit removal
+entry). `pi.stateResources.setEnvironment(providerId, entries)` replaces that
+provider's whole overlay for the active session context (provider callback or
+plugin tool invocation); `[]` clears it. The provider must be manifest-declared
+and currently registered and the plugin holds `state.resourceProvider`,
+otherwise the call rejects with `PLUGIN_INVALID`. Host-core stores rows in
+`schema v28` `session_state_env_overlays` after validating at most 128 entries
+per `(session, provider)`, names matching `^[A-Za-z_][A-Za-z0-9_]*$`, values
+≤ 8192 bytes, and rejecting forbidden keys (shell/interpreter/git
+config variables and any `PI_*` prefix, case-insensitively). On `restore`, a
+returned `result.environment` replaces the provider's overlay in one SQLite
+transaction (`[]` clears; omitted leaves it untouched). Bash children inherit
+the host process env, then host-injected variables (`PI_SCRATCH_DIR`, login
+PATH, worktree/delegation `extra_env`), then all provider overlays last in
+provider-key lexicographic order: strings set variables, `null` removes them.
+Result caps: 1 MB serialized, delta paths 64 per list and 512 chars each,
+unmanaged entries 64 and 512 chars each, snapshot references 2048 chars. See
 [23-session-state-tree.md](../03-runtime/23-session-state-tree.md) §2.5.
 
 ### ui
@@ -1404,7 +1433,7 @@ Any of the following calls must be logged for audit:
 - session.getLlmContext (session id, message count, truncated flag — never transcript text)
 - agent.complete (model key, sizes, usage — never prompt or completion text)
 - provider.oauth (plugin id, declared provider id, operation, result/error code — never credential contents)
-- state.resourceProvider.<operation> (plugin id, provider id, operation, ok/error code — never snapshot contents or workspace files)
+- state.resourceProvider.<operation> (plugin id, provider id, operation, ok/error code — never snapshot contents, workspace files, or environment values)
 
 Log fields:
 - pluginId
@@ -1432,7 +1461,7 @@ The desktop plugin runtime now implements the MVP host API surface used by local
   bounded by `manifest.fs` (ADR 0088)
 - `agent.registerTool` / `unregisterTool` / `agent.complete`
 - `speech.registerAdapter` / `unregisterAdapter` (`speech.adapter.register`)
-- `stateResources.registerProvider` / `unregisterProvider`
+- `stateResources.registerProvider` / `unregisterProvider` / `setEnvironment`
   (`state.resourceProvider`; host-core invokes `capture` / `diff` / `restore`
   through the Electron bridge, bounded by timeout)
 - `models.list`, `session.getLlmContext`

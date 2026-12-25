@@ -155,10 +155,10 @@ type HandshakeResult = {
 9. 版本 11 撤回 A2A 协议栈（ADR 0165 / D326）。`a2a.*` 方法和通知
    已移除，握手不再声明 `a2a`；v10 主机或客户端必须在 UI 交互前拒绝。
 
-协议 v11 与 host-core 存储架构 v27 配对。v14 增加插件会话来源 sidecar
+协议 v11 与 host-core 存储架构 v28 配对。v14 增加插件会话来源 sidecar
 和软删除字段；v23 增加 `sessions.title_source`，持久记录默认、手动和插件生成标题的归属；
 v25 增加会话状态树，v26 将不可变消息 ID 的唯一性限定到会话内，并让共享资源快照行不再随源会话删除而级联消失以支持状态 fork；
-v27 在 `session_state_resources` 增加插件状态资源列（`snapshot_ref`、`status`、`summary_json`）和按状态关联的 `session_state_provider_resources` 表。
+v27 在 `session_state_resources` 增加插件状态资源列（`snapshot_ref`、`status`、`summary_json`）和按状态关联的 `session_state_provider_resources` 表；v28 增加应用于 Bash 子进程的按会话插件环境覆盖层表 `session_state_env_overlays`。
 架构版本是内部持久性不变量，而不是额外的 JSON-RPC 字段，
 检查点架构仍然由主机拥有。
 
@@ -311,6 +311,8 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
 - `session.states.fork({sessionId, stateId, confirmResourceRestore?})` — 从一个完整不可变状态派生独立新会话，返回 `{ sessionId, stateId, backupStateId? }`（新会话 id + 新根状态 id；只有显式确认漂移恢复时才带 `backupStateId`）。对远程或运行中的源会话、不完整目标与缺失状态沿用 `session.states.switch` 的错误语义。在源会话迁移锁内，把受管目录当前 tree 哈希与**目标状态**的 `resource_tree_hash` 比较：漂移返回同形带路径的 `STATE_CONFLICT`（`data.conflict`）；`confirmResourceRestore: true` 时先把漂移保存为源会话当前 head 的子备份状态（不移动源 `session_state_heads`），再用 switch 恢复原语恢复目录。新会话复制源会话的项目绑定（同 cwd）、当前 `permission_mode` 与目标捕获的 provider/model/thinking/mode 上下文配置；存库标题规则为源标题加 `" (branch)"`。转录与消息索引保留目标上下文快照的不可变消息 ID；schema v26 将 `messages.id` 唯一性限定在会话内以支持这种共享身份。根状态为 `edgeKind: "root"`、`resourceDepth: 0`、`captureStatus: "complete"`、`transitionKind: "fork"`，直接复用目标的 `contextSnapshotId`、`resourceSnapshotId` 与 `resourceTreeHash`，并记录 `summary.origin = { kind: "fork", sessionId, stateId }`（源会话与源状态）；`session_state_heads` 指向它。源会话转录与 head 不变；确认恢复后源目录可能与 head 不同，在源会话下次切换时表现为漂移。新会话行、索引、根状态与 head 在一个 SQLite 事务中落库（转录文件先写并在失败时清理），`state-snapshots/restore/` 下 `kind: "fork"` 的日志会在启动时前滚中断的 fork。共享的源会话上下文/资源数据会在源会话删除后保留到最后一个引用状态消失，派生会话的仓库通过相对 git alternate 链接源对象。成功后发出 `session.statesForked`（`sourceSessionId`、`sessionId`、`stateId`、`backupStateId`），Electron main 将其转发为 `sessionsChanged`（`reason: "session.states.fork"`、`selectSessionId` = 新会话），主窗口切到新会话而状态树窗口保留在源会话。目标 provider 摘要会复制到 fork 根（`changed: false` 且空 delta），`session_state_provider_resources` 链接指向同一批共享行，使 provider 快照在源会话删除和启动 GC 后保留到最后一个引用状态消失。
 - `stateResources.configure({providers: [{pluginId, providerId, capabilities}]})` → `{accepted: string[], ignored: string[]}` — 把实时插件 provider 运行时与 host-core 同步。每项按 `plugin:<pluginId>:<providerId>` 与已启用 manifest 声明匹配；无声明、能力集合不符或形状非法的条目会被忽略而不是信任。空列表清除活跃 provider。没有桥的 headless host 让声明的 provider 保持不可用（捕获记为 `unmanaged`，既有目录行为不变）。
 - `stateResources.resolve({requestId, ok, result?, error?})` → `{ok: true}` — 回答一个待处理的 `stateResources.invoke` 请求；`error` 接受字符串或 `{ code?, message? }`。未知或已过期请求 ID 返回 `NOT_FOUND`（1007）。host-core 为每次 provider 调用设置超时并移除超时挂起请求。
+- `stateResources.setEnvironment({sessionId, pluginId, providerId, entries})` → `{ok: true, sessionId, provider, count}` — 原子替换一个已声明且活跃 provider 的会话环境覆盖层（`entries` 为 `Array<{name, value: string | null}>`；`[]` 清空；`null` 删除变量）。校验最多 128 项、名称语法、值 ≤8192 字节与禁键；失败返回 `PLUGIN_INVALID`（1009），未知会话返回 `NOT_FOUND`（1007）。
+- `stateResources.getEnvironment({sessionId})` → `{sessionId, providers: [{providerKey, pluginId, providerId, entries}]}` — 只读查询覆盖层，按 provider 键与变量名排序。
 - `session.listRevisions` — 列出根用户系列的线性变体
 - `session.activateRevision` — 用 `prefix + branch` 替换实时转录
   并标记根寻呼机元数据。切换前它先从持久转录本重新归档该系列的实时
@@ -863,10 +865,11 @@ params: {
   parentSnapshotRef?: string
   targetSnapshotRef?: string
   currentSnapshotRef?: string
+  environment: Array<{ name: string; value: string | null }>
 }
 ```
 
-`stateResources.invoke` 请求 Electron main 在插件宿主进程中运行一次 provider 回调，并通过 `stateResources.resolve` 回答。可选引用字段缺失时省略；host-core 校验操作结果（必需布尔 `managed`/`changed`，`managed` 为 true 时必需非空 `snapshotRef`，有界 delta/unmanaged 列表，结果上限 1 MB）。provider 不可用、超时、回调报错或结果无效会记为 unmanaged/incomplete，而不会破坏外层状态操作。
+`stateResources.invoke` 请求 Electron main 在插件宿主进程中运行一次 provider 回调，并通过 `stateResources.resolve` 回答。可选引用字段缺失时省略；`environment` 始终存在，携带该 provider 当前会话覆盖层条目（没有时为空数组，null 值表示删除；capture 与 diff 总会收到）；host-core 校验操作结果（必需布尔 `managed`/`changed`，`managed` 为 true 时必需非空 `snapshotRef`，有界 delta/unmanaged 列表，结果上限 1 MB，以及使用相同覆盖层校验的可选 `environment` 条目；restore 返回 `environment` 时原子替换该 provider 覆盖层）。provider 不可用、超时、回调报错或结果无效会记为 unmanaged/incomplete，而不会破坏外层状态操作。
 
 `plans.changed` 是针对 Plan 或 Goal 条目、提交、解决而发出的，
 执行 claim/finish，然后中止。它的顶级参数正是字段

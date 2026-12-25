@@ -1,6 +1,6 @@
 # 23. 归元千树 — Session State Tree (Design Capture and Gap Analysis)
 
-- Status: **Phases 1–6 implemented**
+- Status: **Phases 1–7 implemented**
 - Date: 2026-12-25
 - Product name: **归元千树** (Guiyuan Qianshu; English/technical identifiers
   keep using `state tree`, `session_states`, `session.tree`, etc.)
@@ -17,13 +17,16 @@ top). Context, directory snapshot, and the immutable state node that ties them
 together form one indivisible unit (“三位一体”); branches growing from the same
 node are parallel worlds the user can switch between and explore.
 
-Phases 1–6 add the storage/read RPC, the separate state-tree window,
+Phases 1–7 add the storage/read RPC, the separate state-tree window,
 transactional switching with directory/transcript restore, drift confirmation
 and backup states, `directory-git` provider hardening, lazy legacy-session
 import, retention-window/GC coverage, deriving an independent forked session
-from any immutable state, and plugin-provided non-directory resource providers
+from any immutable state, plugin-provided non-directory resource providers
 (capture, diff, restore, preview summaries, drift conflicts, shared fork state,
-and explicit incomplete semantics).
+and explicit incomplete semantics), and a true session environment overlay
+provider: each provider owns its overlay entries, host-core applies them to Bash
+children, snapshots them through provider callbacks, and restores them on state
+switch/fork.
 
 ## 0. User's original design (verbatim, Chinese)
 
@@ -213,6 +216,15 @@ CREATE TABLE session_state_provider_resources (
 CREATE INDEX idx_session_state_provider_resources_resource
   ON session_state_provider_resources(resource_snapshot_id);
 
+CREATE TABLE session_state_env_overlays (
+  session_id   TEXT NOT NULL,       -- owning session (deleted with sessions)
+  provider_key TEXT NOT NULL,       -- plugin:<pluginId>:<providerId>
+  name         TEXT NOT NULL,       -- ^[A-Za-z_][A-Za-z0-9_]*$
+  value        TEXT,                -- NULL explicitly removes the variable
+  updated_at   INTEGER NOT NULL,
+  PRIMARY KEY (session_id, provider_key, name)
+);
+
 CREATE TABLE session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   current_state_id TEXT NOT NULL REFERENCES session_states(id),
@@ -255,6 +267,21 @@ CREATE TABLE session_state_heads (
   those links so shared provider rows survive source deletion and GC until the
   last state is gone. Directory repository retention only considers non-empty
   `commit_hash` rows referenced by `session_states.resource_snapshot_id`.
+- **Schema v28 environment overlays**: `session_state_env_overlays` stores a
+  provider's session environment overlay keyed by
+  `(session_id, provider_key, name)`; `value = NULL` means explicitly remove
+  that variable from Bash children. Writes validate at most 128 entries per
+  `(session_id, provider_key)`, names matching `^[A-Za-z_][A-Za-z0-9_]*$`,
+  values at most 8192 bytes, and reject forbidden keys with an error rather
+  than dropping them: `PATH`, `PATHEXT`, `COMSPEC`, `SYSTEMROOT`, `WINDIR`,
+  `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `TMPDIR`,
+  `SHELL`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`,
+  `DYLD_LIBRARY_PATH`, `NODE_OPTIONS`, `BASH_ENV`, `ENV`, `PS4`,
+  `PROMPT_COMMAND`, `PYTHONSTARTUP`, `PYTHONPATH`, `RUBYOPT`, `PERL5OPT`,
+  `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`, plus any
+  `PI_` prefix (case-insensitive). Whole-provider replacement deletes old rows
+  and inserts the new set in one SQLite transaction. Forked sessions copy the
+  source session's overlay rows inside the fork creation transaction.
 - **Plugin snapshot storage ownership**: host-core passes each provider callback
   a `storageDir` at
   `data_dir/state-snapshots/providers/<sanitizedPluginId>/<sanitizedProviderId>/`
@@ -376,15 +403,25 @@ CREATE TABLE session_state_heads (
 - **Callback input** passed by host-core includes `operation`, `sessionId`,
   `pluginId`, `providerId`, `rootKey`, `workspacePath`, `storageDir`,
   `targetStateId` (for capture), `parentSnapshotRef` (nearest ancestor complete
-  snapshot), `targetSnapshotRef` (diff/restore target), and
-  `currentSnapshotRef` when available. The callback runs in the plugin host
+  snapshot), `targetSnapshotRef` (diff/restore target),
+  `currentSnapshotRef` when available, and `environment`: this provider's current
+  session overlay entries as `Array<{ name, value: string | null }>` sorted by
+  name (an empty array when none; `value: null` is an explicit removal entry).
+  `capture` and `diff` always receive `environment`; `restore` receives the
+  current overlay as well. The callback runs in the plugin host
   process and returns
-  `{ managed, changed, snapshotRef?, delta?, unmanaged? }`: `managed` and
-  `changed` are required booleans; `managed: true` requires a non-empty opaque
-  `snapshotRef` (≤2048 characters, no NUL/CR/LF); `delta` has bounded
-  `added`/`modified`/`deleted` path lists (64 entries per list, 512 chars each,
-  `truncated`); `unmanaged` has bounded `entries` (64, 512 chars each),
-  `truncated`, and optional `note`. Serialized results are limited to 1 MB.
+  `{ managed, changed, snapshotRef?, delta?, unmanaged?, environment? }`:
+  `managed` and `changed` are required booleans; `managed: true` requires a
+  non-empty opaque `snapshotRef` (≤2048 characters, no NUL/CR/LF); `delta` has
+  bounded `added`/`modified`/`deleted` path lists (64 entries per list, 512
+  chars each, `truncated`); `unmanaged` has bounded `entries` (64, 512 chars
+  each), `truncated`, and optional `note`. Serialized results are limited to
+  1 MB. `environment` is optional; on `restore`, when present it replaces that
+  provider's session overlay wholesale (delete old rows then insert the new
+  entries in the same transaction; `[]` clears it, `value: null` removes the
+  variable) and when omitted the overlay is unchanged. Returned environment
+  entries pass the same name/value/forbidden-key validation; invalid entries
+  fail the provider result instead of being written.
 - **Capture**: after each durable context capture boundary, host-core calls
   `capture` on every declared provider using that provider's active runtime.
   Each result becomes a `StateResourceProviderSummary` under
@@ -403,6 +440,23 @@ CREATE TABLE session_state_heads (
   `captureStatus: "incomplete"` without losing the state row or aborting the
   session. Snapshot files are owned by the plugin under `storageDir`; host-core
   owns rows, links, summaries, and GC reachability.
+- **Session environment overlay and Bash injection**: a provider can manage its
+  session environment overlay through `pi.stateResources.setEnvironment(providerId,
+  entries)` (`entries: Array<{ name, value: string | null }>`; `[]` clears;
+  only manifest-declared and currently registered providers, otherwise
+  `PLUGIN_INVALID`; requires the active session context and the existing
+  `state.resourceProvider` permission). Host-core exposes
+  `stateResources.setEnvironment({ sessionId, pluginId, providerId, entries })`
+  and read-only `stateResources.getEnvironment({ sessionId })`; stored entries
+  are grouped by `providerKey` with `pluginId`, `providerId`, and sorted
+  entries. Bash child environments are the inherited host env plus host
+  injections (`PI_SCRATCH_DIR`, login PATH, worktree/delegation `extra_env`)
+  plus every session provider's overlay applied last, in lexicographic
+  `provider_key` order then variable-name order: a string value sets the
+  variable, `null` removes it (including a host-injected `extra_env` variable);
+  forbidden keys can never enter the overlay. With no overlay rows, Bash
+  behavior is unchanged. The environment holds overlay values only, never a copy
+  of the host process environment credentials.
 - **Drift and conflict**: switch and fork call `diff` for each managed complete
   provider snapshot in the target state, passing the live workspace and
   `targetSnapshotRef`. A result reporting `changed: true` — or `managed: false`
@@ -417,7 +471,8 @@ CREATE TABLE session_state_heads (
   child state of the current head including current provider states (a backup
   capture failure aborts before any restore), then restores the directory first
   and calls `restore` with the target snapshot for each changed provider after
-  it. `restore` must report `managed: true`; an unmanaged result, callback
+  it; a returned `environment` replaces that provider's session overlay in the
+  same SQLite transaction. `restore` must report `managed: true`; an unmanaged result, callback
   error, timeout, invalid result, missing provider, missing restore capability,
   or unavailability fails the switch/fork with an incomplete error, never a
   silent success. The restore journal records `providerRestores`; startup
@@ -430,9 +485,16 @@ CREATE TABLE session_state_heads (
   so immutable provider snapshot references and rows survive source deletion
   and startup GC until the last referencing state is gone. Plugin-owned files
   under `storageDir` are not deleted by host GC.
+- A forked session also copies the source session's environment overlay rows in
+  the same fork-creation transaction, so the new branch keeps the environment
+  active after any confirmed provider restore.
 - A worked provider example lives at
-  `examples/plugins/state-resource-provider` (notes.json snapshots, diff,
-  restore), passing the plugin devkit `check` command; see its README.
+  `examples/plugins/env-resource-provider` (session environment overlay
+  snapshots: capture/diff/restore, variable-name-only deltas, canonical
+  `storageDir/<sha256>.json` snapshots, no `.env` file access), passing the
+  plugin devkit `check` command; see its README. The Phase 6 example at
+  `examples/plugins/state-resource-provider` remains the notes-file provider
+  demo.
 
 ### 2.6 Read model, RPC, and separate window
 
@@ -506,6 +568,9 @@ switch.
 4. Host rewrites the live transcript/index to the target context snapshot
    using the same host-owned rewrite primitives, then updates
    `session_state_heads.current_state_id` in the same publication step.
+   Provider restore results carrying `environment` replace the provider's
+   session overlay atomically before the head publication; a failed replacement
+   fails the switch/fork as incomplete.
 5. Target state snapshots remain untouched; the previous state remains in the
    tree. A subsequent durable agent step creates a new child of the target
    state and classifies its edge again. Any failure reports the stage and
@@ -614,6 +679,28 @@ switch.
   v26→v27 migration and RPC dispatch; desktop bridge registration/invoke/unload
   and host notification resolution; state-tree preview fixture; i18n catalog and
   docs checks. Electron/E2E walkthrough remains manual per environment rules.
+
+### Phase 7 — Session environment overlay resource provider
+
+- Storage: schema v27→v28 adds `session_state_env_overlays` with per-provider
+  entry bounds, name/value/forbidden-key validation, whole-replacement
+  transaction semantics, and fork copying.
+- Provider contract: `PluginStateResourceInput.environment` carries the current
+  provider overlay to capture/diff (empty array when none); optional
+  `PluginStateResourceResult.environment` makes restore replace the provider's
+  overlay atomically. Host-core applies all provider overlays last when
+  spawning Bash children in provider-key order, supports `null` removal, and
+  preserves existing behavior without overlays.
+- Plugin API: `pi.stateResources.setEnvironment(providerId, entries)` with
+  `PLUGIN_INVALID` errors for undeclared/unregistered providers, plus host-core
+  RPC `stateResources.setEnvironment` / `stateResources.getEnvironment`.
+  Rewrite `examples/plugins/env-resource-provider` to snapshot the overlay
+  instead of reading a workspace `.env` file; remove the temporary dotenv loader.
+- Verify: v27→v28 migration idempotence; overlay write/replace/bounds/name/
+  forbidden-key tests; provider capture/diff environment input and restore
+  overlay replacement; Bash set/remove/order tests across shell dialects;
+  plugin JS `setEnvironment` forwarding; existing state-tree and plugin tests
+  remain green.
 
 ## 4. Open decisions for review
 

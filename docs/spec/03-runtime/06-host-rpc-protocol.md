@@ -171,7 +171,7 @@ Rules:
    advertises `"a2a"`. A v10 host or client is rejected before the UI becomes
    interactive, so a mixed pair cannot call a missing domain.
 
-Protocol v11 is paired with host-core storage schema v27. Schema v12 had added
+Protocol v11 is paired with host-core storage schema v28. Schema v12 had added
 the A2A tables (`a2a_tasks`, `a2a_messages`, `a2a_artifacts`,
 `a2a_push_configs`) via `migrate_v11_to_v12`; `migrate_v12_to_v13` drops those
 tables, and v14 adds the plugin-session ownership sidecar and soft-delete
@@ -182,7 +182,9 @@ ownership. Schema v25 adds the session state tree; v26 scopes immutable
 message-id uniqueness per session and detaches shared resource snapshot rows
 from session deletion for state forks. Schema v27 adds plugin state resource
 columns (`snapshot_ref`, `status`, `summary_json`) on `session_state_resources`
-and the per-state `session_state_provider_resources` link table. A fresh
+and the per-state `session_state_provider_resources` link table. Schema v28
+adds `session_state_env_overlays` for per-session plugin environment overlays
+applied to Bash children. A fresh
 database creates neither A2A tables nor unowned plugin-session rows. The schema
 version is an internal persistence invariant, not an additional JSON-RPC field;
 the checkpoint architecture remains host-owned.
@@ -535,6 +537,16 @@ to later refresh and inference; the vendor picker does not collect them.
   string or `{ code?, message? }`. Unknown or already-expired request ids fail
   with `NOT_FOUND` (1007). Host-core bounds every provider invocation with a
   timeout and removes timed-out pending requests.
+- `stateResources.setEnvironment({sessionId, pluginId, providerId, entries})` →
+  `{ok: true, sessionId, provider, count}` — replaces one declared and active
+  provider's session environment overlay atomically (`entries` is
+  `Array<{name, value: string | null}>`; `[]` clears; `null` removes the
+  variable). Validates ≤128 entries, name syntax, ≤8192-byte values, and
+  forbidden keys; failures use `PLUGIN_INVALID` (1009), unknown sessions use
+  `NOT_FOUND` (1007).
+- `stateResources.getEnvironment({sessionId})` →
+  `{sessionId, providers: [{providerKey, pluginId, providerId, entries}]}` —
+  read-only overlay query ordered by provider key and variable name.
 - `session.listRevisions` — list linear variants for a root user family
 - `session.activateRevision` — replace live transcript with `prefix + branch`
   and stamp root pager metadata. Before the switch it re-archives the live
@@ -1238,16 +1250,21 @@ params: {
   parentSnapshotRef?: string
   targetSnapshotRef?: string
   currentSnapshotRef?: string
+  environment: Array<{ name: string; value: string | null }>
 }
 ```
 
 `stateResources.invoke` asks Electron main to run one provider callback in the
 plugin host process and answer through `stateResources.resolve`. Optional
-reference fields are omitted when absent; operation results are validated by
-host-core (required boolean `managed`/`changed`, required non-empty
-`snapshotRef` when `managed` is true, bounded delta/unmanaged lists, 1 MB result
-cap). An unavailable provider, timeout, callback error, or invalid result is
-recorded as unmanaged/incomplete instead of breaking the surrounding state
+reference fields are omitted when absent; `environment` is always present and
+carries this provider's current session overlay entries (empty when none, null
+value meaning removal; capture and diff always receive it). Operation results
+are validated by host-core (required boolean `managed`/`changed`, required
+non-empty `snapshotRef` when `managed` is true, bounded delta/unmanaged lists,
+1 MB result cap, and optional `environment` entries with the same overlay
+validation; on restore a returned `environment` replaces the provider's overlay
+atomically). An unavailable provider, timeout, callback error, or invalid result
+is recorded as unmanaged/incomplete instead of breaking the surrounding state
 operation.
 
 `plans.changed` is emitted for Plan or Goal entry, submission, resolution,

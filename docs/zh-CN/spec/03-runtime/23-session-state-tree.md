@@ -2,7 +2,7 @@
 
 > **翻译说明：** 本页是与 [英文源规格](/spec/03-runtime/23-session-state-tree) 一一对应的文档。代码、协议字段和标识符保持原文；如翻译与英文源事实有歧义，以英文版本为准。
 
-- 状态：**阶段 1–6 已实现**
+- 状态：**阶段 1–7 已实现**
 - 日期：2026-12-25
 - 产品名：**归元千树**（Guiyuan Qianshu；英文/技术标识继续使用 `state tree`、`session_states`、`session.tree` 等）
 - 范围：把用户的原始状态机设计与当前 `feat/session-tree` 实现逐项比对，并记录分期实现方案。
@@ -12,7 +12,7 @@
 
 归元千树把整个 agent 会话看作由若干不可变状态组成的状态机：一个状态是 agent 上下文与其外部资源状态的组合。名字中的“归元”指回到不可变快照，“千树”指根在顶端的状态树。上下文、目录快照以及把二者固定下来的不可变状态节点三位一体；同一节点分出的不同分支是彼此平行的世界，用户可以随时切换和探索。
 
-阶段 1–6 实现了下文所述存储、只读 RPC、独立状态树窗口、带目录/转录恢复与漂移确认/备份状态的事务式切换、`directory-git` provider 加固、旧会话惰性导入、保留窗口/GC 覆盖、从任一不可变状态派生独立会话，以及插件提供的非目录资源 provider（捕获、diff、恢复、预览摘要、漂移冲突、fork 共享状态和显式 incomplete 语义）。
+阶段 1–7 实现了下文所述存储、只读 RPC、独立状态树窗口、带目录/转录恢复与漂移确认/备份状态的事务式切换、`directory-git` provider 加固、旧会话惰性导入、保留窗口/GC 覆盖、从任一不可变状态派生独立会话，插件提供的非目录资源 provider（捕获、diff、恢复、预览摘要、漂移冲突、fork 共享状态和显式 incomplete 语义），以及真正的会话环境覆盖层 provider：每个 provider 拥有自己的覆盖层条目，host-core 把它们应用到 Bash 子进程、通过 provider 回调快照，并在状态切换/fork 时恢复。
 
 ## 0. 用户原始设计（原话）
 
@@ -156,6 +156,15 @@ CREATE TABLE session_state_provider_resources (
 CREATE INDEX idx_session_state_provider_resources_resource
   ON session_state_provider_resources(resource_snapshot_id);
 
+CREATE TABLE session_state_env_overlays (
+  session_id   TEXT NOT NULL,       -- 所属会话（随 sessions 删除）
+  provider_key TEXT NOT NULL,       -- plugin:<pluginId>:<providerId>
+  name         TEXT NOT NULL,       -- ^[A-Za-z_][A-Za-z0-9_]*$
+  value        TEXT,                -- NULL 表示明确删除该变量
+  updated_at   INTEGER NOT NULL,
+  PRIMARY KEY (session_id, provider_key, name)
+);
+
 CREATE TABLE session_state_heads (
   session_id       TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   current_state_id TEXT NOT NULL REFERENCES session_states(id),
@@ -167,6 +176,7 @@ CREATE TABLE session_state_heads (
 - `ResourceSnapshot`（`provider = directory-git`）：一个受管目录根的不可变 git tree（及其 host 快照提交）。该根是会话工作区目录（项目目录、隔离会话 worktree，或临时会话的 scratch 目录），由 `root_key` 标识；本期一个会话状态引用一个目录快照。SQLite 行只存哈希与元数据，文件字节存于 git 对象库。
 - 上下文清单写入采用临时文件 + fsync + 原子 rename；git 对象写入与 commit/tree 发布必须先于 SQLite 状态行/head 更新。启动时清理孤立临时文件/对象和快照仓库，并执行保留/GC：列表返回最近最多 1000 个状态（超出时 `truncated`），启动 GC 删除未被任何状态引用的上下文清单/对象、未被任何状态或 `session_state_provider_resources` 链接引用的资源行、不再被活跃会话或具有 `commit_hash` 的可达资源行需要的快照仓库，以及不再被可达状态引用的快照 ref/提交；仍被可达状态或活跃会话 head 引用的对象绝不删除。派生会话共享源会话的上下文清单与资源行，并通过相对 git alternate 链接源快照仓库，因此删除源会话只移除它自己的转录与不可达数据；共享的清单、资源行和仓库会保留到最后一个引用状态消失。删除会话时仅在其不再被引用后删除该会话自身的快照树/仓库。
 - **schema v27 provider 行**：`session_state_resources.snapshot_ref`、`status` 与 `summary_json` 在同一张表保存插件 provider 结果（目录行仍为 `provider = directory-git`、空 `snapshot_ref`、`status = complete` 与 `{}` 摘要）。`session_state_provider_resources` 为每个状态按 `provider` 关联一行 provider 资源；fork 根复制这些链接，使共享 provider 行在源会话删除和 GC 后仍保留到最后一个引用状态消失。目录仓库保留只考虑被 `session_states.resource_snapshot_id` 引用且 `commit_hash` 非空的行。
+- **schema v28 环境覆盖层**：`session_state_env_overlays` 按 `(session_id, provider_key, name)` 保存某 provider 的会话环境覆盖层；`value = NULL` 表示明确从 Bash 子进程中删除该变量。写入校验每个 `(session_id, provider_key)` 最多 128 项、名称匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、值最多 8192 字节，并直接拒绝禁键而不是悄悄丢弃：`PATH`、`PATHEXT`、`COMSPEC`、`SYSTEMROOT`、`WINDIR`、`HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`、`TMPDIR`、`SHELL`、`LD_PRELOAD`、`LD_LIBRARY_PATH`、`DYLD_INSERT_LIBRARIES`、`DYLD_LIBRARY_PATH`、`NODE_OPTIONS`、`BASH_ENV`、`ENV`、`PS4`、`PROMPT_COMMAND`、`PYTHONSTARTUP`、`PYTHONPATH`、`RUBYOPT`、`PERL5OPT`、`GIT_CONFIG_GLOBAL`、`GIT_CONFIG_SYSTEM`、`GIT_CONFIG_COUNT`，以及任何 `PI_` 前缀（大小写不敏感）。整组替换在一个 SQLite 事务中先删除旧行再插入新行。fork 会话在创建事务中复制源会话的覆盖层行。
 - **插件快照存储所有权**：host-core 在调用前创建并传入
   `data_dir/state-snapshots/providers/<sanitizedPluginId>/<sanitizedProviderId>/`
   作为 `storageDir`。插件拥有该目录内的快照文件、校验、保留与清理；host-core 只拥有不透明 `snapshotRef`、有界摘要、SQLite 行与链接。宿主 GC 不删除 `storageDir` 内插件拥有的文件，因此取消注册或卸载的插件需自行回收其快照文件。
@@ -192,12 +202,14 @@ CREATE TABLE session_state_heads (
 
 - **manifest 声明**：`contributes.stateResourceProviders` 每个插件最多 8 项，每项为 `{ id, title, capabilities }`：`id` 匹配 `[a-zA-Z][a-zA-Z0-9_-]{0,63}` 且在插件内唯一，`title` 为非空展示名，`capabilities` 为非空且无重复的 `capture | diff | restore | classify` 子集。任何非空声明都需要高风险 `state.resourceProvider` 权限，由 SDK 与 host-core 以既有 `PLUGIN_INVALID` 错误风格校验。只考虑已启用插件的 manifest；provider 键为 `plugin:<pluginId>:<providerId>`。文档镜像、devkit 检查与插件权限矩阵都将该权限列为高风险。
 - **运行时注册**：插件主入口通过 `pi.stateResources.registerProvider({ id, capture?, diff?, restore?, classify? })` 注册回调，并可调用 `unregisterProvider(id)`。注册的回调键必须属于 manifest 声明的能力，且声明了 `capture`/`diff`/`restore` 就必须提供对应回调（声明了 `classify` 回调也接受；`classify` 同时是能力声明，因为 capture/diff 结果通过 `changed` 与有界 `delta` 报告分类）。卸载、禁用、崩溃与删除会清除已注册 provider；Electron main 通过 RPC `stateResources.configure` 把实时声明与注册的交集推给 host-core，host-core 再与当前已启用 manifest 取交集。
-- **回调输入**由 host-core 传入：`operation`、`sessionId`、`pluginId`、`providerId`、`rootKey`、`workspacePath`、`storageDir`、`targetStateId`（capture 时）、`parentSnapshotRef`（最近的完整祖先快照）、`targetSnapshotRef`（diff/restore 目标）以及可用时的 `currentSnapshotRef`。回调在插件宿主进程运行并返回 `{ managed, changed, snapshotRef?, delta?, unmanaged? }`：`managed` 与 `changed` 为必需布尔值；`managed: true` 要求非空不透明 `snapshotRef`（≤2048 字符，不含 NUL/CR/LF）；`delta` 含 `added`/`modified`/`deleted` 路径列表（每列表最多 64 项、每项 512 字符、`truncated`）；`unmanaged` 含 `entries`（最多 64 项、每项 512 字符）、`truncated` 及可选 `note`；序列化结果限制为 1 MB。
+- **回调输入**由 host-core 传入：`operation`、`sessionId`、`pluginId`、`providerId`、`rootKey`、`workspacePath`、`storageDir`、`targetStateId`（capture 时）、`parentSnapshotRef`（最近的完整祖先快照）、`targetSnapshotRef`（diff/restore 目标）、可用时的 `currentSnapshotRef`，以及 `environment`：该 provider 当前会话覆盖层条目 `Array<{ name, value: string | null }>`（按 name 排序；没有覆盖层时为空数组；`value: null` 为明确删除语义）。`capture` 与 `diff` 都会收到 `environment`；`restore` 也会收到当前覆盖层。回调在插件宿主进程运行并返回 `{ managed, changed, snapshotRef?, delta?, unmanaged?, environment? }`：`managed` 与 `changed` 为必需布尔值；`managed: true` 要求非空不透明 `snapshotRef`（≤2048 字符，不含 NUL/CR/LF）；`delta` 含 `added`/`modified`/`deleted` 路径列表（每列表最多 64 项、每项 512 字符、`truncated`）；`unmanaged` 含 `entries`（最多 64 项、每项 512 字符）、`truncated` 及可选 `note`；序列化结果限制为 1 MB。`environment` 可选；`restore` 返回时宿主用同一事务先删旧行再写新行，整组替换该 provider 的会话覆盖层（`[]` 清空，`value: null` 删除变量）；未返回则覆盖层不动。返回的 environment 条目同样经过名称/值/禁键校验，非法条目会使 provider 结果失败而不是写入。
 - **捕获**：每个持久上下文捕获边界后，host-core 用各 provider 的活跃运行时调用所有声明 provider 的 `capture`。每个结果成为 `summary.resource.providers` 下的 `StateResourceProviderSummary`（未声明任何 provider 时该字段整体省略），并写入经 `session_state_provider_resources` 关联的 `session_state_resources` 行。`managed: true` 且 `changed: true` 会把迁移分类为 `resources` 边并增加 `resourceDepth`，即使目录未变化；根状态强制 `changed: false`。`managed: false` 记录 `unmanaged` 摘要。缺失、禁用或没有活跃运行时（包括没有桌面/插件运行时的 headless host-core）的 provider 记录为带说明的 `unmanaged`，不会使状态 incomplete，既有目录状态机行为保持不变。活跃 provider 失败、超时（每次调用默认 10 秒上界）、结果无效或形状非法时，该 provider 标记为带 `error` 的 `incomplete`，追加 `summary.captureError`，并把状态 `captureStatus` 标记为 `"incomplete"`，但不会丢失状态行或中止会话。快照文件由插件在 `storageDir` 下拥有；host-core 拥有行、链接、摘要与 GC 可达性。
+- **会话环境覆盖层与 Bash 注入**：provider 可通过 `pi.stateResources.setEnvironment(providerId, entries)`（`entries: Array<{ name, value: string | null }>`；`[]` 清空；只允许 manifest 已声明且当前已注册的 provider，否则 `PLUGIN_INVALID`；要求活跃会话上下文与既有 `state.resourceProvider` 权限）管理自己的会话环境覆盖层。host-core 暴露 `stateResources.setEnvironment({ sessionId, pluginId, providerId, entries })` 与只读 `stateResources.getEnvironment({ sessionId })`；查询结果按 `providerKey` 分组并带 `pluginId`、`providerId` 与排序后的 entries。Bash 子进程环境为继承的宿主环境 + 宿主注入项（`PI_SCRATCH_DIR`、登录 PATH、worktree/委派 `extra_env`）+ 所有会话 provider 覆盖层（最后应用，按 `provider_key` 字典序、再按变量名排序）：字符串值设置变量，`null` 删除变量（可压过宿主注入的 `extra_env`）；禁键永远无法进入覆盖层。没有覆盖层行时 Bash 行为不变。覆盖层只保存覆盖值，绝不复制宿主进程环境中的凭据。
 - **漂移与冲突**：switch/fork 对目标状态中每个受管且完整的 provider 快照调用 `diff`，传入实时工作区与 `targetSnapshotRef`。结果为 `changed: true`（或 `managed: false`）即算 provider 漂移，并返回与目录漂移同形的 `STATE_CONFLICT`（`kind: "resource_drift"`、`paths`、`changedPaths`、`treeHash`、`expectedTreeHash`），provider 键进入 `paths`，其 delta 合并进 `changedPaths`；目录与 provider 漂移合并为同一冲突。若需要某 provider 的快照但其声明/运行时/diff 能力不可用，switch/fork 以 incomplete 失败而不是跳过。
-- **确认恢复**：`confirmResourceRestore: true` 先捕获当前 head 的备份子状态（包含当前 provider 状态；备份捕获失败会在任何恢复前中止），再先恢复目录、后对每个漂移 provider 用目标快照调用 `restore`。`restore` 必须报告 `managed: true`；返回 unmanaged、回调错误、超时、结果无效、provider 缺失、缺少 restore 能力或不可用都会使 switch/fork 以 incomplete 错误失败，绝不假装成功。恢复日志记录 `providerRestores`；若需要 provider 恢复但从未到达 `providers-restored` 阶段，启动恢复会拒绝发布目标 head，并保留日志以保持可观察恢复，而不是假装成功。
+- **确认恢复**：`confirmResourceRestore: true` 先捕获当前 head 的备份子状态（包含当前 provider 状态；备份捕获失败会在任何恢复前中止），再先恢复目录、后对每个漂移 provider 用目标快照调用 `restore`；返回的 `environment` 在同一 SQLite 事务中替换该 provider 的会话覆盖层。`restore` 必须报告 `managed: true`；返回 unmanaged、回调错误、超时、结果无效、provider 缺失、缺少 restore 能力或不可用都会使 switch/fork 以 incomplete 错误失败，绝不假装成功。恢复日志记录 `providerRestores`；若需要 provider 恢复但从未到达 `providers-restored` 阶段，启动恢复会拒绝发布目标 head，并保留日志以保持可观察恢复，而不是假装成功。
 - **fork 与 GC**：fork 根复制目标状态的 provider 摘要（`changed: false` 且空 delta），并复制 `session_state_provider_resources` 链接指向同一批共享资源行，使不可变 provider 快照引用与行在源会话删除和启动 GC 后仍保留到最后一个引用状态消失。`storageDir` 下的插件文件不由宿主 GC 删除。
-- 可运行的 provider 示例位于 `examples/plugins/state-resource-provider`（`notes.json` 快照、diff、restore），通过插件 devkit `check` 命令；详见其 README。
+- fork 会话还会在创建事务中复制源会话的环境覆盖层行，使新分支在任何确认的 provider 恢复后仍保留该环境。
+- 可运行的 provider 示例位于 `examples/plugins/env-resource-provider`（会话环境覆盖层快照：capture/diff/restore、仅变量名 delta、规范的 `storageDir/<sha256>.json` 快照，不访问 `.env` 文件），通过插件 devkit `check` 命令；详见其 README。阶段 6 的 `examples/plugins/state-resource-provider` 仍是 notes 文件 provider 示例。
 
 ### 2.6 读模型、RPC 与独立窗口
 
@@ -222,7 +234,7 @@ CREATE TABLE session_state_heads (
 1. Host 校验会话空闲、本地权限/能力、目标状态完整，以及 `expectedCurrentStateId`（乐观并发）。
 2. Host 获取会话迁移/工具写锁，使 hashline 缓存失效，并校验当前受管目录等于当前状态的 `resource_tree_hash`；若用户/其他进程造成漂移则返回带路径的 `STATE_CONFLICT`，不产生部分写入。
 3. Host 按 provider 恢复受管资源：先恢复内置 `directory-git` provider（对比当前与目标 git tree，只对变更路径从 git blob 通过临时文件 + rename 写入/替换/删除，并保留恢复前的镜像日志用于崩溃恢复），目录恢复后再对每个漂移的插件资源 provider 调用 `restore`。provider 冲突计入 `STATE_CONFLICT`，provider 恢复失败报告为 incomplete 而不是成功。
-4. Host 用同一套 host 管理的重写原语把实时转录/索引重写为目标上下文快照，然后在同一次发布步骤中更新 `session_state_heads.current_state_id`。
+4. Host 用同一套 host 管理的重写原语把实时转录/索引重写为目标上下文快照，然后在同一次发布步骤中更新 `session_state_heads.current_state_id`。携带 `environment` 的 provider 恢复结果会在发布 head 前原子替换该 provider 的会话覆盖层；替换失败会使 switch/fork 以 incomplete 失败。
 5. 目标状态快照保持不可变，旧状态仍在树中；之后新的持久 agent 步骤以目标为父节点创建子节点并重新判定边类型。任何阶段失败都报告阶段并留下可观察、可恢复的日志状态。
 
 ## 3. 分期实现计划
@@ -272,6 +284,13 @@ CREATE TABLE session_state_heads (
 - 状态机：把 provider 摘要捕获进 `summary.resource.providers` 并写入关联行；provider 变化产生 `resources` 边/深度；活跃回调失败、超时或结果无效会标记 provider 与状态 incomplete，但仍持久化状态；diff 漂移合并进 `STATE_CONFLICT` 且 provider 键进入 `paths`；确认恢复先保存 provider 感知的备份，先恢复目录再恢复 provider，任何恢复错误都 incomplete 失败；fork 根共享 provider 行/链接，GC 保留可达共享行。
 - UI/文档/示例：预览浮层在九套语言中渲染 provider 摘要；同步规格 23、RPC 协议、manifest/API/IPC/权限文档与组件规格的中英文版本；新增通过 `pi-plugin check` 的 `examples/plugins/state-resource-provider` 示例。
 - 验证：host-core 覆盖 provider 捕获/unmanaged/失败/超时/限制、switch 与 fork 漂移/备份/恢复/失败/不可用、共享行 GC、schema v26→v27 迁移与 RPC 分发；desktop 桥覆盖注册/调用/卸载与 host 通知响应；状态树预览夹具；i18n 目录与文档检查。Electron/E2E 走查仍按环境规则手工进行。
+
+### 阶段 7 — 会话环境覆盖层资源 provider
+
+- 存储：schema v27→v28 增加 `session_state_env_overlays`，支持按 provider 条目上限、名称/值/禁键校验、整组替换事务语义与 fork 复制。
+- provider 契约：`PluginStateResourceInput.environment` 向 capture/diff 传入当前 provider 覆盖层（没有时为空数组）；可选 `PluginStateResourceResult.environment` 让 restore 原子替换该 provider 覆盖层。host-core 生成 Bash 子进程时按 provider 键顺序最后应用所有 provider 覆盖层，支持 `null` 删除，没有覆盖层时保持既有行为。
+- 插件 API：`pi.stateResources.setEnvironment(providerId, entries)` 对未声明/未注册 provider 返回 `PLUGIN_INVALID`；host-core 增加 RPC `stateResources.setEnvironment` / `stateResources.getEnvironment`。重写 `examples/plugins/env-resource-provider` 改为快照覆盖层而不再读取工作区 `.env` 文件；移除临时 dotenv 加载器。
+- 验证：v27→v28 迁移幂等；覆盖层写入/替换/上限/名称/禁键测试；provider capture/diff environment 输入与 restore 覆盖层替换；跨 shell dialect 的 Bash 设置/删除/顺序测试；插件 JS `setEnvironment` 转发；既有状态树与插件测试保持通过。
 
 ## 4. 待评审决策
 

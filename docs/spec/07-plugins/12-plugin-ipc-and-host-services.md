@@ -208,12 +208,25 @@ host-core:
    providers as `unmanaged`/`incomplete`, never silent success. A host without
    this desktop bridge leaves declared providers unavailable while preserving
    existing state-machine behavior.
-5. Audit entries use `api: "state.resourceProvider.<operation>"` with plugin id,
-   provider id, and ok/error code; snapshot contents and workspace files are
-   never logged. Snapshot files live under host-provided `storageDir`
+5. Provider invocations run inside an invocation context bound to the session,
+   so a callback (or plugin tool call) can call
+   `pi.stateResources.setEnvironment(providerId, entries)`; `PluginRuntime`
+   validates the manifest-declared and registered provider id, rejects
+   non-array/malformed entries with `PLUGIN_INVALID`, and forwards
+   `{ sessionId, pluginId, providerId, entries }` to host-core RPC
+   `stateResources.setEnvironment`. Host-core validates/writes the session
+   overlay in one transaction (`null` value removes a variable; forbidden keys
+   fail). Host-core's `stateResources.invoke` notification also carries the
+   provider's current `environment` entries, and `stateResources.getEnvironment`
+   reads a session's overlays for UI/preview consumers.
+6. Audit entries use `api: "state.resourceProvider.<operation>"` with plugin id,
+   provider id, and ok/error code; snapshot contents, workspace files, and
+   environment values are never logged. `stateResources.setEnvironment` logs
+   provider id, session id, and entry count only. Snapshot files live under
+   host-provided `storageDir`
    (`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`) and are
    owned by the plugin; host-core owns the opaque `snapshotRef`, summary, rows,
-   and links.
+   links, and `session_state_env_overlays` rows.
 
 ## 7. PanelHost interaction
 

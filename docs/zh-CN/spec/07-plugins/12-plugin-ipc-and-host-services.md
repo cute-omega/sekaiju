@@ -172,7 +172,8 @@ plugin runtime
 2. `PluginRuntime` 取已加载插件、已授予 `state.resourceProvider` 权限、manifest 声明与已注册回调的交集，并在插件加载/卸载/重载/崩溃、权限授予/撤销与启动恢复时通过 RPC `stateResources.configure` 把 `{ pluginId, providerId, title, capabilities }` 推给 host-core。
 3. host-core 为一次回调操作（`capture` / `diff` / `restore`）发出 host 通知 `stateResources.invoke`，带会话、工作区、`storageDir`、目标/父/当前快照引用与有界超时。Electron main 将其转发给 `PluginRuntime.invokeStateResourceProvider`，后者调用插件子进程方法 `stateResourceProvider.invoke`；子进程在插件进程内运行保存的回调，绝不把函数代码返回宿主。
 4. Electron main 通过 RPC `stateResources.resolve` 回答 `{ requestId, ok: true, result }` 或 `{ requestId, ok: false, error: { code?, message? } }`。host-core 移除超时的挂起请求，并把不可用/失败的 provider 记为 `unmanaged`/`incomplete`，绝不静默成功。没有该桌面桥的宿主让声明的 provider 保持不可用，同时保留既有状态机行为。
-5. 审计条目使用 `api: "state.resourceProvider.<operation>"`，记录插件 id、provider id 与 ok/错误码；绝不记录快照内容或工作区文件。快照文件位于宿主提供的 `storageDir`（`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`），由插件拥有；host-core 拥有不透明 `snapshotRef`、摘要、行与链接。
+5. provider 调用运行在绑定会话的调用上下文中，因此回调（或插件工具调用）可以调用 `pi.stateResources.setEnvironment(providerId, entries)`；`PluginRuntime` 校验 manifest 已声明且已注册的 provider id，对非数组/形状非法的 entries 以 `PLUGIN_INVALID` 拒绝，并把 `{ sessionId, pluginId, providerId, entries }` 转发给 host-core RPC `stateResources.setEnvironment`。host-core 在一个事务中校验并写入会话覆盖层（`null` 删除变量；禁键报错）。host-core 的 `stateResources.invoke` 通知也携带该 provider 当前的 `environment` 条目，`stateResources.getEnvironment` 按会话读取覆盖层供 UI/预览使用。
+6. 审计条目使用 `api: "state.resourceProvider.<operation>"`，记录插件 id、provider id 与 ok/错误码；绝不记录快照内容、工作区文件或环境变量值。`stateResources.setEnvironment` 只记录 provider id、会话 id 与条目数。快照文件位于宿主提供的 `storageDir`（`<data_dir>/state-snapshots/providers/<pluginId>/<providerId>/`），由插件拥有；host-core 拥有不透明 `snapshotRef`、摘要、行、链接与 `session_state_env_overlays` 行。
 
 ## 7. PanelHost交互
 
