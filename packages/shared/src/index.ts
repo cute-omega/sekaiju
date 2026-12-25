@@ -54,6 +54,7 @@ export * from "./model-catalog.js";
 export * from "./github-feedback.js";
 export * from "./network-proxy.js";
 export * from "./web-access.js";
+export * from "./computer-use.js";
 export * from "./web-access-relay.js";
 export * from "./attachment-limits.js";
 export * from "./attachment-formats.js";

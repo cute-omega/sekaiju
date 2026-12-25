@@ -12,6 +12,7 @@ import type { ThinkingLevel } from "./models.js";
 import type { UpdatePreference } from "./platform.js";
 import type { LiveVoiceSettings } from "./live-voice.js";
 import type { WebAccessSettings } from "../web-access.js";
+import type { ComputerUseSettings } from "../computer-use.js";
 
 export type ThemePreference = "system" | "light" | "dark" | `plugin:${string}`;
 
@@ -124,6 +125,11 @@ export type AppSettings = {
    * disabled, loopback-only, default port 8378. See `web-access.ts`.
    */
   webAccess?: WebAccessSettings;
+  /**
+   * Opt-in local desktop control. Absent normalizes to disabled with the
+   * emergency-stop shortcut enabled. See `computer-use.ts`.
+   */
+  computerUse?: ComputerUseSettings;
   /**
    * Trust policy for the network endpoints the user enters themselves: how a
    * user-supplied model base URL, MCP server, or market source is judged.
