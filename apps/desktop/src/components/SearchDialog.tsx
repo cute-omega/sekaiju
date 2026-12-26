@@ -15,6 +15,7 @@ import type { SessionMeta } from "../lib/sidebar-preferences";
 import {
   IconAt,
   IconClock,
+  IconGlobe,
   IconNewSession,
   IconSearch,
   IconSettings,
@@ -24,6 +25,7 @@ import {
 /** Navigable pages surfaced by the global search alongside sessions. */
 const PAGE_ENTRIES = [
   { page: "scheduled", labelKey: "scheduled.title", icon: IconClock },
+  { page: "sandboxes", labelKey: "sandbox.title", icon: IconGlobe },
   { page: "plugins", labelKey: "nav.plugins", icon: IconAt },
 ] as const;
 

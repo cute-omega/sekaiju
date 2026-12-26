@@ -38,6 +38,11 @@ const PluginsPage = lazy(() =>
     default: module.PluginsPage,
   })),
 );
+const SandboxesPage = lazy(() =>
+  import("../../pages/SandboxesPage").then((module) => ({
+    default: module.SandboxesPage,
+  })),
+);
 const loadChatSurface = () => import("../../components/ChatSurface");
 const ChatSurface = lazy(() =>
   loadChatSurface().then((module) => ({
@@ -279,6 +284,10 @@ export function AppShell() {
                   ) : page === "plugins" ? (
                     <div className="route-surface route-page">
                       <PluginsPage />
+                    </div>
+                  ) : page === "sandboxes" ? (
+                    <div className="route-surface route-page">
+                      <SandboxesPage />
                     </div>
                   ) : (
                     <ChatSurface visible={page === "chat"} />

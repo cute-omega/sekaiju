@@ -6,6 +6,7 @@ import { loadStyles } from "./helpers/styles.mjs";
 const pagePaths = [
   "../src/pages/PluginsPage.tsx",
   "../src/pages/ScheduledPage.tsx",
+  "../src/pages/SandboxesPage.tsx",
 ];
 
 const [stylesSource, ...pageSources] = await Promise.all([

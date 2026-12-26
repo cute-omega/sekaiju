@@ -1,4 +1,4 @@
-import { IconClock } from "./icons";
+import { IconClock, IconGlobe } from "./icons";
 import { RemoteProjectGroups } from "./remote/RemoteProjectGroups";
 import { groupRemoteProjectSessions } from "../lib/remote-project-catalog";
 import { isRemoteSession, sessionAllows } from "../lib/remote-session-safety";
@@ -2604,6 +2604,17 @@ export function Sidebar({
               aria-pressed={page === "scheduled"}
             >
               <IconClock size={14} aria-hidden />
+            </TooltipButton>
+            <TooltipButton
+              type="button"
+              className={`footer-action ${page === "sandboxes" ? "active" : ""}`}
+              data-nav="sandboxes"
+              tooltip={t("sandbox.title")}
+              ariaLabel={t("sandbox.title")}
+              onClick={() => setPage("sandboxes")}
+              aria-pressed={page === "sandboxes"}
+            >
+              <IconGlobe size={14} aria-hidden />
             </TooltipButton>
             <NotificationCenter onBeforeOpen={() => closeMenus(false)} />
           </div>

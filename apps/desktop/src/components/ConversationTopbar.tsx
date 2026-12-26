@@ -167,6 +167,11 @@ export function ConversationTopbar({
           title={project ? `${project} · ${fullTaskTitle}` : fullTaskTitle}
         >
           <span className="ct-title">{fullTaskTitle}</span>
+          {activeSession?.sandboxId ? (
+            <span className="sandbox-badge" data-sandbox-badge>
+              {t("sandbox.sessionBadge")}
+            </span>
+          ) : null}
           {isRemoteSession(activeSession) && <span className="thread-item-source">{t("remote:remote")} · {activeSession?.remoteHostLabel}</span>}
         </div>
       </div>
