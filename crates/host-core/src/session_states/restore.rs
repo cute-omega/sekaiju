@@ -407,6 +407,18 @@ pub(super) async fn create_backup_state(
                 "session state head changed while saving the drift backup"
             )));
         }
+        crate::session_events::append_in_tx(
+            &tx,
+            session_id,
+            crate::session_events::KIND_STATE_SWITCHED,
+            None,
+            serde_json::json!({
+                "op": "driftBackup",
+                "previousStateId": head.id,
+                "currentStateId": backup_id,
+            }),
+        )
+        .map_err(StateSwitchError::Internal)?;
     }
     tx.commit()
         .map_err(|error| StateSwitchError::Internal(error.into()))?;
@@ -460,6 +472,18 @@ async fn publish_head(
         ],
     )
     .map_err(|error| StateSwitchError::Internal(error.into()))?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_STATE_SWITCHED,
+        None,
+        serde_json::json!({
+            "op": "switch",
+            "previousStateId": from_head_id,
+            "currentStateId": target_state_id,
+        }),
+    )
+    .map_err(StateSwitchError::Internal)?;
     tx.commit()
         .map_err(|error| StateSwitchError::Internal(error.into()))?;
     Ok(())

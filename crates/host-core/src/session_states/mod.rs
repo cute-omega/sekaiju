@@ -241,6 +241,11 @@ fn current_state(db: &Database, session_id: &str) -> Result<Option<StateRow>> {
         .optional()?)
 }
 
+/// Current state-tree head id for replay/projection comparisons.
+pub fn current_state_id(db: &Database, session_id: &str) -> Result<Option<String>> {
+    Ok(current_state(db, session_id)?.map(|row| row.id))
+}
+
 pub(super) fn state_by_id(
     db: &Database,
     session_id: &str,
@@ -674,6 +679,18 @@ async fn capture_node(
            current_state_id = excluded.current_state_id,
            updated_at = excluded.updated_at",
         params![session_id, state_id, now],
+    )?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_STATE_SWITCHED,
+        None,
+        serde_json::json!({
+            "op": "capture",
+            "previousStateId": parent.map(|row| row.id.clone()),
+            "currentStateId": state_id,
+            "transitionKind": transition_kind,
+        }),
     )?;
     tx.commit()?;
     Ok(())

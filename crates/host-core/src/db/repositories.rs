@@ -218,6 +218,7 @@ impl Database {
             29 => {}
             30 => {}
             31 => {}
+            32 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -300,9 +301,16 @@ impl Database {
         }
         if migrated_version == 31 {
             migrate_v31_to_v32(&conn, path)?;
+            migrated_version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        }
+        if migrated_version == 32 {
+            migrate_v32_to_v33(&conn, path)?;
         }
         let db = Self { conn, data_dir };
+        // Running turns recover synchronously inside `Database::open` from the
+        // append-only session event log before the host serves any request.
         db.boot_maintenance()?;
+        crate::session_events::recover(&db)?;
         crate::session_collaboration::recover(&db)?;
         Ok(db)
     }

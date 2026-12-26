@@ -139,6 +139,32 @@ CREATE INDEX IF NOT EXISTS idx_sandboxes_updated
 
 pub(crate) const SANDBOXES_DDL: &str = sandboxes_ddl!();
 
+/// Append-only session event log (schema v33). Kept in one macro so the fresh
+/// schema and the v32 -> v33 migration cannot drift. `seq` stays monotonic per
+/// database (AUTOINCREMENT) and `session_id` cascades with the owning session.
+macro_rules! session_events_ddl {
+    () => {
+        r#"
+CREATE TABLE IF NOT EXISTS session_events (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ts         INTEGER NOT NULL,
+  kind       TEXT NOT NULL CHECK (length(kind) > 0 AND length(kind) <= 64),
+  turn_id    TEXT,
+  payload    TEXT NOT NULL,
+  prev_hash  TEXT,
+  hash       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_events_session
+  ON session_events(session_id, seq);
+CREATE INDEX IF NOT EXISTS idx_session_events_ts
+  ON session_events(session_id, ts);
+"#
+    };
+}
+
+pub(crate) const SESSION_EVENTS_DDL: &str = session_events_ddl!();
+
 /// The schema-v31 turn queue carries host-authored background reports beside
 /// user prompts/steering, with JSON provenance kept only for those reports.
 /// Shared by fresh databases and the v30 -> v31 table rebuild.
@@ -448,6 +474,7 @@ CREATE INDEX idx_audit_session ON audit_log(session_id, ts) WHERE session_id IS 
     memory_entries_ddl!(),
     background_agents_ddl!(),
     sandboxes_ddl!(),
+    session_events_ddl!(),
     r#"
 "#,
 );

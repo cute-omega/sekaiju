@@ -298,6 +298,18 @@ pub fn replace_for_turn(
 ) -> Result<TodoSnapshot, TodoWriteError> {
     let tx = db.conn().unchecked_transaction()?;
     let snapshot = replace_tx(&tx, session_id, turn_id, normalized)?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_TODO_UPDATED,
+        turn_id,
+        serde_json::json!({
+            "todos": snapshot.todos.clone(),
+            "revision": snapshot.revision,
+            "updatedAt": snapshot.updated_at,
+        }),
+    )
+    .map_err(TodoWriteError::Internal)?;
     tx.commit()?;
     Ok(snapshot)
 }

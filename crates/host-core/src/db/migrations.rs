@@ -57,13 +57,10 @@ impl Database {
                 .execute_batch("ALTER TABLE messages ADD COLUMN streaming INTEGER");
         }
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE turns
-         SET status = 'aborted', error_code = COALESCE(error_code, 'TURN_ABORTED'),
-             ended_at = ?1
-         WHERE status = 'running'",
-            params![now],
-        )?;
+        // Running turns are settled by the session event log recovery after
+        // boot maintenance: evented turns recover at their last committed
+        // action (and write recovery events), while legacy turns without an
+        // event log are still aborted as before.
         tx.execute(
             "UPDATE task_runs SET status = 'aborted', ended_at = ?1 WHERE status = 'running'",
             params![now],

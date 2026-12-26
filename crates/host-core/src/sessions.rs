@@ -2168,6 +2168,7 @@ pub fn append_message(
     // with another session is remapped before any transcript write (D444).
     // A steering input reserves its preceding streaming assistant's position;
     // only a terminal assistant snapshot may replace that provisional row.
+    let mut updated_existing = false;
     if message_indexed(db, session_id, &record.id)? {
         if message.role == "assistant"
             && message.status.as_deref() != Some("streaming")
@@ -2192,6 +2193,7 @@ pub fn append_message(
                     params![session_id, record.id, text, record.is_error],
                 )?;
             }
+            updated_existing = true;
         } else {
             update_delegation_snapshot(db, session_id, &record)?;
             return Ok(());
@@ -2226,6 +2228,15 @@ pub fn append_message(
                 turn_id.as_deref(),
             )?;
         }
+    }
+    if updated_existing {
+        crate::session_events::append(
+            db,
+            session_id,
+            crate::session_events::KIND_MESSAGE_APPENDED,
+            turn_id.as_deref(),
+            json!({ "message": record_to_ui(record.clone()) }),
+        )?;
     }
     if message.role == "assistant" && message.status.as_deref() == Some("streaming") {
         // Even an empty reservation needs a checkpoint so a crash can settle
@@ -2552,6 +2563,16 @@ fn append_record(
         return Err(anyhow!("session not found: {session_id}"));
     };
     insert_index_row(&tx, session_id, seq - 1, turn_id, record, text)?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_MESSAGE_APPENDED,
+        turn_id,
+        json!({
+            "message": record_to_ui(record.clone()),
+            "seq": seq - 1,
+        }),
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -2848,6 +2869,7 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
         &records,
         &texts,
         &compactions,
+        "rewrite",
     )
 }
 
@@ -2861,6 +2883,7 @@ fn publish_transcript_records(
     records: &[MessageRecord],
     texts: &[Option<String>],
     compactions: &[CompactionRecord],
+    event_op: &str,
 ) -> Result<()> {
     transcripts::write_transcript_with_compactions(
         db.data_dir(),
@@ -2903,6 +2926,19 @@ fn publish_transcript_records(
     }
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
+    let messages: Vec<UiMessage> = records.iter().cloned().map(record_to_ui).collect();
+    let revisions = crate::session_events::revisions_json(&tx, session_id)?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_MESSAGE_REVISED,
+        None,
+        json!({
+            "op": event_op,
+            "messages": messages,
+            "revisions": revisions,
+        }),
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -2931,6 +2967,7 @@ pub fn restore_transcript_from_snapshot(
         records,
         &texts,
         compactions,
+        "stateRestore",
     )?;
     let _ = transcripts::remove_inflight(db.data_dir(), session_id);
     Ok(())
@@ -3214,6 +3251,19 @@ pub fn save_message_revision(
         messages.len() as i64,
         created
     ])?;
+    let revisions = crate::session_events::revisions_json(&tx, session_id)?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_MESSAGE_REVISED,
+        None,
+        json!({
+            "op": "saveRevision",
+            "rootUserId": root_user_id,
+            "revisionIndex": next_index,
+            "revisions": revisions,
+        }),
+    )?;
     tx.commit()?;
     Ok(MessageRevisionSummary {
         revision_index: next_index,
@@ -3291,7 +3341,8 @@ pub fn refresh_message_revision(
             turns,
         },
     )?;
-    conn.prepare_cached(
+    let tx = conn.unchecked_transaction()?;
+    tx.prepare_cached(
         "UPDATE message_revisions SET message_count = ?4
          WHERE session_id = ?1 AND root_user_id = ?2 AND revision_index = ?3",
     )?
@@ -3301,6 +3352,20 @@ pub fn refresh_message_revision(
         revision_index,
         messages.len() as i64
     ])?;
+    let revisions = crate::session_events::revisions_json(&tx, session_id)?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_MESSAGE_REVISED,
+        None,
+        json!({
+            "op": "refreshRevision",
+            "rootUserId": root_user_id,
+            "revisionIndex": revision_index,
+            "revisions": revisions,
+        }),
+    )?;
+    tx.commit()?;
     Ok(MessageRevisionSummary {
         revision_index,
         is_active: is_active != 0,
@@ -3376,6 +3441,19 @@ fn save_live_branch_revision(
             created
         ])?;
     }
+    let revisions = crate::session_events::revisions_json(&tx, session_id)?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_MESSAGE_REVISED,
+        None,
+        json!({
+            "op": "liveRevision",
+            "rootUserId": root_user_id,
+            "revisionIndex": revision_index,
+            "revisions": revisions,
+        }),
+    )?;
     tx.commit()?;
     Ok(MessageRevisionSummary {
         revision_index,
@@ -3555,12 +3633,26 @@ pub fn save_active_branch_revision(
     root.active_revision = Some(active);
     let (record, _) = ui_to_record(root);
     transcripts::update_message(db.data_dir(), session_id, &record)?;
+    let saved_root = root.clone();
+    let revisions = crate::session_events::revisions_json(db.conn(), session_id)?;
+    crate::session_events::append(
+        db,
+        session_id,
+        crate::session_events::KIND_MESSAGE_REVISED,
+        None,
+        json!({
+            "op": "stampRevision",
+            "rootUserId": root_user_id,
+            "messages": messages,
+            "revisions": revisions,
+        }),
+    )?;
     Ok(Some(ActiveRevisionSave {
         root_user_id,
         revision_count: total,
         active_revision: active,
         archived,
-        root: root.clone(),
+        root: saved_root,
     }))
 }
 
@@ -3727,6 +3819,21 @@ pub fn activate_message_revision(
     }
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
+    let messages: Vec<UiMessage> = records.iter().cloned().map(record_to_ui).collect();
+    let revisions = crate::session_events::revisions_json(&tx, session_id)?;
+    crate::session_events::append_in_tx(
+        &tx,
+        session_id,
+        crate::session_events::KIND_MESSAGE_REVISED,
+        None,
+        json!({
+            "op": "activateRevision",
+            "rootUserId": root_user_id,
+            "revisionIndex": revision_index,
+            "messages": messages,
+            "revisions": revisions,
+        }),
+    )?;
     tx.commit()?;
     Ok(combined)
 }
@@ -3858,6 +3965,18 @@ pub fn begin_turn(
         }
         return Err(anyhow!("AGENT_BUSY"));
     }
+    if let Err(error) = crate::session_events::append(
+        db,
+        session_id,
+        crate::session_events::KIND_TURN_STARTED,
+        Some(&id),
+        json!({ "providerId": provider_id, "modelId": model_id }),
+    ) {
+        let _ = db
+            .conn()
+            .execute("DELETE FROM turns WHERE id = ?1", params![id]);
+        return Err(error);
+    }
     Ok(id)
 }
 
@@ -3967,6 +4086,21 @@ pub fn end_turn_settling(
     } else {
         None
     };
+    if n > 0 {
+        if let Some(session_id) = session_id.as_deref() {
+            crate::session_events::append_in_tx(
+                &tx,
+                session_id,
+                crate::session_events::KIND_TURN_FINISHED,
+                Some(turn_id),
+                json!({
+                    "status": status,
+                    "errorCode": error_code,
+                    "usage": usage,
+                }),
+            )?;
+        }
+    }
     tx.commit()?;
     // Settle the in-flight checkpoint (D299, D327). A caller that knows the
     // reply can never finish (sidecar gone) asks for recovery. A completed or
