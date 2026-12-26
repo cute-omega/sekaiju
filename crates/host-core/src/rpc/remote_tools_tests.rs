@@ -131,7 +131,11 @@ async fn unregistered_remote_identity_is_rejected_before_session_or_workspace_mu
 #[test]
 fn remote_path_containment_is_os_independent() {
     let read = |path: &str| json!({ "path": path });
-    assert!(!requires_external_permission(Some("/srv/work"), "Read", &read("README.md")));
+    assert!(!requires_external_permission(
+        Some("/srv/work"),
+        "Read",
+        &read("README.md")
+    ));
     assert!(!requires_external_permission(
         Some("/srv/work"),
         "Read",
@@ -147,7 +151,11 @@ fn remote_path_containment_is_os_independent() {
         "Read",
         &read("../etc/passwd")
     ));
-    assert!(requires_external_permission(Some("/srv/work"), "Read", &read("/etc/passwd")));
+    assert!(requires_external_permission(
+        Some("/srv/work"),
+        "Read",
+        &read("/etc/passwd")
+    ));
     assert!(requires_external_permission(
         Some("/srv/work"),
         "Read",
@@ -158,7 +166,11 @@ fn remote_path_containment_is_os_independent() {
         "Bash",
         &json!({ "command": "ls" })
     ));
-    assert!(!requires_external_permission(None, "Read", &read("README.md")));
+    assert!(!requires_external_permission(
+        None,
+        "Read",
+        &read("README.md")
+    ));
 }
 
 #[tokio::test]

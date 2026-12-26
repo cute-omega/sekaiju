@@ -11121,14 +11121,9 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(again.data.unwrap()["errorCode"], "CONFLICT");
-        let missing = handle_request(
-            state,
-            "session.queueSteer",
-            json!({ "id": "missing" }),
-            tx,
-        )
-        .await
-        .unwrap_err();
+        let missing = handle_request(state, "session.queueSteer", json!({ "id": "missing" }), tx)
+            .await
+            .unwrap_err();
         assert_eq!(missing.data.unwrap()["errorCode"], "NOT_FOUND");
     }
 }

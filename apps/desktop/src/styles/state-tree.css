@@ -258,7 +258,7 @@ html[data-surface="state-tree"] #root {
   gap: 0;
   padding: 0;
   overflow: visible;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .state-tree-node.is-circle .state-tree-node-dot,
@@ -312,7 +312,7 @@ html[data-surface="state-tree"] #root {
   display: block;
   width: 9px;
   height: 9px;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--ds-accent);
 }
 

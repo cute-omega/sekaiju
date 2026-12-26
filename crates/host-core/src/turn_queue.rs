@@ -767,12 +767,12 @@ mod tests {
         assert_eq!(promoted.priority, Some(1));
         assert_eq!(content_order(&db, &session_id), ["one", "interject"]);
         // Steering is one-way, like Send now.
-        assert_eq!(steer(&db, &first.id).unwrap_err().to_string(), "ALREADY_PRIORITIZED");
-        assert!(steer(&db, "missing").unwrap().is_none());
         assert_eq!(
-            list(&db, Some(&session_id)).unwrap()[0].kind,
-            "steer"
+            steer(&db, &first.id).unwrap_err().to_string(),
+            "ALREADY_PRIORITIZED"
         );
+        assert!(steer(&db, "missing").unwrap().is_none());
+        assert_eq!(list(&db, Some(&session_id)).unwrap()[0].kind, "steer");
     }
 
     #[test]
@@ -803,7 +803,9 @@ mod tests {
             )
             .unwrap();
             session_id = session.id;
-            entry_id = push(&db, input(&session_id, "before v29", None)).unwrap().id;
+            entry_id = push(&db, input(&session_id, "before v29", None))
+                .unwrap()
+                .id;
             db.conn()
                 .execute_batch(
                     "ALTER TABLE turn_queue DROP COLUMN kind;
@@ -829,5 +831,4 @@ mod tests {
             crate::db::SCHEMA_VERSION
         );
     }
-
 }

@@ -196,7 +196,9 @@ fn parse_message(
             .clone();
         let status = input.tool_status.as_deref().unwrap_or_default();
         if !matches!(status, "success" | "error" | "interrupted") {
-            return Err(invalid("message.toolStatus must be success, error, or interrupted"));
+            return Err(invalid(
+                "message.toolStatus must be success, error, or interrupted",
+            ));
         }
         let args = input
             .tool_args

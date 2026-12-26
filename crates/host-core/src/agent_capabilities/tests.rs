@@ -7,10 +7,7 @@ fn normalize_project_path_strips_windows_verbatim_prefix() {
         normalize_project_path(r"\\?\C:\Users\demo\project"),
         "C:/Users/demo/project"
     );
-    assert_eq!(
-        normalize_project_path("//?/D:/work/app/"),
-        "D:/work/app"
-    );
+    assert_eq!(normalize_project_path("//?/D:/work/app/"), "D:/work/app");
     assert_eq!(
         normalize_project_path("//?/UNC/server/share"),
         "//?/UNC/server/share"
