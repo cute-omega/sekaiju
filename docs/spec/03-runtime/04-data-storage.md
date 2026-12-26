@@ -1357,6 +1357,48 @@ CREATE INDEX idx_notifications_unread
   read is one indexed update, and clear deletes notification rows only. None of
   these operations changes sessions, turns, or transcripts.
 
+### 4.15 memory_entries — long-term memory (schema v30)
+
+Host-core owns cross-session memory in one additive table. Fresh databases
+create it from the same DDL; the v29 → v30 migration backs up the database,
+applies `IF NOT EXISTS` DDL, and sets `user_version = 30`.
+
+```sql
+CREATE TABLE memory_entries (
+  id          TEXT PRIMARY KEY,
+  scope       TEXT NOT NULL CHECK (scope IN ('global', 'project', 'session')),
+  project_key TEXT,
+  session_id  TEXT,
+  kind        TEXT NOT NULL CHECK (kind IN ('fact', 'preference', 'convention')),
+  text        TEXT NOT NULL CHECK (
+                length(text) > 0 AND length(text) <= 2000
+                AND instr(text, char(0)) = 0
+              ),
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  last_used_at INTEGER,
+  source      TEXT CHECK (source IS NULL OR source IN ('agent', 'user')),
+  pinned      INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))
+);
+CREATE INDEX idx_memory_scope_updated
+  ON memory_entries(scope, pinned DESC, updated_at DESC, created_at DESC, id ASC);
+CREATE INDEX idx_memory_project
+  ON memory_entries(project_key, pinned DESC, updated_at DESC, created_at DESC, id ASC)
+  WHERE scope = 'project';
+CREATE INDEX idx_memory_session
+  ON memory_entries(session_id, pinned DESC, updated_at DESC, created_at DESC, id ASC)
+  WHERE scope = 'session';
+```
+
+- Scope checks require null keys for `global`, `project_key` only for
+  `project`, and `session_id` only for `session`.
+- Each scope bucket (`global`, one canonical project path, or one session id)
+  is capped at 200 rows. Text is trimmed to 1..2000 characters.
+- `memory_save`, `memory_replace`, and `memory_forget` audit rows store only
+  `{ id, scope, kind, length }`; entry text never enters `audit_log`.
+- See [24-long-term-memory.md](24-long-term-memory.md) for injection, tool,
+  and RPC semantics.
+
 ### Dropped from v1
 
 | v1 table | v2 home |

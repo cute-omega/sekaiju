@@ -225,6 +225,7 @@ type ToolBudgetHealth = {
 ### 设置
 - `settings.get`
 - `settings.set`
+- `settings.memory.enabled`（默认 `true`）控制记忆注入和 `Memory` 工具，校验为布尔值。
 
 ### 会议
 - `session.list`
@@ -474,6 +475,21 @@ off | minimal | low | medium | high | xhigh | max
 - `tools.execute`
 - `tools.abort`
 - 有序 `stdout`/`stderr` 块的 `tools.output` 通知
+
+### 记忆（schema v30）
+- `memory.list { scope?, projectPath? | project?, sessionId? }` → `{ entries }`。
+  `scope: "project"` 需要项目路径；`scope: "session"` 需要会话 id。条目按
+  pinned 优先、再按最近 `updated_at` 排序。
+- `memory.save { text, kind?, scope?, projectPath?, sessionId?, pinned? }` →
+  `{ entry, deduplicated }`。省略 `scope` 时，提供项目路径则选 `project`，
+  否则选 `global`；保存的 source 为 `user`。
+- `memory.update { id, text?, pinned? }` → `{ entry }`；`text` 与 `pinned`
+  至少提供一项。
+- `memory.delete { id }` → `{ ok: true, id }`；未知 id 返回 `NOT_FOUND`。
+- `memory.prompt { sessionId }` → `{ prompt: string | null }`，为单轮渲染
+  可见条目，关闭或无条目时为 null。
+五个方法共享 `Memory` 工具的存储、校验、去重、上限与审计规则
+（[长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)）。
 
 ### 贝壳
 - `commandShells.list`

@@ -1065,6 +1065,46 @@ CREATE INDEX idx_notifications_unread
   read 是一项索引更新，而clear 仅删除通知行。没有一个
   这些操作会更改会话、回合或记录。
 
+### 4.15 memory_entries — 长期记忆（架构 v30）
+
+host-core 在一张增量表中拥有跨会话记忆。新数据库使用相同 DDL 创建；v29 → v30
+迁移先备份数据库，再执行 `IF NOT EXISTS` DDL，并设置 `user_version = 30`。
+
+```sql
+CREATE TABLE memory_entries (
+  id          TEXT PRIMARY KEY,
+  scope       TEXT NOT NULL CHECK (scope IN ('global', 'project', 'session')),
+  project_key TEXT,
+  session_id  TEXT,
+  kind        TEXT NOT NULL CHECK (kind IN ('fact', 'preference', 'convention')),
+  text        TEXT NOT NULL CHECK (
+                length(text) > 0 AND length(text) <= 2000
+                AND instr(text, char(0)) = 0
+              ),
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  last_used_at INTEGER,
+  source      TEXT CHECK (source IS NULL OR source IN ('agent', 'user')),
+  pinned      INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))
+);
+CREATE INDEX idx_memory_scope_updated
+  ON memory_entries(scope, pinned DESC, updated_at DESC, created_at DESC, id ASC);
+CREATE INDEX idx_memory_project
+  ON memory_entries(project_key, pinned DESC, updated_at DESC, created_at DESC, id ASC)
+  WHERE scope = 'project';
+CREATE INDEX idx_memory_session
+  ON memory_entries(session_id, pinned DESC, updated_at DESC, created_at DESC, id ASC)
+  WHERE scope = 'session';
+```
+
+- scope 检查要求：`global` 无键，`project` 只有 `project_key`，`session` 只有
+  `session_id`。
+- 每个 scope 桶（`global`、单个规范化项目路径或单个会话 id）最多 200 行。文本
+  trim 后为 1..2000 字符。
+- 审计行 `memory_save`、`memory_replace`、`memory_forget` 只存储
+  `{ id, scope, kind, length }`；条目正文绝不进入 `audit_log`。
+- 注入、工具和 RPC 语义见[长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)。
+
 ### 从 v1 中删除
 
 | v1表 | v2首页 |

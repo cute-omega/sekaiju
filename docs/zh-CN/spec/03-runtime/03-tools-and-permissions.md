@@ -44,6 +44,7 @@
 | `Bash` | 高 | 执行命令 |
 | `asktool` | 低 | 询问一个或多个用户问题并将提交的答案作为工具输出返回 |
 | `TodoWrite` | 低 | 替换当前 Agent 会话清单；由主机校验并持久化完整有序快照 |
+| `Memory` | 中 | 保存、替换、删除和列出宿主拥有的长期记忆条目 |
 
 > 名称可以在实现过程中进行微调，但语义保持一致。
 
@@ -675,3 +676,16 @@ transcript 写入系统提示 `计算机使用已被急停`。
   不可聚焦、点击穿透 BrowserWindow；覆盖层将虚拟桌面坐标换算为窗口局部坐标并绘制
   光标圈、涟漪、短标签和方向箭头。新动作覆盖旧动作；急停、禁用计算机使用、关闭
   标注层或退出时清屏并隐藏。覆盖层不会抢焦点，也不进入任务栏或 Alt-Tab。
+
+## 14. 长期记忆
+
+`Memory` 是单一中等风险内置工具，没有 `planSafeActions`。Agent 模式沿用正常
+权限流程；Plan 和 Goal 将其作为非 plan-safe 工具拒绝。`settings.memory.enabled`
+默认为 `true`；关闭时每次调用都在审批或访问存储前返回 `CAPABILITY_UNAVAILABLE`。
+动作为 `save { text, kind?, scope?, pinned? }`、`replace { id, text }`、
+`forget { id }` 和 `list { scope? }`。Scope 为 `global`、`project`（会话规范化
+项目）或 `session`；`save` 在会话有工作区时默认 `project`，否则默认 `global`。
+文本 trim 后为 1..2000 字符，`kind` 默认 `fact`，每个 scope 桶最多 200 条。
+同 scope 内规范化重复文本更新已有条目而不新增。`replace` 和 `forget` 对调用
+项目或会话之外的条目返回 `TOOL_DENIED`。工具描述禁止保存密钥、token、密码或
+凭据。存储、审计与提示词注入规则见[长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)。

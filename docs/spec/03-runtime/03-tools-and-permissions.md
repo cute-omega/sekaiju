@@ -41,6 +41,7 @@ Let the agent get things done, but stay under control by default.
 | `Bash` | high | Execute commands |
 | `asktool` | low | Ask one or more user questions and return the submitted answers as tool output |
 | `TodoWrite` | low | Replace the current Agent session checklist; host validates and persists the full ordered snapshot |
+| `Memory` | medium | Save, replace, forget, and list host-owned long-term memory entries |
 
 > Names may be fine-tuned during implementation, but semantics stay consistent.
 
@@ -799,3 +800,21 @@ settings until re-enabled, and appends the system notice
   overlay-local points. New actions replace older annotations; emergency stop,
   disabling computer use, turning the overlay off, or shutdown clears and hides
   it. The overlay never takes focus and stays out of the taskbar and Alt-Tab.
+
+## 14. Long-term memory
+
+`Memory` is a single medium-risk built-in tool without `planSafeActions`.
+Agent mode uses the normal permission flow; Plan and Goal deny it as a
+non-plan-safe tool. `settings.memory.enabled` defaults to `true`; while false,
+every call returns `CAPABILITY_UNAVAILABLE` before approval or storage access.
+Actions are `save { text, kind?, scope?, pinned? }`,
+`replace { id, text }`, `forget { id }`, and `list { scope? }`. Scope is
+`global`, `project` (the session's canonical project), or `session`; `save`
+defaults to `project` when the session has a workspace and `global` otherwise.
+Text is trimmed to 1..2000 characters, `kind` defaults to `fact`, and each
+scope bucket holds at most 200 entries. Normalized duplicate text in the same
+scope updates the existing entry instead of inserting another. Replace and
+forget reject entries outside the calling project/session with `TOOL_DENIED`.
+The tool description forbids saving secrets, tokens, passwords, or
+credentials. See [long-term memory](24-long-term-memory.md) for storage,
+audit, and prompt injection rules.

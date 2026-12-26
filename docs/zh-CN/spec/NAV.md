@@ -51,6 +51,7 @@
 - [21-image-generation.md](/zh-CN/spec/03-runtime/21-image-generation)
 - [22-config-sync.md](/zh-CN/spec/03-runtime/22-config-sync)
 - [23-session-state-tree.md — 归元千树](/zh-CN/spec/03-runtime/23-session-state-tree)
+- [24-long-term-memory.md](/zh-CN/spec/03-runtime/24-long-term-memory)
 - [svg-attachment-input.md](/zh-CN/spec/03-runtime/svg-attachment-input)
 
 ## 4. 用户体验

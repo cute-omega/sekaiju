@@ -292,6 +292,8 @@ to later refresh and inference; the vendor picker does not collect them.
 ### Settings
 - `settings.get`
 - `settings.set` — optional `networkProxy` (`system` / `direct` / `custom`).
+  `settings.memory.enabled` (default `true`) toggles memory injection and the
+  `Memory` tool; it is validated as a boolean.
   Custom requires an `http`/`https`/`socks5` URL. host-core uses the stored
   value for marketplace `curl --proxy` and does not put it on process env.
 
@@ -800,6 +802,21 @@ Additive `worktree.*` methods; no protocol version bump. Failures use code
 - `tools.execute`
 - `tools.abort`
 - `tools.output` notifications for ordered `stdout`/`stderr` chunks
+
+### Memory (schema v30)
+- `memory.list { scope?, projectPath? | project?, sessionId? }` → `{ entries }`.
+  `scope: "project"` requires a project path; `scope: "session"` requires a
+  session id. Entries sort pinned first, then newest `updated_at`.
+- `memory.save { text, kind?, scope?, projectPath?, sessionId?, pinned? }` →
+  `{ entry, deduplicated }`. Without `scope`, a supplied project path selects
+  `project`, otherwise `global`; saved entries use `source: "user"`.
+- `memory.update { id, text?, pinned? }` → `{ entry }`; at least one of `text`
+  or `pinned` is required.
+- `memory.delete { id }` → `{ ok: true, id }`; unknown ids return `NOT_FOUND`.
+- `memory.prompt { sessionId }` → `{ prompt: string | null }`, the bounded
+  render of visible entries for one turn or null when disabled/empty.
+All five methods share the storage, validation, dedupe, limit, and audit
+rules of the `Memory` tool ([24-long-term-memory.md](24-long-term-memory.md)).
 
 ### Shells
 - `commandShells.list`

@@ -29,3 +29,4 @@
 
 - [图片生成与编辑](/zh-CN/spec/03-runtime/21-image-generation)
 - [归元千树（会话状态树：原始设计记录与差距分析）](/zh-CN/spec/03-runtime/23-session-state-tree)
+- [长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)
