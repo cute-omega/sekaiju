@@ -1,18 +1,21 @@
 ---
 title: Start here
-description: A short orientation to the PI-Desktop product and its documentation.
+description: A short orientation to Sekaiju and its documentation.
 ---
 
 # Start here
 
-PI-Desktop is a local-first AI coding agent desktop client. The app keeps the
-workspace, host process, agent runtime, and provider configuration visible and
-inspectable while still making everyday coding work feel direct.
+Sekaiju is a local-first desktop workspace for AI agents built around a state
+tree. Each session records its meaningful states as branches you can switch
+back to, fork from, or restore. Around that tree the app keeps the workspace,
+host process, agent runtime, and provider configuration visible and inspectable
+while making everyday work feel direct.
 
 ## Choose a path
 
 | If you want to… | Start with |
 |---|---|
+| Build and run the app from source | [Build from source](#build-from-source) |
 | See what the app looks like | [Screens](/guide/screenshots) |
 | Run recurring local tasks | [Scheduled tasks](/guide/automations) |
 | Add an MCP catalog and its key | [MCP market](/guide/mcp-market) |
@@ -25,6 +28,22 @@ inspectable while still making everyday coding work feel direct.
 
 The Chinese entry follows this same path: [open the bilingual guide](/zh-CN/guide/)
 to read the localized orientation and jump into the matching topic map.
+
+## Build from source {#build-from-source}
+
+Clone the repository and follow the [README Quick start](https://github.com/cute-omega/sekaiju/blob/main/README.en.md#quick-start):
+
+```bash
+git clone https://github.com/cute-omega/sekaiju.git
+cd sekaiju
+pnpm install
+pnpm build
+pnpm dev
+```
+
+Requirements: Node.js ≥ 22.19, pnpm ≥ 10, and a stable Rust toolchain (the host
+core is Rust). Build outputs land in `apps/desktop/out/` for the Electron bundle
+and `target/` for the Rust host binary.
 
 ## The mental model
 
