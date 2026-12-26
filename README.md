@@ -101,6 +101,8 @@ pnpm dev            # start the Electron app
 pnpm test           # JS suites + host-core tests
 ```
 
+Build outputs: the Electron bundle lands in `apps/desktop/out/` (git-ignored), and the Rust host binary lands in `target/debug/pi-desktop-host-core` or `target/release/…`; there is no top-level `dist/`.
+
 Docs site (VitePress) lives in `docs/`:
 
 ```bash

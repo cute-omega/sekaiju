@@ -101,6 +101,8 @@ pnpm dev            # 启动 Electron 应用
 pnpm test           # JS 测试套件 + host-core 测试
 ```
 
+构建产物位置：Electron 打包结果在 `apps/desktop/out/`（git 忽略），Rust 宿主在 `target/debug/pi-desktop-host-core` 或 `target/release/…`；没有顶层 `dist/`。
+
 文档站（VitePress）在 `docs/`：
 
 ```bash
