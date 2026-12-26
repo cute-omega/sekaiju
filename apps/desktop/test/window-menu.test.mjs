@@ -67,9 +67,11 @@ test("macOS installs a standard application menu before window creation", () => 
     /installApplicationMenu\(\{\s+locale: app\.getLocale\(\),\s+dispatch: dispatchApplicationMenuCommand,\s+dispatchNative: dispatchNativeMenuAction,\s+\}\);/,
   );
   assert.ok(
-    mainSource.indexOf("prewarmPluginLauncher();") < mainSource.indexOf("registerIpc();"),
-    "launcher warm-up should start before IPC registration completes",
+    mainSource.indexOf("registerIpc();") > 0 &&
+      mainSource.indexOf("showPluginLauncher") > 0,
+    "startup registers IPC and creates the plugin launcher lazily on demand",
   );
+  assert.doesNotMatch(mainSource, /prewarmPluginLauncher/);
 });
 
 test("macOS application menu routes shell commands and preserves native roles", () => {

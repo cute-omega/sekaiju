@@ -9041,10 +9041,11 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   6. Inspect the stopped answer's conversation statistics, reload the session,
      and inspect again.
 - **Expected**:
-  - Early warm-up starts before backend boot completes and removes BrowserWindow
-    and renderer loading from the first shortcut's visible path. On macOS the
-    panel is activated once without a second app/window-stack hop, so the reveal
-    does not visibly stutter. Launcher search returns only enabled, ready panel
+  - Startup creates only the main window; the launcher is created on the first
+    shortcut invocation and then retained hidden, removing hidden launcher
+    creation and renderer loading from startup while keeping repeated reveals
+    warm. On macOS the panel is activated once without a second
+    app/window-stack hop, so the reveal does not visibly stutter. Launcher search returns only enabled, ready panel
     plugins and every invocation starts with an empty, focused query ordered by
     most-recently-used history across restarts; typing a query still ranks
     relevance first. Escape and focus loss hide it without closing the main
@@ -11269,7 +11270,7 @@ This test plan spec is accepted when:
   6) With the main window hidden, press Option+Space and confirm only the
      launcher appears — the main window stays hidden until it is restored.
 - **Expected**: The process never adopts the accessory activation policy, so
-  Dock and Cmd+Tab presence survives launcher warm-up and every launcher
+  Dock and Cmd+Tab presence survives launcher creation and every launcher
   invocation; the launcher stays focusable, covers all regular Spaces and the
   app's own fullscreen window (overlaying another app's fullscreen Space is
   out of scope and activates PI-Desktop instead); activation from Cmd+Tab, App

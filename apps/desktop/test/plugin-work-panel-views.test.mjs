@@ -215,15 +215,18 @@ test("an embedded view drops the window-control chrome", () => {
 });
 
 test("only one view is attached at a time and the cache is bounded", () => {
-  assert.match(viewHostSource, /const MAX_LIVE_VIEWS = \d+/);
+  assert.match(viewHostSource, /export const DEFAULT_MAX_LIVE_VIEWS = 4/);
+  assert.match(viewHostSource, /export const DEFAULT_PLUGIN_VIEW_IDLE_MS = 5 \* 60_000/);
   assert.match(viewHostSource, /private evictBeyondLimit\(\)/);
+  assert.match(viewHostSource, /private scheduleIdle\(entry: LiveView\)/);
+  assert.match(viewHostSource, /options: PluginViewHostOptions/);
   // Never evict what is on screen.
   assert.match(viewHostSource, /\.filter\(\(entry\) => entry\.key !== this\.visibleKey\)/);
   // Showing one view detaches the previous, so a stale surface cannot linger
   // above the renderer during a fast tab switch.
   assert.match(
     viewHostSource,
-    /if \(this\.visibleKey && this\.visibleKey !== key\) this\.detachVisible\(\)/,
+    /if \(this\.visibleKey && this\.visibleKey !== key\) this\.detachVisible\(true\)/,
   );
 });
 

@@ -73,6 +73,10 @@ export function createLauncher({
     };
   }
 
+  /**
+   * Create the window on first use, then reuse it. Blur hides it so the
+   * renderer stays warm for the next shortcut; only app quit destroys it.
+   */
   function createPluginLauncherWindow(): Promise<BrowserWindow> {
     if (launcherState.creationPromise) return launcherState.creationPromise;
     if (state.pluginLauncherWindow && !state.pluginLauncherWindow.isDestroyed()) {
@@ -113,8 +117,9 @@ export function createLauncher({
         // `skipTransformProcessType`, `visibleOnFullScreen` runs
         // TransformProcessType(kProcessTransformToUIElementApplication) on the
         // whole process, which removes PI-Desktop from the Dock and Cmd+Tab for
-        // as long as this window exists — and the launcher is prewarmed during
-        // boot, so that would apply to every session (ADR 0086).
+        // as long as this window exists (ADR 0086). The window is created only
+        // on first invocation and then retained for reuse, so this still only
+        // applies once the user opens the launcher.
         window.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
           skipTransformProcessType: true,
@@ -170,14 +175,6 @@ export function createLauncher({
       },
     );
     return creation;
-  }
-
-  function prewarmPluginLauncher(): void {
-    void createPluginLauncherWindow().catch((error) => {
-      logger.app("diagnostics", "warn", "plugin launcher warm-up failed", {
-        data: String(error),
-      });
-    });
   }
 
   async function showPluginLauncher(): Promise<void> {
@@ -304,7 +301,6 @@ export function createLauncher({
   return {
     pluginLauncherBounds,
     createPluginLauncherWindow,
-    prewarmPluginLauncher,
     showPluginLauncher,
     togglePluginLauncher,
     applyPluginLauncherShortcut,

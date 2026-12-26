@@ -94,7 +94,6 @@ export type StartupDependencies = {
   createTray: () => void;
   dispatchApplicationMenuCommand: (command: AppMenuCommand) => void;
   dispatchNativeMenuAction: (action: NativeMenuAction) => void;
-  prewarmPluginLauncher: () => void;
   registerIpc: () => IpcInvoker;
   bootBackends: () => Promise<void>;
   planUiProbe: { install: () => void };
@@ -162,7 +161,6 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       createTray,
       dispatchApplicationMenuCommand,
       dispatchNativeMenuAction,
-      prewarmPluginLauncher,
       registerIpc,
       bootBackends,
       planUiProbe,
@@ -225,10 +223,8 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       dispatch: dispatchApplicationMenuCommand,
       dispatchNative: dispatchNativeMenuAction,
     });
-    // Start the retained launcher as soon as Electron is ready. It can load in
-    // parallel with host/plugin boot, so the first post-boot Option+Space does
-    // not race the renderer allocation just because backend startup was slow.
-    prewarmPluginLauncher();
+    // The plugin launcher is not a first-screen surface: create it on the
+    // first invocation instead of paying for a hidden renderer at startup.
     const invokeIpc = registerIpc();
     // The backend router is the single seam that forwards a renderer IPC call
     // to a paired remote host; with no remote session registered it returns

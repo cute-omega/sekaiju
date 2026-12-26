@@ -73,12 +73,13 @@
   focused. A focused-window fallback remains available if the hook cannot be
   installed. An unbound launcher disables both the hook and focused-window
   fallback. Custom bindings continue to use Electron's global shortcut API.
-  Electron starts warming the launcher in a hidden window as soon as Electron
-  is ready, in parallel with backend and main-window boot; shortcut delivery
-  during warm-up joins the same in-flight load. The macOS show path relies on
-  the panel's normal activation instead of issuing a second application
-  activation or window-stack move. The launcher always opens on the display
-  nearest the pointer.
+  Electron creates and loads the launcher on the first shortcut invocation,
+  then keeps the hidden window warm for later invocations; startup never
+  creates a hidden launcher renderer. A shortcut delivered while the first
+  load is still in flight joins the same creation promise. The macOS show path
+  relies on the panel's normal activation instead of issuing a second
+  application activation or window-stack move. The launcher always opens on
+  the display nearest the pointer.
 - The window visibility key is one toggle (`Alt + Shift + W`): a visible,
   focused window hides to the tray, and anything else — hidden, minimized, or
   behind another application — is shown and focused. Hiding never enters the

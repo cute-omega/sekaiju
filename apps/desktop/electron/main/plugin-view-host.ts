@@ -44,12 +44,17 @@ export { PLUGIN_VIEW_LOCATION_EVENT, PLUGIN_VIEW_LOCATION_PARAM, viewEntryUrl };
  * blocking overlay is open.
  *
  * Views are cached rather than destroyed on tab switch so a plugin keeps its
- * scroll position and in-page state, bounded by `MAX_LIVE_VIEWS` so a user who
- * browses many plugins does not accumulate renderer processes forever.
+ * scroll position and in-page state. The cache is bounded by
+ * `DEFAULT_MAX_LIVE_VIEWS` so a user who browses many plugins does not
+ * accumulate renderer processes forever, and hidden views that have not been
+ * shown/opened for `DEFAULT_PLUGIN_VIEW_IDLE_MS` are destroyed so long-lived
+ * sessions reclaim them too. The visible view is never reclaimed.
  */
 
 /** Live views kept warm; the least recently shown one is evicted past this. */
-const MAX_LIVE_VIEWS = 4;
+export const DEFAULT_MAX_LIVE_VIEWS = 4;
+/** Hidden cached views are destroyed after five minutes without use. */
+export const DEFAULT_PLUGIN_VIEW_IDLE_MS = 5 * 60_000;
 
 export type PluginViewOpenRequest = {
   pluginId: string;
@@ -103,6 +108,17 @@ type LiveView = {
   location: string | null;
   /** False until the first document finished loading. */
   loaded: boolean;
+  /** Pending idle-reclaim timer for a hidden cached view. */
+  idleTimer: ReturnType<typeof setTimeout> | null;
+};
+
+export type PluginViewHostOptions = {
+  /** Concurrent live view cap; defaults to DEFAULT_MAX_LIVE_VIEWS. */
+  maxLiveViews?: number;
+  /** Hidden-view idle timeout in ms; 0 disables idle reclamation. */
+  idleTimeoutMs?: number;
+  setTimer?: (handler: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
 };
 
 export function pluginViewKey(pluginId: string, viewId: string): string {
@@ -128,9 +144,36 @@ export class PluginViewHost {
   private senders = new PanelSenders();
   /** Session binding per live view web contents, for session-scoped bridge calls. */
   private senderSessions = new Map<number, string>();
+  private readonly maxLiveViews: number;
+  private readonly idleTimeoutMs: number;
+  private readonly setTimer: (
+    handler: () => void,
+    ms: number,
+  ) => ReturnType<typeof setTimeout>;
+  private readonly clearTimer: (handle: ReturnType<typeof setTimeout>) => void;
 
-  constructor(onBlockedRequest?: PluginPanelBlockedRequest) {
+  constructor(
+    onBlockedRequest?: PluginPanelBlockedRequest,
+    options: PluginViewHostOptions = {},
+  ) {
     this.onBlockedRequest = onBlockedRequest;
+    this.maxLiveViews = Math.max(
+      1,
+      Math.floor(options.maxLiveViews ?? DEFAULT_MAX_LIVE_VIEWS),
+    );
+    this.idleTimeoutMs = Math.max(
+      0,
+      Math.floor(options.idleTimeoutMs ?? DEFAULT_PLUGIN_VIEW_IDLE_MS),
+    );
+    this.setTimer =
+      options.setTimer ??
+      ((handler, ms) => {
+        const handle = setTimeout(handler, ms);
+        handle.unref?.();
+        return handle;
+      });
+    this.clearTimer =
+      options.clearTimer ?? ((handle) => clearTimeout(handle));
   }
 
   /**
@@ -166,7 +209,7 @@ export class PluginViewHost {
 
   setWindow(window: BrowserWindow | null): void {
     if (this.window === window) return;
-    this.detachVisible();
+    this.detachVisible(true);
     this.unbindZoom();
     this.window = window;
     this.bindZoom();
@@ -241,7 +284,7 @@ export class PluginViewHost {
         : null;
     const existing = this.views.get(key);
     if (existing) {
-      existing.usedAt = ++this.clock;
+      this.touch(existing);
       if (sessionId) {
         existing.sessionId = sessionId;
         this.senderSessions.set(existing.view.webContents.id, sessionId);
@@ -259,6 +302,7 @@ export class PluginViewHost {
       sessionId,
       location,
       loaded: false,
+      idleTimer: null,
     };
     this.views.set(key, entry);
     // A docked view can call the bridge from its first script, so its identity is
@@ -275,6 +319,7 @@ export class PluginViewHost {
       entry.loaded = true;
     });
     this.load(entry);
+    this.scheduleIdle(entry);
     this.evictBeyondLimit();
   }
 
@@ -343,13 +388,14 @@ export class PluginViewHost {
   setVisible(pluginId: string, viewId: string, visible: boolean): void {
     const key = pluginViewKey(pluginId, viewId);
     if (!visible) {
-      if (this.visibleKey === key) this.detachVisible();
+      if (this.visibleKey === key) this.detachVisible(true);
       return;
     }
     const entry = this.views.get(key);
     if (!entry) return;
-    if (this.visibleKey && this.visibleKey !== key) this.detachVisible();
+    if (this.visibleKey && this.visibleKey !== key) this.detachVisible(true);
     entry.usedAt = ++this.clock;
+    this.cancelIdle(entry);
     if (!this.window || this.window.isDestroyed()) return;
     const children = this.window.contentView.children;
     if (!children.includes(entry.view)) {
@@ -357,6 +403,7 @@ export class PluginViewHost {
     }
     entry.view.setBounds(this.bounds);
     this.visibleKey = key;
+    this.cancelIdle(entry);
     this.emitSurface();
   }
 
@@ -390,12 +437,13 @@ export class PluginViewHost {
   private destroy(key: string): void {
     const entry = this.views.get(key);
     if (!entry) return;
-    if (this.visibleKey === key) this.detachVisible();
+    this.cancelIdle(entry);
+    if (this.visibleKey === key) this.detachVisible(false);
     this.views.delete(key);
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
   }
 
-  private detachVisible(): void {
+  private detachVisible(scheduleIdle: boolean): void {
     const entry = this.visibleKey ? this.views.get(this.visibleKey) : null;
     this.visibleKey = null;
     if (entry && this.window && !this.window.isDestroyed()) {
@@ -403,6 +451,13 @@ export class PluginViewHost {
       if (children.includes(entry.view)) {
         this.window.contentView.removeChildView(entry.view);
       }
+    }
+    if (
+      scheduleIdle &&
+      entry &&
+      this.views.get(entry.key) === entry
+    ) {
+      this.scheduleIdle(entry);
     }
     this.emitSurface();
   }
@@ -426,9 +481,33 @@ export class PluginViewHost {
     });
   }
 
+  /** Mark host interaction with a view and restart its hidden-idle timer. */
+  private touch(entry: LiveView): void {
+    entry.usedAt = ++this.clock;
+    this.cancelIdle(entry);
+    if (this.visibleKey !== entry.key) this.scheduleIdle(entry);
+  }
+
+  private scheduleIdle(entry: LiveView): void {
+    this.cancelIdle(entry);
+    if (this.idleTimeoutMs <= 0) return;
+    entry.idleTimer = this.setTimer(() => {
+      entry.idleTimer = null;
+      if (this.views.get(entry.key) !== entry) return;
+      if (this.visibleKey === entry.key) return;
+      this.destroy(entry.key);
+    }, this.idleTimeoutMs);
+  }
+
+  private cancelIdle(entry: LiveView): void {
+    if (entry.idleTimer === null) return;
+    this.clearTimer(entry.idleTimer);
+    entry.idleTimer = null;
+  }
+
   /** Evict least-recently-shown views, never the one currently on screen. */
   private evictBeyondLimit(): void {
-    while (this.views.size > MAX_LIVE_VIEWS) {
+    while (this.views.size > this.maxLiveViews) {
       const candidates = [...this.views.values()]
         .filter((entry) => entry.key !== this.visibleKey)
         .sort((a, b) => a.usedAt - b.usedAt);

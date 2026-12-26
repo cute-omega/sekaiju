@@ -28,12 +28,10 @@ test("global plugin launcher is a centered frameless cross-platform utility wind
     main,
     /if \(launcherState\.creationPromise\) return launcherState\.creationPromise/,
   );
-  assert.match(main, /function prewarmPluginLauncher\(\): void/);
-  assert.ok(
-    main.indexOf("prewarmPluginLauncher();") < main.indexOf("await bootBackends();"),
-    "launcher warm-up should start before backend boot",
-  );
-  assert.doesNotMatch(main, /await ensureWindow\(\);\s+prewarmPluginLauncher\(\)/);
+  // The launcher is a non-first-screen surface: it is created only when the
+  // shortcut/menu first asks for it, never pre-warmed during startup.
+  assert.doesNotMatch(main, /prewarmPluginLauncher/);
+  assert.match(main, /async function showPluginLauncher\(\): Promise<void> \{[\s\S]*await createPluginLauncherWindow\(\)/);
   assert.match(main, /window\.show\(\);\s+\/\/ `show\(\)` already activates and focuses a macOS panel\./);
   assert.match(main, /process\.platform !== "darwin"\) \{[\s\S]*window\.focus\(\);[\s\S]*window\.moveTop\(\);/);
   assert.doesNotMatch(main, /process\.platform === "darwin"\) app\.focus\(\{ steal: true \}\)/);

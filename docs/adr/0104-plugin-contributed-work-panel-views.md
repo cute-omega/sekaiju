@@ -84,9 +84,11 @@ native reservation while visible (ADR 0122).
 
 7. **Views are cached, bounded, and tied to the plugin's lifetime.** A view
    survives tab switches so a plugin keeps its scroll position and in-page
-   state, up to four live views, evicting the least recently shown and never the
-   one on screen. Disable, uninstall, reload, and crash all destroy the
-   plugin's views; the tab may outlive the page, so the renderer re-opens on the
+   state, up to four live views by default (configurable), evicting the least
+   recently shown and never the one on screen. A hidden cached view is
+   destroyed after five minutes without use; the visible view is never
+   reclaimed. Disable, uninstall, reload, and crash all destroy the plugin's
+   views; the tab may outlive the page, so the renderer re-opens on the
    lifecycle event rather than leaving a permanently blank pane.
 
 ## Consequences

@@ -606,7 +606,6 @@ const createdLauncher = createLauncher({
 });
 launcherRuntime = createdLauncher;
 const {
-  prewarmPluginLauncher,
   togglePluginLauncher,
   applyPluginLauncherShortcut,
   applyToggleWindowShortcut,
@@ -1101,7 +1100,6 @@ registerApplicationStartup({
   createTray,
   dispatchApplicationMenuCommand,
   dispatchNativeMenuAction,
-  prewarmPluginLauncher,
   registerIpc,
   bootBackends,
   planUiProbe,
