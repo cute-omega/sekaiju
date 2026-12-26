@@ -32,6 +32,7 @@ disagrees, so a green `check:release-docs` is a precondition, not a substitute.
 | `export-linux-asar.mjs` | `node scripts/export-linux-asar.mjs` | Copy the Linux `linux-unpacked/resources/app.asar` into the versioned release asset used for system-Electron repackaging |
 | `build-desktop-release.mjs` | called by the desktop `dist` / `dist:win` scripts | Build the native runner target without publishing; Windows runs separate NSIS and ZIP passes and stamps their updater distribution metadata |
 | `check-linux-host-glibc.mjs` | `node scripts/check-linux-host-glibc.mjs [bin]` | Fail a Linux host-core binary whose needed glibc is above 2.35 |
+| `measure-footprint.ps1` | `powershell -File scripts/measure-footprint.ps1 [-Close]` | Attach to the already-running packaged app (never launches it), wait for its main window, capture per-process WorkingSet and PrivateMemory at readiness and after five seconds, and leave it running unless `-Close` is passed |
 | `make-icon.py` | `python3 scripts/make-icon.py` | Render the tracked Sekaiju brand SVGs into the app icons, tray template, and renderer brand marks through headless Chromium and Pillow |
 | `publish-screenshots.py` | `python3 scripts/publish-screenshots.py` | Publish documentation screenshots |
 
