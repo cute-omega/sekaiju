@@ -32,3 +32,4 @@
 - [长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)
 - [常驻后台智能体](/zh-CN/spec/03-runtime/25-background-agents)
 - [共享沙盒工作区与共享浏览器](/zh-CN/spec/03-runtime/26-shared-sandbox)
+- [可重放运行时：追加式会话事件日志](/zh-CN/spec/03-runtime/27-session-event-log)

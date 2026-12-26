@@ -30,3 +30,4 @@
 - [Long-term memory](24-long-term-memory.md)
 - [Resident background agents](25-background-agents.md)
 - [Shared sandbox workspace and shared browser](26-shared-sandbox.md)
+- [Replayable runtime: append-only session event log](27-session-event-log.md)

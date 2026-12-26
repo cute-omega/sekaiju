@@ -54,6 +54,7 @@
 - [24-long-term-memory.md](/zh-CN/spec/03-runtime/24-long-term-memory)
 - [25-background-agents.md](/zh-CN/spec/03-runtime/25-background-agents)
 - [26-shared-sandbox.md](/zh-CN/spec/03-runtime/26-shared-sandbox)
+- [27-session-event-log.md](/zh-CN/spec/03-runtime/27-session-event-log)
 - [svg-attachment-input.md](/zh-CN/spec/03-runtime/svg-attachment-input)
 
 ## 4. 用户体验
