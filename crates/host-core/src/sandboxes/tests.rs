@@ -70,7 +70,10 @@ async fn creates_lists_renames_and_binds_a_session() {
     assert!(created.archived_at.is_none());
     let root = sandboxes_dir(&state.lock().await.data_dir).join(&created.id);
     assert!(root.is_dir());
-    assert_eq!(Path::new(&created.root_path), root.as_path());
+    assert_eq!(
+        std::fs::canonicalize(&created.root_path).unwrap(),
+        std::fs::canonicalize(&root).unwrap()
+    );
     let initial = {
         let st = state.lock().await;
         initial_snapshot(&st.db, &created.id).unwrap()

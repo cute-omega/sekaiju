@@ -145,7 +145,10 @@ async fn sandbox_rpc_binds_workspace_root_and_keeps_project_sessions_separate() 
         let st = state.lock().await;
         resolve_tool_workspace(&st, &session_id).unwrap().unwrap()
     };
-    assert_eq!(PathBuf::from(&resolved), PathBuf::from(&root));
+    assert_eq!(
+        std::fs::canonicalize(&resolved).unwrap(),
+        std::fs::canonicalize(&root).unwrap()
+    );
 
     let write = handle_request(
         state.clone(),
