@@ -61,7 +61,7 @@ export class TurnQueue {
     this.held.clear();
     for (const record of records) {
       const queue = this.bySession.get(record.sessionId) ?? [];
-      queue.push(record);
+      queue.push({ ...record, kind: record.kind ?? "prompt" });
       this.bySession.set(record.sessionId, queue);
       this.held.add(record.sessionId);
     }
@@ -115,6 +115,7 @@ export class TurnQueue {
         details: { queueFull: true, maxQueuedTurnsPerSession: this.maxPerSession },
       });
     }
+    record.kind = record.kind ?? "prompt";
     await this.store.push(record);
     // A plain entry always lands after the priority block.
     queue.push(record);
@@ -151,6 +152,23 @@ export class TurnQueue {
     const record = queue.find((candidate) => candidate.id === id);
     if (!record || record.priority !== undefined) return false;
     if (this.store.prioritize) await this.store.prioritize(id);
+    record.priority = nextPriority(queue);
+    this.bySession.set(sessionId, orderQueue(queue));
+    return true;
+  }
+
+  /**
+   * Promote one entry to the end of its session's priority block as a steering
+   * interjection (`kind = "steer"`). `false` when the entry is missing or
+   * already promoted: promotion is one-way like Send now.
+   */
+  async steer(sessionId: string, id: string): Promise<boolean> {
+    const queue = this.bySession.get(sessionId);
+    if (!queue) return false;
+    const record = queue.find((candidate) => candidate.id === id);
+    if (!record || record.priority !== undefined) return false;
+    if (this.store.steer) await this.store.steer(id);
+    record.kind = "steer";
     record.priority = nextPriority(queue);
     this.bySession.set(sessionId, orderQueue(queue));
     return true;

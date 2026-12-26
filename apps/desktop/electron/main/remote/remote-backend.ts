@@ -75,6 +75,8 @@ const HANDLED_CHANNELS: ReadonlySet<string> = new Set([
   IPC.invoke.agentQueuePush,
   IPC.invoke.agentQueueList,
   IPC.invoke.agentQueueRemove,
+  IPC.invoke.agentQueuePrioritize,
+  IPC.invoke.agentQueueSteer,
   IPC.invoke.agentStop,
   IPC.invoke.agentAbort,
   IPC.invoke.agentCompact,
@@ -182,6 +184,7 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
           content: req.content,
           ...(req.sessionMessageId ? { sessionMessageId: req.sessionMessageId } : {}),
           position: turn.queuePosition ?? 0,
+          ...(turn.kind ? { kind: turn.kind } : {}),
           createdAt: new Date().toISOString(),
         } satisfies QueuedTurnSummary;
       }
@@ -194,6 +197,17 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
         await client.request("turn/cancel", { turnId, context: context() });
         return { ok: true };
       }
+      case IPC.invoke.agentQueueSteer: {
+        const request = args[0] as { turnId?: unknown };
+        const turnId = typeof request.turnId === "string" ? request.turnId.trim() : "";
+        if (!turnId || turnId.length > 256) {
+          throw Object.assign(new Error("queued turn id is invalid"), { errorCode: ErrorCodes.INVALID_ARGUMENT });
+        }
+        await client.request("turn/steer", { turnId });
+        return { ok: true };
+      }
+      case IPC.invoke.agentQueuePrioritize:
+        throw capabilityUnavailable("Send now is not available on a remote host");
       case IPC.invoke.agentQueueList: {
         const remoteSessionId = remoteIdFor(args);
         const attach = await client.request<AttachResultLike>("session/attach", {
@@ -208,6 +222,7 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
             // renders with its position and id, and live pushes fill content.
             content: "",
             position: turn.queuePosition ?? index + 1,
+            ...(turn.kind ? { kind: turn.kind } : {}),
             createdAt: turn.startedAt ?? new Date().toISOString(),
           }),
         );
@@ -238,10 +253,11 @@ export function createRemoteBackend(options: RemoteBackendOptions): RemoteBacken
         });
         const status: AgentStatus = {
           sessionId: remoteSessionId,
-          isRunning: session.status === "running",
+          isRunning: session.status === "running" || session.running === true,
           ...(session.activeTurnId ? { currentTurnId: session.activeTurnId } : {}),
           pendingToolConfirmations: session.status === "waiting_permission" ? 1 : 0,
           planningState: session.planningState,
+          ...(session.interjecting ? { interjecting: true } : {}),
         };
         return { status };
       }

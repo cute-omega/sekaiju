@@ -161,6 +161,7 @@ export function registerAgentIpc({
       status: "complete",
       createdAt: new Date().toISOString(),
       steering: true,
+      ...(req.interrupt ? { interjection: true } : {}),
       ...(prepared.length ? { attachments: prepared.map((attachment) => attachment.message) } : {}),
       ...(voiceOrigin ? { voiceOrigin } : {}),
     };
@@ -168,6 +169,7 @@ export function registerAgentIpc({
     // never turn into a normal prompt or alter the next turn's configuration.
     return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
+      ...(req.interrupt ? { interrupt: true } : {}),
       content: appendPromptFallbackPaths(steerContent, prepared),
       ...(mcpExpansion ? { mcpServerIds: mcpExpansion.mcpServerIds, mcpToolNames: mcpExpansion.mcpToolNames } : {}),
       attachments: prepared.filter((attachment) => attachment.inlineData).map((attachment) => ({
@@ -727,6 +729,11 @@ export function registerAgentIpc({
   handle(IPC.invoke.agentQueuePrioritize, async (req: { turnId: string }) => {
     if (!agentHostBridge) throw new Error("agent host unavailable");
     await agentHostBridge.queue.prioritize(req.turnId);
+    return { ok: true };
+  });
+  handle(IPC.invoke.agentQueueSteer, async (req: { turnId: string }) => {
+    if (!agentHostBridge) throw new Error("agent host unavailable");
+    await agentHostBridge.queue.steer(req);
     return { ok: true };
   });
 

@@ -6,6 +6,7 @@ import type {
   RacpPermissionMode,
   RacpPlanningState,
   RacpRole,
+  QueueEntryKind,
 } from "@pi-desktop/shared";
 
 /** Who is calling. The local desktop uses an `owner` principal with `pairedDevice`. */
@@ -41,6 +42,8 @@ export type TurnStartRequest = {
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   effectivePermissionMode: RacpPermissionMode;
+  /** Delivery mode; absent restores as `prompt`. */
+  kind?: QueueEntryKind;
   idempotencyKey?: string;
   principal: Principal;
 };
@@ -54,6 +57,8 @@ export type TurnSteerRequest = {
   /** The runtime id of the running turn that must receive the input. */
   turnId: string;
   content: string;
+  /** Interrupt the remaining turn steps after the current tool call finishes. */
+  interrupt?: boolean;
   sessionMessageId?: string;
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
@@ -87,6 +92,8 @@ export type QueuedTurnRecord = {
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   effectivePermissionMode: RacpPermissionMode;
+  /** Delivery mode; absent restores as `prompt`. */
+  kind?: QueueEntryKind;
   idempotencyKey?: string;
   /** Stable hash of the input, so a reused key with different input is a conflict. */
   inputHash: string;
@@ -107,6 +114,8 @@ export interface QueueStore {
   remove(id: string): Promise<boolean>;
   /** Promote one entry to the end of its session's priority block ("send now"). */
   prioritize?(id: string): Promise<void>;
+  /** Promote one entry as a steering interjection (`kind = "steer"`). */
+  steer?(id: string): Promise<void>;
   /** Swap one entry with its adjacent non-prioritized neighbour; `false` when
    * nothing moved. */
   reorder?(id: string, direction: QueueReorderDirection): Promise<boolean>;

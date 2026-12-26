@@ -67,6 +67,7 @@ export class MemoryLink {
 
 export class FakeRuntime implements RuntimePort {
   prompts: TurnStartRequest[] = [];
+  steers: Array<import("@pi-desktop/agent-host").TurnSteerRequest> = [];
   stops: string[] = [];
   aborts: Array<{ sessionId: string; turnId?: string }> = [];
   inputs: AskToolResolution[] = [];
@@ -75,6 +76,10 @@ export class FakeRuntime implements RuntimePort {
     this.prompts.push(request);
     this.counter += 1;
     return { turnId: `rt_${this.counter}` };
+  }
+  async steer(request: import("@pi-desktop/agent-host").TurnSteerRequest): Promise<{ accepted: boolean }> {
+    this.steers.push(request);
+    return { accepted: true };
   }
   async stop(sessionId: string): Promise<{ requested: boolean }> {
     this.stops.push(sessionId);

@@ -546,6 +546,61 @@ describe("AgentHost turns", () => {
     expect(runtime.steers).toHaveLength(1);
   });
 
+  it("promotes queued input as a steering interjection and projects interjecting state", async () => {
+    const { host, runtime } = build();
+    const first = await host.startTurn(owner, {
+      sessionId: "s1",
+      input: { text: "original task" },
+      context: { requestId: "initial" },
+    });
+    const queued = await host.startTurn(owner, {
+      sessionId: "s1",
+      admission: "queue",
+      input: { text: "stop and change direction" },
+      context: { requestId: "queued" },
+    });
+    expect((await host.snapshot("s1")).session).toMatchObject({
+      running: true,
+      queuedCount: 1,
+      interjecting: false,
+    });
+    expect(host.queueEntries("s1")[0]?.kind).toBe("prompt");
+
+    await host.steerQueuedTurn(owner, queued.turn.id);
+
+    expect(runtime.steers).toEqual([
+      expect.objectContaining({
+        sessionId: "s1",
+        turnId: "rt_1",
+        content: "stop and change direction",
+        interrupt: true,
+      }),
+    ]);
+    expect(runtime.stops).toEqual([]);
+    expect(runtime.aborts).toEqual([]);
+    expect(host.getTurn(first.turn.id).status).toBe("running");
+    expect(host.getTurn(queued.turn.id).status).toBe("canceled");
+    expect((await host.snapshot("s1")).session).toMatchObject({
+      running: true,
+      queuedTurnIds: [],
+      queuedCount: 0,
+      interjecting: true,
+    });
+    expect(await host.workSnapshot("s1")).toMatchObject({
+      queueCount: 0,
+      running: true,
+      interjecting: true,
+    });
+    await expect(host.steerQueuedTurn(owner, queued.turn.id)).rejects.toMatchObject({ code: "CONFLICT" });
+
+    host.endTurn("s1", "rt_1", "completed");
+    expect((await host.snapshot("s1")).session).toMatchObject({
+      running: false,
+      queuedCount: 0,
+      interjecting: false,
+    });
+  });
+
   it("folds the rest of the promoted block into the started turn, in click order", async () => {
     const { host, runtime } = build();
     runtime.refuseSteers = true;

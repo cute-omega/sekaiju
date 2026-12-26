@@ -399,6 +399,7 @@ export class RuntimeService implements RuntimePort {
         status: "complete",
         createdAt: new Date(this.now()).toISOString(),
         steering: true,
+        ...(request.interrupt ? { interjection: true } : {}),
       };
       const result = await sidecar.call<{ accepted?: boolean }>("agent.steer", {
         sessionId,
@@ -406,6 +407,7 @@ export class RuntimeService implements RuntimePort {
         message,
         content: request.content,
         attachments: [],
+        ...(request.interrupt ? { interrupt: true } : {}),
       });
       return { accepted: result?.accepted !== false };
     } catch (error) {

@@ -49,6 +49,10 @@ export const RACP_SESSION_MODES = ["agent", "plan", "goal"] as const;
 export type RacpSessionMode = (typeof RACP_SESSION_MODES)[number];
 export const RacpSessionModeSchema = Type.Union([Type.Literal("agent"), Type.Literal("plan"), Type.Literal("goal")]);
 
+export const RACP_QUEUE_KINDS = ["prompt", "steer"] as const;
+export type RacpQueueKind = (typeof RACP_QUEUE_KINDS)[number];
+export const RacpQueueKindSchema = Type.Union([Type.Literal("prompt"), Type.Literal("steer")]);
+
 export const RACP_SESSION_STATUSES = [
   "idle",
   "running",
@@ -145,7 +149,10 @@ export const RacpSessionSchema = Type.Object({
   planningState: RacpPlanningStateSchema,
   permissionMode: RacpPermissionModeSchema,
   activeTurnId: Type.Optional(Type.String()),
+  running: Type.Boolean(),
   queuedTurnIds: Type.Array(Type.String()),
+  queuedCount: Type.Integer({ minimum: 0 }),
+  interjecting: Type.Boolean(),
   revision: Type.Integer({ minimum: 0 }),
   createdAt: Type.String(),
   updatedAt: Type.String(),
@@ -167,6 +174,8 @@ export const RacpTurnSchema = Type.Object({
   status: RacpTurnStatusSchema,
   admission: RacpTurnAdmissionSchema,
   queuePosition: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Delivery mode of a queued turn; absent for turns not in the queue. */
+  kind: Type.Optional(RacpQueueKindSchema),
   effectivePermissionMode: RacpPermissionModeSchema,
   idempotencyKey: Type.Optional(Type.String()),
   startedAt: Type.Optional(Type.String()),
@@ -572,6 +581,7 @@ export const RACP_OPERATIONS = {
   "turn/interrupt": { role: "controller", profile: "v1", mutation: true },
   "turn/cancel": { role: "controller", profile: "v1", mutation: true },
   "turn/prioritize": { role: "controller", profile: "v1", mutation: true },
+  "turn/steer": { role: "controller", profile: "v1", mutation: true },
   "approval/respond": { role: "approver", profile: "v1", mutation: true },
   "input/respond": { role: "controller", profile: "v1", mutation: true },
   "attachment/create": { role: "controller", profile: "v1", mutation: true },
@@ -664,6 +674,7 @@ export const RACP_HTTP_ROUTES: Partial<Record<RacpOperation, { method: "GET" | "
   "turn/interrupt": { method: "POST", path: "/v1/turns/{turnId}:interrupt" },
   "turn/cancel": { method: "POST", path: "/v1/turns/{turnId}:cancel" },
   "turn/prioritize": { method: "POST", path: "/v1/turns/{turnId}:prioritize" },
+  "turn/steer": { method: "POST", path: "/v1/turns/{turnId}:steer" },
   "events/subscribe": { method: "GET", path: "/v1/sessions/{sessionId}/events" },
   "approval/respond": { method: "POST", path: "/v1/approvals/{approvalId}:respond" },
   "input/respond": { method: "POST", path: "/v1/inputs/{inputId}:respond" },

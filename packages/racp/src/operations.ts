@@ -291,6 +291,9 @@ export function createOperations(): Map<RacpOperation, OperationHandler> {
   handlers.set("turn/prioritize", async (context, params) => ({
     turn: await context.agentHost.prioritizeTurn(context.principal, check(TurnIdParams, params).turnId),
   }));
+  handlers.set("turn/steer", async (context, params) => ({
+    turn: await context.agentHost.steerQueuedTurn(context.principal, check(TurnIdParams, params).turnId),
+  }));
 
   handlers.set("approval/respond", async (context, params) =>
     context.agentHost.respondApproval(context.principal, check(RacpApprovalResponseSchema, params)),

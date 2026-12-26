@@ -19,6 +19,7 @@ import type {
   AgentQueueChangedEvent,
   AgentQueuePushRequest,
   AskToolResolution,
+  AgentQueueSteerRequest,
   PendingInteractiveRequests,
   QueuedTurnSummary,
   RacpApprovalResult,
@@ -184,6 +185,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
               : {}),
             ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
             ...(request.attachments ? { attachments: request.attachments } : {}),
+            ...(request.interrupt ? { interrupt: true } : {}),
           },
         ])) as { accepted?: boolean } | undefined;
         return { accepted: result?.accepted !== false };
@@ -280,6 +282,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         agentHost.startTurn(DESKTOP_PRINCIPAL, {
           sessionId: request.sessionId,
           admission: "queue",
+          ...(request.kind ? { kind: request.kind } : {}),
             ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}),
           input: {
             text: request.content,
@@ -303,6 +306,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
             ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
             ...(request.attachments ? { attachments: request.attachments } : {}),
             position: 0,
+            ...(request.kind ? { kind: request.kind } : {}),
             createdAt: new Date().toISOString(),
           };
     },
@@ -325,6 +329,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     },
     async prioritize(turnId: string): Promise<void> {
       await forIpc(() => agentHost.prioritizeTurn(DESKTOP_PRINCIPAL, turnId));
+    },
+    async steer(request: AgentQueueSteerRequest): Promise<void> {
+      await forIpc(() => agentHost.steerQueuedTurn(DESKTOP_PRINCIPAL, request.turnId));
     },
     async reorder(
       turnId: string,
@@ -570,6 +577,7 @@ function toQueueSummary(entry: QueueEntryView): QueuedTurnSummary {
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),
     ...(entry.attachments ? { attachments: entry.attachments } : {}),
     position: entry.turn.queuePosition ?? 0,
+    ...(entry.kind ? { kind: entry.kind } : {}),
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
     createdAt: entry.turn.startedAt ?? new Date().toISOString(),
   };

@@ -108,6 +108,8 @@ export type UiMessage = {
   attachments?: MessageAttachment[];
   /** Accepted input to an existing turn; Stop must preserve it after reload. */
   steering?: boolean;
+  /** True when this steering row interrupted the running turn as an interjection. */
+  interjection?: boolean;
   /** Model reasoning kept separate from the answer text. */
   thinking?: string;
   createdAt: string;
@@ -142,7 +144,7 @@ export type UiMessage = {
   skillMentions?: Array<{ start: number; end: number; id: string }>;
   toolName?: string;
   toolCallId?: string;
-  toolStatus?: "running" | "success" | "error" | "denied";
+  toolStatus?: "running" | "success" | "error" | "denied" | "interrupted";
   toolArgs?: unknown;
   toolResult?: unknown;
   /** Renderer projection; never written back into canonical model evidence. */

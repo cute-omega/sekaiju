@@ -149,6 +149,45 @@ describe("RACP-WS turns, events, and approvals", () => {
     await expect(client.request("turn/cancel", { turnId: started.turn.id })).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
+  it("promotes a queued turn to a steering interjection and exposes it on the session", async () => {
+    const h = await harness();
+    const { client } = await h.connect(OWNER_TOKEN);
+    const started = await client.request<{ turn: RacpTurn }>("turn/start", {
+      sessionId: "s1",
+      input: { text: "long task" },
+      context: context("r1"),
+    });
+    const queued = await client.request<{ turn: RacpTurn }>("turn/start", {
+      sessionId: "s1",
+      admission: "queue",
+      input: { text: "correct course" },
+      context: context("r2"),
+    });
+    expect(queued.turn).toMatchObject({ status: "queued", kind: "prompt", queuePosition: 1 });
+    const before = await client.request<{ session: { running: boolean; queuedCount: number; interjecting: boolean } }>(
+      "session/get",
+      { sessionId: "s1" },
+    );
+    expect(before.session).toMatchObject({ running: true, queuedCount: 1, interjecting: false });
+
+    await client.request("turn/steer", { turnId: queued.turn.id });
+
+    expect(h.runtime.steers).toEqual([
+      expect.objectContaining({ sessionId: "s1", content: "correct course", interrupt: true }),
+    ]);
+    const after = await client.request<{ session: { running: boolean; queuedCount: number; interjecting: boolean } }>(
+      "session/get",
+      { sessionId: "s1" },
+    );
+    expect(after.session).toMatchObject({ running: true, queuedCount: 0, interjecting: true });
+    h.host.endTurn("s1", started.turn.id, "completed");
+    const settled = await client.request<{ session: { running: boolean; interjecting: boolean } }>(
+      "session/get",
+      { sessionId: "s1" },
+    );
+    expect(settled.session).toMatchObject({ running: false, interjecting: false });
+  });
+
   it("delivers approval requests to a viewer and lets the owner resolve them once", async () => {
     const h = await harness();
     const ownerSide = await h.connect(OWNER_TOKEN);

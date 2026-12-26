@@ -173,6 +173,8 @@ export type AgentStatus = {
   planningState?: PlanningState;
   pendingPlanId?: string;
   activity?: AgentActivity;
+  /** A user interjection is interrupting the current turn at its tool boundary. */
+  interjecting?: boolean;
 };
 
 /** Bounded provider diagnostics shown while the runtime waits before retrying. */

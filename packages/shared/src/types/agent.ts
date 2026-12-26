@@ -80,6 +80,8 @@ export type AgentSteerRequest = Pick<
   "sessionId" | "content" | "attachments" | "messageId" | "voiceOrigin"
 > & {
   expectedTurnId: string;
+  /** Interruption mode: finish the current tool call, then interrupt the rest. */
+  interrupt?: boolean;
 };
 
 export type AgentPromptResponse = {
@@ -113,6 +115,9 @@ export type AgentStopResponse = {
   requested: boolean;
 };
 
+/** How a queued entry is delivered when it reaches the head of its session. */
+export type QueueEntryKind = "prompt" | "steer";
+
 /** One entry of the Host-owned turn queue as the renderer mirrors it (D386). */
 export type QueuedTurnSummary = {
   id: string;
@@ -123,6 +128,8 @@ export type QueuedTurnSummary = {
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   position: number;
+  /** Delivery mode; absent means `prompt`. */
+  kind?: QueueEntryKind;
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
   createdAt: string;
@@ -136,11 +143,16 @@ export type AgentQueuePushRequest = {
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   idempotencyKey?: string;
+  kind?: QueueEntryKind;
 };
 
 export type AgentQueueChangedEvent = {
   sessionId: string;
   entries: QueuedTurnSummary[];
+};
+
+export type AgentQueueSteerRequest = {
+  turnId: string;
 };
 
 export type AgentCompactRequest = {
@@ -294,6 +306,7 @@ export type AgentEvent =
       toolCallId: string;
       result: unknown;
       isError?: boolean;
+      interrupted?: boolean;
       toolUsage?: ToolTokenUsage;
     }
   | ({ type: "planning_state" } & Omit<PlanningStateEvent, "sessionId">)

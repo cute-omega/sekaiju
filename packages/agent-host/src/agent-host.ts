@@ -25,6 +25,7 @@ import type {
   RacpSessionStatus,
   RacpTurn,
   RacpTurnAdmission,
+  QueueEntryKind,
   UiMessage,
   VoiceOrigin,
 } from "@pi-desktop/shared";
@@ -82,6 +83,7 @@ export type AgentHostOptions = {
 export type QueueEntryView = {
   turn: RacpTurn;
   content: string;
+  kind: QueueEntryKind;
   sessionMessageId?: string;
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
@@ -93,6 +95,8 @@ export type QueueEntryView = {
 export type StartTurnParams = {
   sessionId: string;
   idempotencyKey?: string;
+  /** Delivery mode; queue pushes normally use `prompt`. */
+  kind?: QueueEntryKind;
   /** Main-private identity captured when authorizing a Live work scope. */
   expectedWorkspaceIdentity?: string | null;
   admission?: RacpTurnAdmission;
@@ -115,7 +119,10 @@ export type AgentWorkSnapshot = {
   state: "idle" | "running" | "waiting-permission" | "waiting-input" | "finalizing";
   activeTurnId?: string;
   activeTurnStatus?: RacpTurn["status"];
-  queue: Array<{ queueEntryId: string; position: number }>;
+  queue: Array<{ queueEntryId: string; position: number; kind?: QueueEntryKind }>;
+  queueCount: number;
+  running: boolean;
+  interjecting: boolean;
   revision: number;
 };
 
@@ -151,6 +158,8 @@ type SessionState = {
   planningState: RacpPlanningState;
   permissionMode: RacpPermissionMode;
   activeTurnId?: string;
+  /** A steering interjection is interrupting the active turn. */
+  interjecting: boolean;
   turns: Map<string, TurnRecord>;
   activeItems: Map<string, RacpItemSummary>;
   pendingInputs: Map<string, { request: RacpInputRequest; original: AskToolRequest }>;
@@ -532,6 +541,7 @@ export class AgentHost {
         ...(params.input.voiceOrigin ? { voiceOrigin: params.input.voiceOrigin } : {}),
         ...(params.input.attachments ? { attachments: params.input.attachments } : {}),
         effectivePermissionMode,
+        kind: params.kind ?? "prompt",
         ...(idempotencyKey ? { idempotencyKey } : {}),
         inputHash,
         createdAt: this.clock.now(),
@@ -637,7 +647,11 @@ export class AgentHost {
     const state = this.state(summary.id);
     state.permissionMode = summary.permissionMode;
     const active = state.activeTurnId ? state.turns.get(state.activeTurnId) : undefined;
-    const queue = this.queue.list(state.id).map((record, index) => ({ queueEntryId: record.id, position: index + 1 }));
+    const queue = this.queue.list(state.id).map((record, index) => ({
+      queueEntryId: record.id,
+      position: index + 1,
+      kind: record.kind ?? "prompt",
+    }));
     const pendingApprovals = this.approvals.list(sessionId).length > 0;
     const pendingInputs = state.pendingInputs.size > 0;
     const activeStatus = active?.status;
@@ -654,6 +668,9 @@ export class AgentHost {
       state: workState,
       ...(active ? { activeTurnId: active.id, activeTurnStatus: active.status } : {}),
       queue,
+      queueCount: queue.length,
+      running: this.hasActiveTurn(state),
+      interjecting: state.interjecting,
       revision: state.revision,
     };
   }
@@ -718,6 +735,25 @@ export class AgentHost {
     });
     // Runtime delivery stays outside admission so slow steering cannot block
     // cancellation or admission of other inputs.
+    if (runtimeTurnId) await this.deliverPromotedBlock(state, runtimeTurnId, principal);
+    return this.toRacpTurn(state, this.ensureTurn(state, turnId));
+  }
+
+  /** Promote queued input as a steering interjection into the active turn. */
+  async steerQueuedTurn(principal: Principal, turnId: string): Promise<RacpTurn> {
+    this.requireRole(principal, "turn/steer");
+    const state = this.stateForTurn(turnId);
+    const runtimeTurnId = await this.withAdmission(state.id, async () => {
+      const turn = state.turns.get(turnId)!;
+      if (turn.deliveryPending || turn.deliveredIntoTurnId || turn.status !== "queued") {
+        throw racpError("CONFLICT", "only a queued turn can be promoted to a steering interjection");
+      }
+      if (!(await this.queue.steer(state.id, turn.id))) {
+        throw racpError("CONFLICT", "the turn is already prioritized");
+      }
+      this.afterQueueMove(state, turn.id);
+      return this.activeRuntimeTurnId(state);
+    });
     if (runtimeTurnId) await this.deliverPromotedBlock(state, runtimeTurnId, principal);
     return this.toRacpTurn(state, this.ensureTurn(state, turnId));
   }
@@ -870,6 +906,7 @@ export class AgentHost {
     return this.queue.list(sessionId).map((record) => ({
       turn: this.toRacpTurn(state, this.ensureTurn(state, record.id)),
       content: record.content,
+      kind: record.kind ?? "prompt",
       ...(record.sessionMessageId ? { sessionMessageId: record.sessionMessageId } : {}),
       ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
       ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
@@ -943,6 +980,7 @@ export class AgentHost {
     }
     if (turn === undefined || state.activeTurnId === turn.id) {
       state.activeTurnId = undefined;
+      state.interjecting = false;
     }
     state.activeItems.clear();
     state.status = "idle";
@@ -1084,6 +1122,7 @@ export class AgentHost {
           sessionId: state.id,
           turnId: runtimeTurnId,
           content: head.content,
+          ...(head.kind === "steer" ? { interrupt: true } : {}),
           ...(head.sessionMessageId ? { sessionMessageId: head.sessionMessageId } : {}),
           ...(head.userMessageId ? { userMessageId: head.userMessageId } : {}),
           ...(head.voiceOrigin ? { voiceOrigin: head.voiceOrigin } : {}),
@@ -1098,6 +1137,10 @@ export class AgentHost {
         const turn = this.ensureTurn(state, head.id);
         turn.deliveryPending = false;
         if (!accepted) return true;
+        if (head.kind === "steer" && !state.interjecting) {
+          state.interjecting = true;
+          this.emitSessionChanged(state);
+        }
         // Record acceptance before persistence: failed cleanup is never cancellation.
         this.markDeliveredIntoAnotherTurn(state, head.id, runtimeTurnId);
         return this.removeDeliveredInput(state, head.id);
@@ -1240,7 +1283,7 @@ export class AgentHost {
   }
 
   private emitSessionChanged(state: SessionState): void {
-    this.emit(state, "session.changed", { sessionId: state.id, status: state.status, planningState: state.planningState }, {});
+    this.emit(state, "session.changed", this.sessionChangedPayload(state), {});
     this.emitHostSessionChanged(state);
   }
 
@@ -1250,8 +1293,19 @@ export class AgentHost {
       sessionId: state.id,
       revision: state.revision,
       kind: "session.changed",
-      payload: { sessionId: state.id, status: state.status, planningState: state.planningState },
+      payload: this.sessionChangedPayload(state),
     });
+  }
+
+  private sessionChangedPayload(state: SessionState): Record<string, unknown> {
+    return {
+      sessionId: state.id,
+      status: state.status,
+      planningState: state.planningState,
+      queuedCount: this.queue.size(state.id),
+      running: this.hasActiveTurn(state),
+      interjecting: state.interjecting,
+    };
   }
 
   private boundPayload(payload: unknown): unknown {
@@ -1352,7 +1406,10 @@ export class AgentHost {
       planningState: state.planningState,
       permissionMode: summary.permissionMode,
       ...(state.activeTurnId ? { activeTurnId: state.activeTurnId } : {}),
+      running: this.hasActiveTurn(state),
       queuedTurnIds: this.queue.list(summary.id).map((record) => record.id),
+      queuedCount: this.queue.size(summary.id),
+      interjecting: state.interjecting,
       revision: state.revision,
       createdAt: summary.createdAt,
       updatedAt: summary.updatedAt,
@@ -1361,12 +1418,16 @@ export class AgentHost {
 
   private toRacpTurn(state: SessionState, turn: TurnRecord): RacpTurn {
     const position = turn.status === "queued" ? this.queue.position(state.id, turn.id) : undefined;
+    const queued = position !== undefined
+      ? this.queue.find(turn.id)
+      : undefined;
     return {
       id: turn.id,
       sessionId: turn.sessionId,
       status: turn.status,
       admission: turn.admission,
       ...(position ? { queuePosition: position } : {}),
+      ...(queued ? { kind: queued.kind ?? "prompt" } : {}),
       effectivePermissionMode: turn.effectivePermissionMode,
       ...(turn.idempotencyKey ? { idempotencyKey: turn.idempotencyKey } : {}),
       ...(turn.startedAt ? { startedAt: turn.startedAt } : {}),
@@ -1472,6 +1533,7 @@ export class AgentHost {
         status: "idle",
         planningState: "inactive",
         permissionMode: "ask",
+        interjecting: false,
         turns: new Map(),
         activeItems: new Map(),
         pendingInputs: new Map(),

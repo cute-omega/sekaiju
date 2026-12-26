@@ -31,7 +31,10 @@
       "status",
       "planningState",
       "permissionMode",
+      "running",
       "queuedTurnIds",
+      "queuedCount",
+      "interjecting",
       "revision",
       "createdAt",
       "updatedAt"
@@ -125,11 +128,21 @@
       "activeTurnId": {
         "type": "string"
       },
+      "running": {
+        "type": "boolean"
+      },
       "queuedTurnIds": {
         "type": "array",
         "items": {
           "type": "string"
         }
+      },
+      "queuedCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "interjecting": {
+        "type": "boolean"
       },
       "revision": {
         "type": "integer",
@@ -212,6 +225,18 @@
       "queuePosition": {
         "type": "integer",
         "minimum": 1
+      },
+      "kind": {
+        "anyOf": [
+          {
+            "type": "string",
+            "const": "prompt"
+          },
+          {
+            "type": "string",
+            "const": "steer"
+          }
+        ]
       },
       "effectivePermissionMode": {
         "anyOf": [
@@ -529,7 +554,10 @@
           "status",
           "planningState",
           "permissionMode",
+          "running",
           "queuedTurnIds",
+          "queuedCount",
+          "interjecting",
           "revision",
           "createdAt",
           "updatedAt"
@@ -623,11 +651,21 @@
           "activeTurnId": {
             "type": "string"
           },
+          "running": {
+            "type": "boolean"
+          },
           "queuedTurnIds": {
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "queuedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "interjecting": {
+            "type": "boolean"
           },
           "revision": {
             "type": "integer",
@@ -710,6 +748,18 @@
           "queuePosition": {
             "type": "integer",
             "minimum": 1
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "prompt"
+              },
+              {
+                "type": "string",
+                "const": "steer"
+              }
+            ]
           },
           "effectivePermissionMode": {
             "anyOf": [
@@ -834,6 +884,18 @@
             "queuePosition": {
               "type": "integer",
               "minimum": 1
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "prompt"
+                },
+                {
+                  "type": "string",
+                  "const": "steer"
+                }
+              ]
             },
             "effectivePermissionMode": {
               "anyOf": [

@@ -120,6 +120,7 @@ export type HostQueueEntry = {
   attachments?: unknown;
   permissionMode: string;
   position: number;
+  kind?: string;
   priority?: number;
   createdAt: string;
 };
@@ -137,6 +138,7 @@ export function fromHostQueueEntry(entry: HostQueueEntry): QueuedTurnRecord {
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),
     ...(Array.isArray(entry.attachments) ? { attachments: entry.attachments as QueuedTurnRecord["attachments"] } : {}),
     effectivePermissionMode: permissionMode,
+    kind: entry.kind === "steer" ? "steer" : "prompt",
     ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
     inputHash: entry.inputHash,
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
@@ -166,6 +168,7 @@ export function createHostQueueStore(getHost: () => HostRpc | null): QueueStore 
         ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
         ...(record.attachments ? { attachments: record.attachments } : {}),
         permissionMode: record.effectivePermissionMode,
+        kind: record.kind ?? "prompt",
       });
     },
     async remove(id) {
@@ -174,6 +177,9 @@ export function createHostQueueStore(getHost: () => HostRpc | null): QueueStore 
     },
     async prioritize(id) {
       await requireHostRpc(getHost).call("session.queuePrioritize", { id });
+    },
+    async steer(id) {
+      await requireHostRpc(getHost).call("session.queueSteer", { id });
     },
     async reorder(id, direction) {
       const result = await requireHostRpc(getHost).call<{ moved?: boolean }>("session.queueReorder", {
