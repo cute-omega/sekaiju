@@ -476,3 +476,12 @@ The feature runs only on Windows; other platforms return `NOT_SUPPORTED`
   ordinary-integrity processes cannot drive elevated windows by design.
 - **Logging:** helper stderr and application logs never include typed text,
   clipboard data, or screenshot contents.
+- **Live screen view and overlay data:** live screen frames are sensitive
+  screen content. They are streamed only to the authenticated web-access
+  connection that called `live.subscribe`, only when both
+  `computerUse.enabled` and `computerUse.liveView` are explicitly enabled
+  (`liveView` defaults to `false`), are never broadcast to other clients or
+  logged, and stop when the subscription closes or computer use is disabled or
+  emergency-stopped. The transparent annotation overlay is click-through,
+  non-focusable, always on top, skipped from the taskbar and Alt-Tab, and
+  cleared and hidden on emergency stop or shutdown.

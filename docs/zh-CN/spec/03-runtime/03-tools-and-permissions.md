@@ -657,3 +657,21 @@ Windows PowerShell 助手（`resources/cua/win-cua.ps1`）。锁屏时返回 `SC
 非 Windows 平台返回 `NOT_SUPPORTED`，但 `list_windows` 可以返回空列表。急停会立即取消
 进行中和排队的动作，在设置中关闭计算机使用直到用户重新开启，并向受影响会话的
 transcript 写入系统提示 `计算机使用已被急停`。
+
+- **实时画面（阶段 9b）：** `settings.computerUse.liveView` 默认为 `false`；
+  只有 `computerUse.enabled` 与 `computerUse.liveView` 同时开启时，
+  `live.subscribe` / `live.unsubscribe` 才可用，否则返回 `CAPABILITY_UNAVAILABLE`。
+  已认证的网页访问客户端请求 `{ display?, fps?, quality?, maxWidth? }`，参数会钳制到
+  1–5 fps（默认 2）、JPEG 质量 30–80（默认 50）、宽度不超过 1,280（默认 960）。
+  主机返回 `streamId`，并且只向发起订阅的连接/客户端推送
+  `{ type: "live.frame", streamId, seq, mime: "image/jpeg", width, height,
+  data, ts, dropped, originX, originY, sourceWidth?, sourceHeight? }` 事件帧。
+  base64 单帧超过 200 KiB 时会自动降质或降尺寸重编，仍超限则丢弃并计数；慢客户端
+  不排队，只保留最新帧。没有订阅者时不采集屏幕；`live.unsubscribe` 立即停止采集，
+  关闭网页实时面板时会发送该请求。
+- **动作标注层（阶段 9b）：** `settings.computerUse.overlay` 默认为 `true`。每次
+  `click`、`move`、`drag`、`scroll` 动作前，Electron 主进程通过 IPC 发送
+  `{ x, y, kind, label?, ttlMs }`（TTL 默认 800 毫秒）到覆盖虚拟桌面的透明、置顶、
+  不可聚焦、点击穿透 BrowserWindow；覆盖层将虚拟桌面坐标换算为窗口局部坐标并绘制
+  光标圈、涟漪、短标签和方向箭头。新动作覆盖旧动作；急停、禁用计算机使用、关闭
+  标注层或退出时清屏并隐藏。覆盖层不会抢焦点，也不进入任务栏或 Alt-Tab。

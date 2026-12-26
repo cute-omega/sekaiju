@@ -775,3 +775,27 @@ workstation returns `SCREEN_LOCKED`; non-Windows platforms return
 emergency stop cancels active and queued actions, disables computer use in
 settings until re-enabled, and appends the system notice
 `计算机使用已被急停` to affected session transcripts.
+
+- **Live screen view (Stage 9b):** `settings.computerUse.liveView` defaults to
+  `false`, and `live.subscribe` / `live.unsubscribe` are rejected with
+  `CAPABILITY_UNAVAILABLE` unless both `computerUse.enabled` and
+  `computerUse.liveView` are true. Authenticated web-access clients request
+  `{ display?, fps?, quality?, maxWidth? }` clamped to 1–5 fps (default 2),
+  JPEG quality 30–80 (default 50), and width at most 1,280 (default 960).
+  The host returns a `streamId` and pushes
+  `{ type: "live.frame", streamId, seq, mime: "image/jpeg", width, height,
+  data, ts, dropped, originX, originY, sourceWidth?, sourceHeight? }` event
+  frames only to the connection/client that subscribed. A base64 frame over
+  200 KiB is re-encoded at lower quality or width and dropped with a count if
+  it still does not fit; slow clients drop stale frames and keep the latest.
+  No subscription means no screen capture. `live.unsubscribe` stops capture
+  immediately, and closing the web live panel sends it.
+- **Action overlay (Stage 9b):** `settings.computerUse.overlay` defaults to
+  `true`. Before each `click`, `move`, `drag`, or `scroll` action, Electron main
+  sends `{ x, y, kind, label?, ttlMs }` (TTL default 800 ms) over IPC to a
+  transparent, always-on-top, non-focusable, click-through BrowserWindow
+  spanning the virtual desktop. The overlay draws a cursor ring, ripple, short
+  label, and direction arrow after converting virtual-desktop coordinates to
+  overlay-local points. New actions replace older annotations; emergency stop,
+  disabling computer use, turning the overlay off, or shutdown clears and hides
+  it. The overlay never takes focus and stays out of the taskbar and Alt-Tab.

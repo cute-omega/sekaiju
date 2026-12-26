@@ -136,7 +136,11 @@ relay), `client_joined` and `client_left` (relay to host), `grant` (host to a
 joined client carrying the LAN access token and configured STUN list),
 `host_disconnected` and `revoked` (relay to clients). Browser request/response
 ids auto-increment; the relay adds an internal `clientId` while forwarding to
-the host and strips it on responses.
+the host and strips it on responses. Host-to-client `live.frame` and
+`live.annotate` events must name an active paired `clientId`; the room core
+forwards them only to that client and strips the id. Live frames are sensitive
+screen content, so they are delivered only to the connection that subscribed
+on the host side.
 
 ### P2P signaling (Stage 8c)
 
