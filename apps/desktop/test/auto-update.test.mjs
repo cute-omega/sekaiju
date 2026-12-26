@@ -304,12 +304,12 @@ test("packaging publishes an electron-updater feed for GitHub Releases", async (
     "Linux release targets",
   );
   // Scoped package name is not a valid deb/rpm package or file name.
-  assert.equal(pkg.build.deb.packageName, "pi-desktop");
-  assert.equal(pkg.build.rpm.packageName, "pi-desktop");
+  assert.equal(pkg.build.deb.packageName, "sekaiju");
+  assert.equal(pkg.build.rpm.packageName, "sekaiju");
   assert.ok(!pkg.build.deb.artifactName.includes("${name}"), "deb artifactName");
   assert.equal(
     pkg.build.rpm.artifactName,
-    "pi-desktop-${version}-${arch}.${ext}",
+    "sekaiju-${version}-${arch}.${ext}",
     "rpm artifactName",
   );
   assert.deepEqual(

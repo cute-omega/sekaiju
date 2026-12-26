@@ -211,8 +211,8 @@ test("the Linux package config lets the workflow choose the architecture", () =>
     /-linux-\$\{arch\}\.\$\{ext\}$/,
     "the AppImage name carries its architecture",
   );
-  assert.equal(build.deb.artifactName, "pi-desktop_${version}_${arch}.${ext}");
-  assert.equal(build.rpm.artifactName, "pi-desktop-${version}-${arch}.${ext}");
+  assert.equal(build.deb.artifactName, "sekaiju_${version}_${arch}.${ext}");
+  assert.equal(build.rpm.artifactName, "sekaiju-${version}-${arch}.${ext}");
 });
 
 test("release matrix packages both native macOS architectures", () => {
