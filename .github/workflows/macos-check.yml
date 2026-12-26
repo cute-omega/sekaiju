@@ -1,0 +1,44 @@
+name: macOS check
+
+# One-off / manual pre-release verification on a macOS runner: the regular CI
+# covers ubuntu-latest and windows-latest only, and the release matrix builds
+# macOS installers without running tests. Run this before tagging a release.
+on:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS JS + Rust host-core tests
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages
+        run: pnpm build:js
+
+      - name: Typecheck Desktop
+        run: pnpm --filter @pi-desktop/desktop typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm -r --if-present test
+
+      - name: Rust host-core tests
+        run: cargo test -p host-core --locked
