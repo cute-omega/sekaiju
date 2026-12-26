@@ -2,6 +2,21 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.21.0",
+    date: "2026-12-27",
+    highlights: [
+      "The app is now 归元千树 (Sekaiju), with new icons, identity, and install metadata; existing settings and data carry over.",
+      "Long-term memory: the agent stores durable memories with the new Memory tool, and Settings gets a card to review and edit them.",
+      "Background agents: long-running work reports back through a delivery queue and shows up in the conversation with a source badge.",
+      "Shared sandboxes: a sandboxed session gets its own workspace root plus a shared browser that the agent drives with per-action approvals.",
+      "New built-in resource plugins and the Sekaiju Extensions v1 contract for plugin authors.",
+      "The Windows build is about 61 MB smaller: the unpacked app drops duplicate runtime bundles and unused voice binaries.",
+      "Launcher windows and plugin views are created on demand and idle plugin views are reclaimed; only one startup WebContents is prepared.",
+      "A new documentation site, with Chinese as the root language.",
+      "Nine locales cover the new sandbox, memory, and background-agent interfaces.",
+    ],
+  },
+  {
     version: "0.20.1",
     date: "2026-10-13",
     highlights: [

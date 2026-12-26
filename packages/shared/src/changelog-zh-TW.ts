@@ -2,6 +2,21 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhTWEntries: ChangelogEntry[] = [
   {
+    version: "0.21.0",
+    date: "2026-12-27",
+    highlights: [
+      "應用更名為歸元千樹（Sekaiju），圖示、應用身分與安裝資訊一併更新；原有設定與資料保留。",
+      "長期記憶：agent 透過新的 Memory 工具儲存長期記憶，設定頁新增記憶卡片可檢視與編輯。",
+      "常駐背景 agent：長時任務透過投遞佇列回報結果，並在對話中帶來源標籤顯示。",
+      "共享沙盒：沙盒會話擁有獨立的工作區根目錄與共享瀏覽器，agent 透過 Browser 工具操作，點擊、輸入等動作需審批。",
+      "新增內建資源外掛，以及面向外掛作者的 Sekaiju 擴充標準 v1。",
+      "Windows 建置縮小約 61 MB：解包後的應用程式移除了重複的執行階段套件與用不到的語音二進位檔。",
+      "啟動器視窗與外掛檢視改為按需建立，閒置的外掛檢視會被回收；啟動時只預熱一個 WebContents。",
+      "新增文件站，以中文為根語言。",
+      "沙盒、記憶、背景 agent 等新介面補齊九套語言。",
+    ],
+  },
+  {
     version: "0.20.1",
     date: "2026-10-13",
     highlights: [

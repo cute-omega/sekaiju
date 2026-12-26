@@ -2,6 +2,21 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    "version": "0.21.0",
+    "date": "2026-12-27",
+    "highlights": [
+      "Uygulamanın adı artık 归元千树 (Sekaiju); yeni simgeler, kimlik ve kurulum bilgileriyle geliyor; mevcut ayarlar ve veriler korunuyor.",
+      "Uzun süreli bellek: agent, yeni Memory aracıyla kalıcı anılar saklıyor; Ayarlar'da bunları görüntüleyip düzenleyeceğiniz bir kart var.",
+      "Arka plan agent'ları: uzun süren işler bir teslim kuyruğu üzerinden geri bildirim verir ve sohbette kaynak rozetiyle görünür.",
+      "Paylaşılan sandbox: sandbox oturumu kendi çalışma alanı köküne ve agent'ın onaylı adımlarla kullandığı paylaşılan bir tarayıcıya sahip olur.",
+      "Yeni yerleşik kaynak eklentileri ve eklenti yazarları için Sekaiju Extensions v1 sözleşmesi.",
+      "Windows derlemesi yaklaşık 61 MB daha küçük: açılmış uygulamadan yinelenen çalışma zamanı paketleri ve kullanılmayan ses ikilileri çıkarıldı.",
+      "Başlatıcı pencereleri ve eklenti görünümleri ihtiyaç halinde oluşturulur, boşta kalan eklenti görünümleri geri kazanılır; açılışta yalnızca bir WebContents hazırlanır.",
+      "Yeni bir dokümantasyon sitesi, kök dil Çince.",
+      "Sandbox, bellek ve arka plan agent arayüzleri dokuz dilde.",
+    ],
+  },
+  {
     "version": "0.20.1",
     "date": "2026-10-13",
     "highlights": [

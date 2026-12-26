@@ -14,7 +14,7 @@
 
 </div>
 
-> 当前发布线：0.20.x（Early Preview）。
+> 当前发布线：0.21.x（Early Preview）。
 
 ---
 

@@ -2,6 +2,21 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    "version": "0.21.0",
+    "date": "2026-12-27",
+    "highlights": [
+      "Die App heißt jetzt 归元千树 (Sekaiju) – mit neuen Symbolen, neuer Identität und neuen Installationsangaben; vorhandene Einstellungen und Daten bleiben erhalten.",
+      "Langzeitgedächtnis: Der Agent speichert dauerhafte Erinnerungen mit dem neuen Memory-Tool; in den Einstellungen gibt es eine Karte zum Ansehen und Bearbeiten.",
+      "Hintergrund-Agents: Laufende Aufgaben melden Ergebnisse über eine Zustellwarteschlange und erscheinen mit Herkunfts-Badge im Verlauf.",
+      "Gemeinsame Sandboxes: Eine Sandbox-Sitzung erhält einen eigenen Arbeitsbereich und einen gemeinsamen Browser, den der Agent mit Freigabe je Aktion steuert.",
+      "Neue eingebaute Ressourcen-Plugins und der Sekaiju-Extensions-v1-Vertrag für Plugin-Entwickler.",
+      "Der Windows-Build ist rund 61 MB kleiner: doppelte Runtime-Pakete und ungenutzte Sprach-Binärdateien entfallen.",
+      "Launcher-Fenster und Plugin-Ansichten entstehen bei Bedarf, ungenutzte Plugin-Ansichten werden freigegeben; beim Start wird nur ein WebContents vorbereitet.",
+      "Neue Dokumentationswebsite mit Chinesisch als Ausgangssprache.",
+      "Neun Sprachen für die neuen Oberflächen zu Sandbox, Gedächtnis und Hintergrund-Agents.",
+    ],
+  },
+  {
     "version": "0.20.1",
     "date": "2026-10-13",
     "highlights": [
