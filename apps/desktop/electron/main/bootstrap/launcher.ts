@@ -2,7 +2,6 @@ import { app, BrowserWindow, globalShortcut, screen } from "electron";
 import { join } from "node:path";
 import { getModuleDirectory } from "../module-path";
 import {
-  APP_NAME,
   IPC,
   KEYBOARD_SHORTCUTS,
   keybindingToElectronAccelerator,
@@ -11,6 +10,7 @@ import {
   type ShortcutPlatform,
 } from "@pi-desktop/shared";
 import type { HostProcess } from "../host-process";
+import { appDisplayName } from "@pi-desktop/i18n";
 import type { Logger } from "../logger";
 import type { WindowLifecycleState } from "./window";
 import { suppressLinuxFramelessSystemMenu } from "../frameless-system-menu";
@@ -82,7 +82,7 @@ export function createLauncher({
     const creation = (async () => {
       const window = new BrowserWindow({
         ...pluginLauncherBounds(),
-        title: `${APP_NAME} Plugin Launcher`,
+        title: `${appDisplayName(app.getLocale())} Plugin Launcher`,
         show: false,
         frame: false,
         transparent: true,

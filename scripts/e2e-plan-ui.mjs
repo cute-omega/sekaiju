@@ -460,7 +460,7 @@ async function connectRenderer(state) {
           (target) =>
             target.type === "page" &&
             target.webSocketDebuggerUrl &&
-            (target.url.startsWith("file:") || target.title === "PI-Desktop"),
+            (target.url.startsWith("file:") || target.title === "Sekaiju Plugin Launcher" || target.title === "归元千树 Plugin Launcher"),
         );
       } catch {
         return null;

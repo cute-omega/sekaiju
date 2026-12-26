@@ -1,13 +1,12 @@
 import {
+  app,
   nativeImage,
   Notification as SystemNotification,
   shell,
   type BrowserWindow,
 } from "electron";
-import {
-  APP_NAME,
-  type ComposerPasteFile,
-} from "@pi-desktop/shared";
+import type { ComposerPasteFile } from "@pi-desktop/shared";
+import { appDisplayName } from "@pi-desktop/i18n";
 import type {
   PluginNativeNotificationInput,
   PluginNativeNotificationResult,
@@ -106,7 +105,7 @@ export function createDesktopServices({
   const requestPluginNotificationPermission =
     async (): Promise<PluginNotificationPermission> => {
       const result = await showPluginNativeNotification({
-        title: APP_NAME + " notifications",
+        title: appDisplayName(app.getLocale()) + " notifications",
         body: "Native notifications are enabled for this app.",
       });
       return result.permission;

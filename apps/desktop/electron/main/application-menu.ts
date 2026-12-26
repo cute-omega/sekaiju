@@ -1,6 +1,5 @@
 import { Menu, type MenuItemConstructorOptions } from "electron";
 import {
-  APP_NAME,
   KEYBOARD_SHORTCUTS,
   keybindingToElectronAccelerator,
   resolveKeybinding,
@@ -74,7 +73,7 @@ export function buildApplicationMenuTemplate({
 
   if (isMac) {
     template.push({
-      label: APP_NAME,
+      label: labels.app.shellName,
       submenu: [
         { role: "about" },
         appCommand(labels.menu.checkForUpdates, "checkForUpdates", dispatch),

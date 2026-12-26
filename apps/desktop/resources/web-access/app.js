@@ -21,8 +21,8 @@
 
   const STRINGS = {
     en: {
-      windowTitle: "Guiyuan Qianshu — Session state tree",
-      title: "Guiyuan Qianshu",
+      windowTitle: "Sekaiju — Session state tree",
+      title: "Sekaiju",
       subtitle: "Immutable session states, arranged as a tree",
       refresh: "Refresh",
       session: "Session",
@@ -101,13 +101,13 @@
       liveDropped: "Dropped: {{n}}",
       pairTitle: "Pair this browser",
       pairDesc:
-        "Enter the 8-character pairing code shown in PI-Desktop settings.",
+        "Enter the 8-character pairing code shown in Sekaiju settings.",
       pairPlaceholder: "ABCD-2345",
       pairButton: "Pair",
       pairAgain: "Pair again",
       pairSubmitting: "Pairing…",
       pairInvalid: "The pairing code is invalid or already used.",
-      pairExpired: "The pairing code expired. Generate a new code in PI-Desktop settings.",
+      pairExpired: "The pairing code expired. Generate a new code in Sekaiju settings.",
       pairRateLimited: "Too many attempts. Wait a minute and try again.",
       hostDisconnected:
         "The host disconnected. Wait for it to reconnect, then pair again.",
@@ -192,13 +192,13 @@
       liveLastFrame: "最后帧：{{time}}",
       liveDropped: "丢帧：{{n}}",
       pairTitle: "配对浏览器",
-      pairDesc: "输入 PI-Desktop 设置中显示的 8 位配对码。",
+      pairDesc: "输入归元千树设置中显示的 8 位配对码。",
       pairPlaceholder: "ABCD-2345",
       pairButton: "配对",
       pairAgain: "重新配对",
       pairSubmitting: "正在配对…",
       pairInvalid: "配对码无效或已被使用。",
-      pairExpired: "配对码已过期，请在 PI-Desktop 设置中重新生成。",
+      pairExpired: "配对码已过期，请在归元千树设置中重新生成。",
       pairRateLimited: "尝试次数过多，请等待一分钟后再试。",
       hostDisconnected: "主机已断开。请等待主机重新连接后再配对。",
       clientsRevoked: "此浏览器已被撤销访问，请使用新配对码重新配对。",

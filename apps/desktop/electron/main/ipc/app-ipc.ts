@@ -3,7 +3,6 @@ import { dirname, join, resolve } from "node:path";
 import { existsSync, statSync } from "node:fs";
 import { listInstalledFonts } from "../system-fonts";
 import {
-  APP_NAME,
   APP_VERSION,
   ErrorCodes,
   IPC,
@@ -12,6 +11,7 @@ import {
   buildBugReportUrl,
 } from "@pi-desktop/shared";
 import { globalInstructionPath } from "@pi-desktop/agent-runtime";
+import { appDisplayName } from "@pi-desktop/i18n";
 import type { HostProcess } from "../host-process";
 import type { AppUpdaterController } from "../updater";
 import type { IpcRegistrar } from "./types";
@@ -78,7 +78,7 @@ export function registerAppIpc({
         )
       : undefined;
     return {
-      name: APP_NAME,
+      name: appDisplayName(app.getLocale()),
       version: APP_VERSION,
       protocolVersion: PROTOCOL_VERSION,
       hostProtocolVersion: hostVersion?.protocolVersion,

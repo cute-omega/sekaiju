@@ -1,6 +1,7 @@
 import { app, BrowserWindow, crashReporter, Menu, safeStorage } from "electron";
 import { createScheduledRunner } from "../runtime/scheduled-runner";
 import {
+  APP_INSTALLATION_NAME,
   APP_NAME,
   APP_VERSION,
   ErrorCodes,
@@ -10,6 +11,7 @@ import {
   type KeybindingOverrides,
   type NativeMenuAction,
 } from "@pi-desktop/shared";
+import { appDisplayName } from "@pi-desktop/i18n";
 import { installApplicationMenu } from "../application-menu";
 import { installPluginAssetProtocol } from "../plugin-asset-protocol";
 import { installPluginRendererProtocol } from "../plugin-renderer-protocol";
@@ -210,7 +212,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     if (storedBehavior) state.closeBehavior = storedBehavior;
     createTray();
     app.setAboutPanelOptions({
-      applicationName: APP_NAME,
+      applicationName: appDisplayName(app.getLocale()),
       applicationVersion: APP_VERSION,
       version: APP_VERSION,
     });
@@ -250,7 +252,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       router: state.backendRouter,
       emit: sendToRenderer,
       getLocalHost: getHost,
-      clientInfo: { name: APP_NAME, version: APP_VERSION },
+      clientInfo: { name: APP_INSTALLATION_NAME, version: APP_VERSION },
       log: (level, message, data) =>
         logger.app("runtime", level, message, { data: formatRemoteLogData(data) }),
     });

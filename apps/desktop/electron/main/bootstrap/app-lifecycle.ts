@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   APP_MENU_COMMANDS,
-  APP_NAME,
+  APP_VERSION,
   IPC,
   isThemeColorScheme,
   traySessionTitle,
@@ -16,7 +16,7 @@ import {
   type KeybindingOverrides,
   type NativeMenuAction,
 } from "@pi-desktop/shared";
-import { catalogs, resolveLocale } from "@pi-desktop/i18n";
+import { appDisplayName, catalogs, resolveLocale } from "@pi-desktop/i18n";
 import { installApplicationMenu } from "../application-menu";
 import { isWindowFullScreen, setWindowFullScreen } from "../window-fullscreen";
 import { createTraySessions } from "../tray-sessions";
@@ -222,6 +222,7 @@ export function createApplicationLifecycle({
   function updateTrayMenu(locale = appearanceState.updaterLocale || app.getLocale()) {
     if (!state.tray) return;
     const catalog = catalogs[resolveLocale(locale)];
+    state.tray.setToolTip(catalog.app.shellName);
     const labels = catalog.tray;
     const template: MenuItemConstructorOptions[] = [
       { label: labels.open, click: restoreMainWindow },
@@ -272,7 +273,7 @@ export function createApplicationLifecycle({
     if (process.platform === "darwin") icon.setTemplateImage(true);
 
     state.tray = new Tray(icon);
-    state.tray.setToolTip(APP_NAME);
+    state.tray.setToolTip(appDisplayName(app.getLocale()));
     // macOS single-click opens its attached menu without focusing/reading a conversation.
     // mouse-enter/move/leave replace the native NSStatusItem with a custom view,
     // which hides the menu-bar extra. Keep hover retry on Windows/Linux only.
@@ -648,6 +649,13 @@ export function createApplicationLifecycle({
     const signature = JSON.stringify({ locale, keybindings, devMode });
     if (appState.appliedMenuSettings === signature) return;
     appState.appliedMenuSettings = signature;
+    const displayName = catalogs[resolveLocale(locale)].app.shellName;
+    if (state.mainWindow && !state.mainWindow.isDestroyed()) state.mainWindow.setTitle(displayName);
+    app.setAboutPanelOptions({
+      applicationName: displayName,
+      applicationVersion: APP_VERSION,
+      version: APP_VERSION,
+    });
     installApplicationMenu({
       locale,
       keybindings,

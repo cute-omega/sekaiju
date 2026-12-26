@@ -101,7 +101,7 @@ test("a development build takes its own userData before the single-instance lock
   // `pnpm dev` quits on arrival.
   const pathsSource = await readMainModule("data-paths.ts");
   const apply = installationSource.indexOf("applyDevelopmentUserData(app, isDevelopmentBuild)");
-  const setName = installationSource.indexOf("app.setName(APP_NAME)");
+  const setName = installationSource.indexOf("app.setName(APP_INSTALLATION_NAME)");
   const lock = installationSource.indexOf("app.requestSingleInstanceLock()");
 
   assert.ok(apply > 0, "main must give the development build its own userData");

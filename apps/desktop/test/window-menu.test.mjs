@@ -37,7 +37,7 @@ const iconScriptSource = await readFile(
 );
 
 test("macOS installs a standard application menu before window creation", () => {
-  assert.match(menuSource, /label:\s*APP_NAME/);
+  assert.match(menuSource, /label:\s*labels\.app\.shellName/);
   for (const role of [
     "about",
     "services",
@@ -53,7 +53,7 @@ test("macOS installs a standard application menu before window creation", () => 
   }
   assert.match(menuSource, /role:\s*"help"/);
   assert.match(menuSource, /resolveLocale\(locale\)/);
-  assert.match(mainSource, /app\.setName\(APP_NAME\)/);
+  assert.match(mainSource, /app\.setName\(APP_INSTALLATION_NAME\)/);
   assert.match(mainSource, /locale:\s*app\.getLocale\(\)/);
   assert.match(menuSource, /Menu\.buildFromTemplate\(template\)/);
   assert.match(menuSource, /Menu\.setApplicationMenu/);
@@ -405,5 +405,5 @@ test("desktop packaging builds the native host before every local target", () =>
   assert.equal(packageJson.build.linux.extraResources[0].to, "bin/pi-desktop-host-core");
   assert.equal(packageJson.build.mac.extraResources[0].to, "bin/pi-desktop-host-core");
   assert.match(iconScriptSource, /package_icon = BUILD \/ "icon\.png"/);
-  assert.match(iconScriptSource, /shutil\.which\("iconutil"\)/);
+  assert.match(iconScriptSource, /format="ICNS"/);
 });

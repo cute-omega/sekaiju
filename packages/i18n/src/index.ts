@@ -29,7 +29,7 @@ import { de } from "./locales/de/index.js";
 import { ko } from "./locales/ko/index.js";
 import { ptBR } from "./locales/pt-BR/index.js";
 
-import type { AppLocale } from "./locale-info.js";
+import { resolveLocale, type AppLocale } from "./locale-info.js";
 
 export const catalogs: Record<AppLocale, EnglishCatalog> = {
   en,
@@ -42,3 +42,8 @@ export const catalogs: Record<AppLocale, EnglishCatalog> = {
   ko,
   "pt-BR": ptBR,
 };
+
+/** User-visible product name for the active (or requested) locale. */
+export function appDisplayName(locale?: string | null): string {
+  return catalogs[resolveLocale(locale)].app.shellName;
+}
