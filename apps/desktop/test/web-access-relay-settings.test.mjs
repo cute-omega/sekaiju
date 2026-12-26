@@ -106,6 +106,10 @@ test("relay URL settings default empty and validate TLS unless loopback", () => 
       port: 8378,
       lan: false,
       relayUrl: "https://relay.example.test",
+      stunUrls: [
+        "stun:stun.cloudflare.com:3478",
+        "stun:stun.l.google.com:19302",
+      ],
     },
   );
   assert.equal(
@@ -123,6 +127,10 @@ test("relay URL settings default empty and validate TLS unless loopback", () => 
         port: 8378,
         lan: false,
         relayUrl: "wss://relay.example.test",
+        stunUrls: [
+          "stun:stun.cloudflare.com:3478",
+          "stun:stun.l.google.com:19302",
+        ],
       },
     },
   );

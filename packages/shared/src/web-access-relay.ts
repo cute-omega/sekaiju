@@ -3,9 +3,12 @@
  * the Cloudflare Worker room core, and tests.
  *
  * Frames are versioned JSON objects: `{ v: 1, id, type, ... }` where `type`
- * is one of `req`, `res`, `err`, or `event`. Errors keep the same
+ * is one of `req`, `res`, `err`, `event`, or `signal`. Errors keep the same
  * `{ error, code }` shape as the LAN HTTP API.
  */
+import type { WebAccessP2PSignal } from "./web-access-p2p.js";
+
+export const WEB_ACCESS_RELAY_MAX_SIGNAL_BYTES = 16 * 1024;
 
 export const WEB_ACCESS_RELAY_FRAME_VERSION = 1 as const;
 export const WEB_ACCESS_RELAY_MAX_FRAME_BYTES = 256 * 1024;
@@ -67,11 +70,21 @@ export type WebAccessRelayEventFrame = {
   [key: string]: unknown;
 };
 
+export type WebAccessRelaySignalFrame = {
+  v: typeof WEB_ACCESS_RELAY_FRAME_VERSION;
+  id: WebAccessRelayFrameId;
+  type: "signal";
+  signal: WebAccessP2PSignal | Record<string, unknown>;
+  /** Set by the relay on client→host frames; host targets a client by id. */
+  clientId?: string;
+};
+
 export type WebAccessRelayFrame =
   | WebAccessRelayRequestFrame
   | WebAccessRelayResponseFrame
   | WebAccessRelayErrorFrame
-  | WebAccessRelayEventFrame;
+  | WebAccessRelayEventFrame
+  | WebAccessRelaySignalFrame;
 
 export type WebAccessRelayPairingParams = {
   role: WebAccessRelayRole;

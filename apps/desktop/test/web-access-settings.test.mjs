@@ -73,33 +73,37 @@ const [
   ...localeNames.map((locale) => readLocale(locale)),
 ]);
 
+const DEFAULT_WEB_ACCESS = {
+  enabled: false,
+  port: 8378,
+  lan: false,
+  stunUrls: [
+    "stun:stun.cloudflare.com:3478",
+    "stun:stun.l.google.com:19302",
+  ],
+};
+
 test("web access settings default off on loopback with port 8378", () => {
   assert.equal(shared.DEFAULT_WEB_ACCESS_PORT, 8378);
-  assert.deepEqual(shared.DEFAULT_WEB_ACCESS_SETTINGS, {
-    enabled: false,
-    port: 8378,
-    lan: false,
-  });
-  assert.deepEqual(shared.normalizeWebAccessSettings(undefined), {
-    enabled: false,
-    port: 8378,
-    lan: false,
-  });
+  assert.deepEqual(shared.DEFAULT_WEB_ACCESS_SETTINGS, DEFAULT_WEB_ACCESS);
+  assert.deepEqual(shared.normalizeWebAccessSettings(undefined), DEFAULT_WEB_ACCESS);
   assert.deepEqual(shared.normalizeWebAccessSettings({ enabled: true }), {
+    ...DEFAULT_WEB_ACCESS,
     enabled: true,
-    port: 8378,
-    lan: false,
   });
   assert.deepEqual(
     shared.validateWebAccessSettings(undefined),
     {
       ok: true,
-      value: { enabled: false, port: 8378, lan: false },
+      value: DEFAULT_WEB_ACCESS,
     },
   );
   assert.deepEqual(
     shared.validateWebAccessSettings({ enabled: true, port: 9000, lan: true }),
-    { ok: true, value: { enabled: true, port: 9000, lan: true } },
+    {
+      ok: true,
+      value: { ...DEFAULT_WEB_ACCESS, enabled: true, port: 9000, lan: true },
+    },
   );
   for (const invalid of [
     { enabled: "yes" },
@@ -123,16 +127,8 @@ test("renderer and main normalize defaults and reject invalid web access writes"
       defaultMode: "agent",
       theme: "light",
     });
-    assert.deepEqual(displayed.webAccess, {
-      enabled: false,
-      port: 8378,
-      lan: false,
-    });
-    assert.deepEqual(main.normalizeSettings({}).webAccess, {
-      enabled: false,
-      port: 8378,
-      lan: false,
-    });
+    assert.deepEqual(displayed.webAccess, DEFAULT_WEB_ACCESS);
+    assert.deepEqual(main.normalizeSettings({}).webAccess, DEFAULT_WEB_ACCESS);
 
     const written = renderer.validateSettingsWrite({
       ...displayed,
@@ -142,6 +138,7 @@ test("renderer and main normalize defaults and reject invalid web access writes"
       enabled: true,
       port: 9123,
       lan: true,
+      stunUrls: DEFAULT_WEB_ACCESS.stunUrls,
     });
     const mainWritten = main.validateSettingsWrite({
       webAccess: { enabled: true, port: 9123 },
@@ -150,6 +147,7 @@ test("renderer and main normalize defaults and reject invalid web access writes"
       enabled: true,
       port: 9123,
       lan: false,
+      stunUrls: DEFAULT_WEB_ACCESS.stunUrls,
     });
 
     for (const invalid of [

@@ -6,6 +6,13 @@
  * user explicitly enables LAN access, and relay off unless a relay URL is set.
  */
 
+import {
+  DEFAULT_WEB_ACCESS_STUN_URLS,
+  normalizeStunUrls,
+  validateStunUrls,
+  type WebAccessP2PConnectionCounts,
+} from "./web-access-p2p.js";
+
 export const DEFAULT_WEB_ACCESS_PORT = 8378;
 export const WEB_ACCESS_PORT_MIN = 1;
 export const WEB_ACCESS_PORT_MAX = 65535;
@@ -19,12 +26,15 @@ export type WebAccessSettings = {
   lan: boolean;
   /** Optional Cloudflare Worker relay URL; absent/empty disables relay. */
   relayUrl?: string;
+  /** STUN servers for WebRTC P2P; empty array means host candidates only. */
+  stunUrls?: string[];
 };
 
 export const DEFAULT_WEB_ACCESS_SETTINGS: WebAccessSettings = {
   enabled: false,
   port: DEFAULT_WEB_ACCESS_PORT,
   lan: false,
+  stunUrls: [...DEFAULT_WEB_ACCESS_STUN_URLS],
 };
 
 export type WebAccessRelayConnectionState =
@@ -44,6 +54,8 @@ export type WebAccessRelayStatus = {
   /** Current one-time pairing code, or null when unavailable/expired. */
   pairingCode: string | null;
   pairingExpiresAt: number | null;
+  /** WebRTC P2P peers currently negotiating or connected to this host. */
+  p2p: WebAccessP2PConnectionCounts;
 };
 
 export type WebAccessStatus = {
@@ -71,6 +83,7 @@ export const DEFAULT_WEB_ACCESS_RELAY_STATUS: WebAccessRelayStatus = {
   error: null,
   pairingCode: null,
   pairingExpiresAt: null,
+  p2p: { connecting: 0, connected: 0 },
 };
 
 const LOOPBACK_HOSTNAMES = new Set([
@@ -164,6 +177,7 @@ export function normalizeWebAccessSettings(value: unknown): WebAccessSettings {
   };
   const relay = normalizeRelayUrl(record.relayUrl);
   if (relay.ok && relay.value) settings.relayUrl = relay.value;
+  settings.stunUrls = normalizeStunUrls(record.stunUrls);
   return settings;
 }
 
@@ -196,6 +210,10 @@ export function validateWebAccessSettings(
   if (value.relayUrl !== undefined) {
     const relay = normalizeRelayUrl(value.relayUrl);
     if (!relay.ok) return relay;
+  }
+  if (value.stunUrls !== undefined) {
+    const stun = validateStunUrls(value.stunUrls);
+    if (!stun.ok) return stun;
   }
   return { ok: true, value: normalizeWebAccessSettings(value) };
 }
