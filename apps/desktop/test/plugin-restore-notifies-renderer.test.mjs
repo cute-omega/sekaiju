@@ -76,6 +76,7 @@ test("startup plugin restore notifies the renderer after every enabled plugin lo
   ];
   const runtimeState = {
     host: {
+      isAvailable: () => true,
       call: async (method) => {
         if (method === "settings.get") return {};
         if (method === "workspace.get") return { workspace: { path: "/workspace" } };

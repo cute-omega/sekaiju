@@ -73,6 +73,7 @@ function loadComponent(name, extras = {}) {
 const origin = loadComponent("SessionMessageOrigin");
 const { MessageRow } = loadComponent("MessageRow", {
   "./SessionMessageOrigin": origin,
+  "./BackgroundReportOrigin": { BackgroundReportOrigin: () => null },
   "./extra-attachments": { getExtraMessageAttachments },
 });
 const userMessage = {
