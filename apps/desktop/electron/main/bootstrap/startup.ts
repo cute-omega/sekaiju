@@ -1,5 +1,7 @@
 import { app, BrowserWindow, crashReporter, Menu, safeStorage } from "electron";
+import { createBackgroundAgentRunner } from "../runtime/background-agent-runner";
 import { createScheduledRunner } from "../runtime/scheduled-runner";
+import type { RuntimeState } from "../runtime/context";
 import {
   APP_INSTALLATION_NAME,
   APP_NAME,
@@ -73,6 +75,7 @@ export type StartupState = {
 export type StartupDependencies = {
   hasSingleInstanceLock: boolean;
   state: StartupState;
+  runtimeState?: RuntimeState;
   dataDir: string;
   logger: Logger;
   updater: AppUpdaterController;
@@ -145,6 +148,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     const {
       hasSingleInstanceLock,
       state,
+      runtimeState,
       dataDir,
       logger,
       updater,
@@ -309,8 +313,25 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       execute: (id) => invokeIpc(IPC.invoke.scheduledExecute, [id, true]),
       report: (error) => logger.app("runtime", "warn", "scheduled task dispatch failed", { data: String(error) }),
     });
+    const backgroundAgentRunner = createBackgroundAgentRunner({
+      getHost,
+      invoke: (channel, args) => invokeIpc(channel, args),
+      report: (error) =>
+        logger.app("runtime", "warn", "background agent dispatch failed", { data: String(error) }),
+      onReportQueued: async (sessionId) => {
+        await state.agentHostBridge?.refreshQueue(sessionId);
+      },
+    });
+    if (runtimeState) {
+      runtimeState.onBackgroundAgentEvent = (envelope) => backgroundAgentRunner.handleEvent(envelope);
+      runtimeState.wakeBackgroundAgents = () => backgroundAgentRunner.wake();
+    }
     scheduledRunner.start();
-    app.once("before-quit", () => scheduledRunner.stop());
+    backgroundAgentRunner.start();
+    app.once("before-quit", () => {
+      scheduledRunner.stop();
+      backgroundAgentRunner.stop();
+    });
     if (!bootError && state.agentHostBridge) {
       // Restore the persisted turn queue now that host-core answers. Restored
       // entries stay held until a controller attaches (D375).

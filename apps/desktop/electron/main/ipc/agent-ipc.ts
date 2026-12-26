@@ -462,6 +462,7 @@ export function registerAgentIpc({
       role: "user" as const,
       content: promptContent,
       ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
+      ...(req.backgroundSource ? { backgroundSource: req.backgroundSource } : {}),
       createdAt: new Date().toISOString(),
       status: "complete" as const,
       ...(preparedAttachments.length || sessionReferences.length

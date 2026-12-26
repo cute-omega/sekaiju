@@ -37,6 +37,7 @@ import type { ComputerUseManager } from "../computer-use/manager";
 import { registerWebAccessIpc } from "./web-access-ipc";
 import { registerComputerUseIpc } from "./computer-use-ipc";
 import { registerMemoryIpc } from "./memory-ipc";
+import { registerBackgroundAgentIpc } from "./background-agent-ipc";
 import { createComposerTemplateLoader, registerWorkspaceIpc } from "./workspace-ipc";
 import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
@@ -98,6 +99,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     getHost,
     getSidecar,
     getAgentHostBridge,
+    wakeBackgroundAgents,
     getBackendRouter,
     getNotificationViewingSessionId,
     setNotificationViewingSessionId,
@@ -317,6 +319,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     registerComputerUseIpc({ registrar, computerUse });
   }
   registerMemoryIpc({ registrar, getHost });
+  registerBackgroundAgentIpc({
+    registrar,
+    getHost,
+    wake: () => wakeBackgroundAgents?.(),
+  });
   registerConfigSyncIpc({
     registrar,
     getHost,

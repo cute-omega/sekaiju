@@ -14,6 +14,7 @@ import {
   scheduledReturnUsesHistory,
 } from "../features/scheduled/scheduled-return";
 import {
+  IconBot,
   IconBranch,
   IconChevronLeft,
   IconSidebar,
@@ -23,6 +24,7 @@ import {
 } from "./icons";
 import { TooltipButton } from "./ui";
 import { SessionTreeDialog } from "./SessionTreeDialog";
+import { BackgroundAgentsDialog } from "./BackgroundAgentsDialog";
 
 function projectName(path?: string | null, name?: string | null) {
   if (name) return name;
@@ -52,6 +54,7 @@ export function ConversationTopbar({
 }) {
   const { t } = useTranslation();
   const [sessionTreeOpen, setSessionTreeOpen] = useState(false);
+  const [backgroundAgentsOpen, setBackgroundAgentsOpen] = useState(false);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const sessions = useAppStore((s) => s.sessions);
   const workspace = useAppStore((s) => s.workspace);
@@ -199,6 +202,17 @@ export function ConversationTopbar({
               <IconWorkflow size={15} />
             </TooltipButton>
           ) : null}
+          {activeSessionId && !isRemoteSession(activeSession) ? (
+            <TooltipButton
+              type="button"
+              className="ct-icon-btn"
+              tooltip={t("backgroundAgent.open")}
+              ariaLabel={t("backgroundAgent.open")}
+              onClick={() => setBackgroundAgentsOpen(true)}
+            >
+              <IconBot size={15} />
+            </TooltipButton>
+          ) : null}
           {activeSessionId ? (
             <TooltipButton
               type="button"
@@ -209,6 +223,13 @@ export function ConversationTopbar({
             >
               <IconBranch size={15} />
             </TooltipButton>
+          ) : null}
+          {backgroundAgentsOpen && activeSessionId && !isRemoteSession(activeSession) ? (
+            <BackgroundAgentsDialog
+              sessionId={activeSessionId}
+              sessionTitle={activeSession?.title}
+              onClose={() => setBackgroundAgentsOpen(false)}
+            />
           ) : null}
           {sessionTreeOpen && activeSessionId ? (
             <SessionTreeDialog

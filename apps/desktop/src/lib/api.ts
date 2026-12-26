@@ -25,6 +25,9 @@ import type {
   AgentStopSubagentsResponse,
   AgentQueueChangedEvent,
   AgentQueuePushRequest,
+  BackgroundAgent,
+  BackgroundAgentCreateInput,
+  BackgroundAgentUpdateInput,
   QueuedTurnSummary,
   AgentStatus,
   AskToolResolution,
@@ -789,6 +792,22 @@ export const api = {
     invoke<{ entry: MemoryEntry }>(IPC.invoke.memoryUpdate, input),
   deleteMemory: (id: string) =>
     invoke<{ ok: boolean; id?: string }>(IPC.invoke.memoryDelete, { id }),
+  listBackgroundAgents: (sessionId: string) =>
+    invoke<{ agents: BackgroundAgent[] }>(IPC.invoke.backgroundAgentList, { sessionId }),
+  createBackgroundAgent: (input: BackgroundAgentCreateInput) =>
+    invoke<{ agent: BackgroundAgent }>(IPC.invoke.backgroundAgentCreate, input),
+  updateBackgroundAgent: (input: BackgroundAgentUpdateInput) =>
+    invoke<{ agent: BackgroundAgent }>(IPC.invoke.backgroundAgentUpdate, input),
+  pauseBackgroundAgent: (id: string) =>
+    invoke<{ agent: BackgroundAgent }>(IPC.invoke.backgroundAgentPause, { id }),
+  resumeBackgroundAgent: (id: string) =>
+    invoke<{ agent: BackgroundAgent }>(IPC.invoke.backgroundAgentResume, { id }),
+  stopBackgroundAgent: (id: string) =>
+    invoke<{ agent: BackgroundAgent }>(IPC.invoke.backgroundAgentStop, { id }),
+  runBackgroundAgentNow: (id: string) =>
+    invoke<{ agent: BackgroundAgent }>(IPC.invoke.backgroundAgentRunNow, { id }),
+  deleteBackgroundAgent: (id: string) =>
+    invoke<{ ok: boolean }>(IPC.invoke.backgroundAgentDelete, { id }),
   rotateWebAccessToken: () =>
     invoke<WebAccessStatus>(IPC.invoke.webAccessRotateToken),
   copyWebAccessLink: () =>

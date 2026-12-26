@@ -941,6 +941,7 @@ function registerIpc() {
     getHost,
     getSidecar,
     getAgentHostBridge: () => mainState.agentHostBridge,
+    wakeBackgroundAgents: () => runtimeState.wakeBackgroundAgents?.(),
     getBackendRouter: () => startupState.backendRouter,
     getNotificationViewingSessionId: () => mainState.notificationViewingSessionId,
     setNotificationViewingSessionId: (sessionId: string | null) => {
@@ -1086,6 +1087,7 @@ app.once("will-quit", () => {
 registerApplicationStartup({
   hasSingleInstanceLock,
   state: startupState,
+  runtimeState,
   dataDir,
   logger,
   updater,

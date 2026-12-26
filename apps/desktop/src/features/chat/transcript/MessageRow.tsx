@@ -26,6 +26,7 @@ import { userMessageMenuItems } from "./menu-items";
 import { ActionSlotSide } from "./ActionBarSlots";
 import { slotMessage } from "../../../plugins/renderer-slots/slot-message";
 import { SessionMessageOrigin } from "./SessionMessageOrigin";
+import { BackgroundReportOrigin } from "./BackgroundReportOrigin";
 import {
   CopyButton,
   FileRefChip,
@@ -93,7 +94,8 @@ export const MessageRow = memo(function MessageRow({
   const canEditMessages = sessionAllows(session ?? (paneSessionId.startsWith("remote:") ? { id: paneSessionId } : undefined), "canEditMessages");
   const isUser = message.role === "user";
   const isSessionMessage = Boolean(message.sessionMessage);
-  const editableUserMessage = isUser && !isSessionMessage && canEditMessages;
+  const isBackgroundReport = Boolean(message.backgroundSource);
+  const editableUserMessage = isUser && !isSessionMessage && !isBackgroundReport && canEditMessages;
   const localWorkspaceRoot = useAppStore((s) => s.workspace?.path);
   const workspaceRoot = sessionAllows(session, "canUseLocalTools") ? localWorkspaceRoot : undefined;
   const openFileRef = useOpenChatFileRef();
@@ -251,16 +253,27 @@ export const MessageRow = memo(function MessageRow({
   };
   return (
     <div
-      className={`message-row ${isSessionMessage ? "session-message" : isUser ? "user" : message.role}`}
+      className={`message-row ${isSessionMessage ? "session-message" : isBackgroundReport ? "user background-report" : isUser ? "user" : message.role}`}
       data-minimap-id={message.id}
       data-message-id={message.id}
       data-row-role={isSessionMessage ? undefined : "user"}
       onContextMenu={onContextMenu}
       role="article"
-      aria-label={isSessionMessage ? t("sessionCollaboration.agentMessage") : isUser ? t("chat.userMessage") : t("chat.assistantMessage")}
+      aria-label={
+        isSessionMessage
+          ? t("sessionCollaboration.agentMessage")
+          : isBackgroundReport
+            ? t("backgroundAgent.reportMessage")
+            : isUser
+              ? t("chat.userMessage")
+              : t("chat.assistantMessage")
+      }
     >
       <div className="message-col">
         {message.sessionMessage ? <SessionMessageOrigin origin={message.sessionMessage} /> : null}
+        {message.backgroundSource ? (
+          <BackgroundReportOrigin source={message.backgroundSource} />
+        ) : null}
         {isUser || displayed ? (
           <div className="message-bubble">
             {editing && editableUserMessage ? (

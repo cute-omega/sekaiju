@@ -107,6 +107,9 @@ export function createSidecarRuntime({
     // the current turn's state in Agent Host or the renderer. Persistence is a
     // separate call, so dropping it here still archives it as history.
     if (isStaleTerminalEvent(envelope)) return;
+    if (envelope.sessionId.startsWith("bg-")) {
+      runtimeState.onBackgroundAgentEvent?.(envelope);
+    }
     runtimeState.agentHostBridge?.ingest(envelope);
     sendToRenderer(IPC.event.agentMessage, envelope);
   };

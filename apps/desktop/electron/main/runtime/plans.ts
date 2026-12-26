@@ -191,7 +191,7 @@ function finishTurn(
   const wasPlanSubmission = planSubmissionTurnIds.has(finalizationKey);
   const createNotification =
     options.createNotification ??
-    (!wasPlanSubmission && shouldCreateTaskNotification(id));
+    (!id.startsWith("bg-") && !wasPlanSubmission && shouldCreateTaskNotification(id));
   const recoverInflight = options.recoverInflight === true;
 
   const runFinalization = async (): Promise<void> => {

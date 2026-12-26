@@ -1,3 +1,4 @@
+export const SCHEDULED_POLL_MS = 30_000;
 type Host = { call<T>(method: string, params?: Record<string, unknown>): Promise<T> };
 export type ScheduledLaunch = { sessionId: string; prompt: string; runId: string };
 
@@ -77,7 +78,7 @@ export function createScheduledRunner(options: {
     tick,
     start() {
       if (timer || stopped) return;
-      timer = setInterval(() => void tick(), 30_000);
+      timer = setInterval(() => void tick(), SCHEDULED_POLL_MS);
       timer.unref();
       void tick();
     },

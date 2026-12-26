@@ -199,6 +199,25 @@ export function createHostRuntime({
       sendToRenderer(IPC.event.pluginInstallProgress, params);
       return;
     }
+    if (method === "backgroundAgents.reportQueued") {
+      const payload = (params ?? {}) as { sessionId?: unknown };
+      if (typeof payload.sessionId === "string" && payload.sessionId) {
+        const sessionId = payload.sessionId;
+        void runtimeState.agentHostBridge
+          ?.refreshQueue(sessionId)
+          .catch((error: unknown) =>
+            logger.app("runtime", "warn", "background report queue refresh failed", {
+              sessionId,
+              data: String(error),
+            }),
+          );
+      }
+      return;
+    }
+    if (method === "backgroundAgents.wake") {
+      runtimeState.wakeBackgroundAgents?.();
+      return;
+    }
     if (method === "permissions.request") {
       const permission = params as {
         requestId: string;
@@ -209,53 +228,72 @@ export function createHostRuntime({
         risk: Risk;
         reason: string;
       };
-      // A delegate's call is already in `activeToolCalls` by the time the host
-      // asks: the sidecar forwards `tool_start` before it executes the tool.
-      // Without this the dialog would attribute a delegate's write to the main
-      // agent, which is the one thing the user must not be confused about.
-      const asking = activeToolCalls.get(
-        activeToolCallKey(
-          permission.sessionId,
-          permission.toolCallId,
-        ),
-      );
-      logger.app("permission", "info", "permission requested", {
-        requestId: permission.requestId,
-        sessionId: permission.sessionId,
-        turnId: asking?.turnId,
-        toolCallId: permission.toolCallId,
-        parentToolCallId: asking?.parentToolCallId,
-        agentName: asking?.agentName,
-        data: {
-          toolName: permission.toolName,
-          risk: permission.risk,
-          reason: permission.reason,
-        },
-      });
-      const envelope: AgentEventEnvelope = {
-        sessionId: permission.sessionId,
-        ts: Date.now(),
-        event: {
-          type: "tool_permission_request",
-          request: {
-            requestId: permission.requestId,
-            sessionId: permission.sessionId,
-            toolCallId: permission.toolCallId,
+      void (async () => {
+        // A hidden background-agent turn asks through its internal `bg-`
+        // session. Show the normal permission card on the owning conversation
+        // where the user can approve or deny it; the request id still resolves
+        // the host-owned request against the internal session.
+        let displaySessionId = permission.sessionId;
+        if (displaySessionId.startsWith("bg-")) {
+          try {
+            const lookup = await h.call<{ sessionId?: string | null }>(
+              "backgroundAgent.lookupInternal",
+              { sessionId: displaySessionId },
+            );
+            if (lookup?.sessionId) displaySessionId = lookup.sessionId;
+          } catch {
+            // Fall back to the internal id so the card is never lost.
+          }
+          if (runtimeState.host !== h) return;
+        }
+        // A delegate's call is already in `activeToolCalls` by the time the host
+        // asks: the sidecar forwards `tool_start` before it executes the tool.
+        // Without this the dialog would attribute a delegate's write to the main
+        // agent, which is the one thing the user must not be confused about.
+        const asking = activeToolCalls.get(
+          activeToolCallKey(
+            permission.sessionId,
+            permission.toolCallId,
+          ),
+        );
+        logger.app("permission", "info", "permission requested", {
+          requestId: permission.requestId,
+          sessionId: displaySessionId,
+          turnId: asking?.turnId,
+          toolCallId: permission.toolCallId,
+          parentToolCallId: asking?.parentToolCallId,
+          agentName: asking?.agentName,
+          data: {
             toolName: permission.toolName,
-            argsPreview: permission.argsPreview,
             risk: permission.risk,
             reason: permission.reason,
-            ...(asking?.agentName ? { agentName: asking.agentName } : {}),
-            ...(asking?.parentToolCallId
-              ? { parentToolCallId: asking.parentToolCallId }
-              : {}),
-            ...(asking?.nestedParentToolCallId
-              ? { nestedParentToolCallId: asking.nestedParentToolCallId }
-              : {}),
           },
-        },
-      };
-      emitAgentEvent(envelope);
+        });
+        const envelope: AgentEventEnvelope = {
+          sessionId: displaySessionId,
+          ts: Date.now(),
+          event: {
+            type: "tool_permission_request",
+            request: {
+              requestId: permission.requestId,
+              sessionId: displaySessionId,
+              toolCallId: permission.toolCallId,
+              toolName: permission.toolName,
+              argsPreview: permission.argsPreview,
+              risk: permission.risk,
+              reason: permission.reason,
+              ...(asking?.agentName ? { agentName: asking.agentName } : {}),
+              ...(asking?.parentToolCallId
+                ? { parentToolCallId: asking.parentToolCallId }
+                : {}),
+              ...(asking?.nestedParentToolCallId
+                ? { nestedParentToolCallId: asking.nestedParentToolCallId }
+                : {}),
+            },
+          },
+        };
+        emitAgentEvent(envelope);
+      })();
     } else if (method === "plugins.execute") {
       void (async () => {
         const q = params as {

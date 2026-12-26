@@ -12,7 +12,9 @@ import {
 import {
   createHostQueueStore,
   createHostSessionPort,
+  fromHostQueueEntry,
   listPendingToolRequests,
+  type HostQueueEntry,
 } from "@pi-desktop/host-runtime";
 import type {
   AgentEventEnvelope,
@@ -146,6 +148,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
             ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
             ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
             ...(request.attachments ? { attachments: request.attachments } : {}),
+            ...(request.source ? { backgroundSource: request.source } : {}),
             ...(permissionModeOverride ? { permissionMode: permissionModeOverride } : {}),
           },
         ])) as { accepted?: boolean; turnId: string };
@@ -341,8 +344,24 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     },
   };
 
+  /** Adopt queue rows the Host inserted itself (background reports). */
+  async function refreshQueue(sessionId: string): Promise<void> {
+    const host = options.getHost();
+    if (!host) return;
+    const result = await host.call<{ entries?: HostQueueEntry[] }>("session.queueList", {
+      sessionId,
+    });
+    const known = new Set(agentHost.queueEntries(sessionId).map((entry) => entry.turn.id));
+    for (const entry of result.entries ?? []) {
+      if (known.has(entry.id)) continue;
+      agentHost.adoptQueuedTurn(fromHostQueueEntry(entry));
+      known.add(entry.id);
+    }
+  }
+
   return {
     agentHost,
+    refreshQueue,
     observeWorkTarget(sessionId: string): string | null {
       return agentHost.observeWorkTarget(sessionId).activeTurnId;
     },
@@ -576,6 +595,7 @@ function toQueueSummary(entry: QueueEntryView): QueuedTurnSummary {
     ...(entry.userMessageId ? { userMessageId: entry.userMessageId } : {}),
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),
     ...(entry.attachments ? { attachments: entry.attachments } : {}),
+    ...(entry.source ? { source: entry.source } : {}),
     position: entry.turn.queuePosition ?? 0,
     ...(entry.kind ? { kind: entry.kind } : {}),
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
