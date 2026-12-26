@@ -242,7 +242,7 @@ pub fn execute_tool(st: &AppState, p: &ToolsExecuteParams) -> ToolsExecuteResult
         Err(error) => {
             let code = error.code();
             failure_result(
-                &p,
+                p,
                 code,
                 error.message(),
                 started.elapsed().as_millis() as u64,

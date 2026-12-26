@@ -919,7 +919,9 @@ pub fn lookup_internal_session(
 mod tool;
 mod trigger;
 
-pub use tool::{execute_tool, execute_tool_at, tool_definition};
+#[cfg(test)]
+pub use tool::execute_tool_at;
+pub use tool::{execute_tool, tool_definition};
 pub use trigger::next_run_at;
 use trigger::parse_trigger;
 
