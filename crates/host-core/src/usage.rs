@@ -23,7 +23,7 @@ mod aggregate;
 #[cfg(test)]
 mod tests;
 
-pub use aggregate::{range_summary, session_summary, today_summary};
+pub use aggregate::{range_summary, session_summary, today_summary, UsageTurnRow};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]

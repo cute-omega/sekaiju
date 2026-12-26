@@ -701,6 +701,17 @@ fn state_switch_rpc_err(error: crate::session_states::StateSwitchError) -> JsonR
     }
 }
 
+fn share_rpc_err(error: impl ToString) -> JsonRpcError {
+    let message = error.to_string();
+    if message.starts_with("INVALID_PARAMS") {
+        rpc_err(1002, message, "INVALID_PARAMS")
+    } else if message.starts_with("NOT_FOUND") {
+        rpc_err(1007, message, "NOT_FOUND")
+    } else {
+        rpc_err(1000, message, "INTERNAL")
+    }
+}
+
 fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
@@ -4087,6 +4098,118 @@ async fn handle_request(
                 crate::usage::today_summary(&st.db, crate::db::now_ms()).map_err(usage_rpc_err)?;
             serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
         }
+
+        "session.export" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let format = params
+                .get("format")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "format required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let file = crate::share_page::session_export_file(&st.db, session_id, format)
+                .map_err(share_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
+            Ok(file)
+        }
+        "stateTree.export" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let file = crate::share_page::export_state_tree(&st.db, session_id)
+                .map_err(share_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
+            Ok(file)
+        }
+        "share.create" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let scope = params
+                .get("scope")
+                .and_then(Value::as_str)
+                .ok_or_else(|| rpc_err(1002, "scope required", "INVALID_PARAMS"))?;
+            let ttl_seconds = match params.get("ttlSeconds") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(value.as_i64().ok_or_else(|| {
+                    rpc_err(1002, "ttlSeconds must be an integer", "INVALID_PARAMS")
+                })?),
+            };
+            let st = state.lock().await;
+            let (share, url) =
+                crate::shares::create(&st.db, session_id, scope, ttl_seconds, crate::db::now_ms())
+                    .map_err(share_rpc_err)?;
+            Ok(json!({ "share": share, "url": url }))
+        }
+        "share.list" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let shares = crate::shares::list(&st.db, session_id, crate::db::now_ms())
+                .map_err(share_rpc_err)?;
+            Ok(json!({ "shares": shares }))
+        }
+        "share.revoke" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let share = crate::shares::revoke(&st.db, id, crate::db::now_ms())
+                .map_err(share_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
+            Ok(json!({ "ok": true, "share": share }))
+        }
+        "share.page" => {
+            let token = params
+                .get("token")
+                .and_then(Value::as_str)
+                .filter(|token| !token.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "token required", "INVALID_PARAMS"))?;
+            let sum = crate::db::now_ms();
+            let st = state.lock().await;
+            let share = crate::shares::visit(&st.db, token, sum)
+                .map_err(share_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
+            let page = crate::share_page::render_share_page(&st.db, &share)
+                .map_err(share_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
+            Ok(json!({
+                "share": share,
+                "title": page.title,
+                "scope": share.scope,
+                "html": page.html,
+            }))
+        }
+        "share.view" => {
+            let token = params
+                .get("token")
+                .and_then(Value::as_str)
+                .filter(|token| !token.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "token required", "INVALID_PARAMS"))?;
+            let current = crate::db::now_ms();
+            let guard = state.lock().await;
+            let share = crate::shares::resolve(&guard.db, token, current)
+                .map_err(share_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
+            let payload = crate::share_page::share_view_payload(&guard.db, &share)
+                .map_err(share_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
+            Ok(payload)
+        }
+
         "session.endTurn" => {
             let turn_id = params
                 .get("turnId")

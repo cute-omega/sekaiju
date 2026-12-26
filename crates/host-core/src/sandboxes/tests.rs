@@ -28,7 +28,7 @@ async fn schema_v31_migrates_to_sandbox_tables_without_losing_sessions() {
     };
     assert!(!crate::db::migration_backup_path(&path, 31).exists());
     let db = crate::db::Database::open(&path).unwrap();
-    assert_eq!(crate::db::SCHEMA_VERSION, 34);
+    assert_eq!(crate::db::SCHEMA_VERSION, 35);
     assert!(crate::db::migration_backup_path(&path, 31).exists());
     assert_eq!(
         db.conn()

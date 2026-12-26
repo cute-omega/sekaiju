@@ -89,7 +89,7 @@ fn v29_to_v30_migration_is_additive_and_idempotent() {
             .unwrap();
     }
     let db = Database::open(&path).unwrap();
-    assert_eq!(SCHEMA_VERSION, 34);
+    assert_eq!(SCHEMA_VERSION, 35);
     assert_eq!(
         db.conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))

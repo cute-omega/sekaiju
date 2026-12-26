@@ -198,6 +198,33 @@ CREATE INDEX IF NOT EXISTS idx_usage_events_turn
 
 pub(crate) const USAGE_EVENTS_DDL: &str = usage_events_ddl!();
 
+/// Read-only share links (schema v35). Only the SHA-256 hash of the bearer
+/// token is stored; the raw token is shown once at creation. `scope` selects
+/// transcript, stateTree, or artifact view; `view_count` counts page views
+/// without storing visitor addresses.
+macro_rules! shares_ddl {
+    () => {
+        r#"
+CREATE TABLE IF NOT EXISTS shares (
+  id         TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  scope      TEXT NOT NULL CHECK (scope IN ('transcript', 'stateTree', 'artifact')),
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  revoked_at INTEGER,
+  view_count INTEGER NOT NULL DEFAULT 0 CHECK (view_count >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_shares_session
+  ON shares(session_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_shares_token_hash
+  ON shares(token_hash);
+"#
+    };
+}
+
+pub(crate) const SHARES_DDL: &str = shares_ddl!();
+
 /// The schema-v31 turn queue carries host-authored background reports beside
 /// user prompts/steering, with JSON provenance kept only for those reports.
 /// Shared by fresh databases and the v30 -> v31 table rebuild.
@@ -509,6 +536,7 @@ CREATE INDEX idx_audit_session ON audit_log(session_id, ts) WHERE session_id IS 
     sandboxes_ddl!(),
     session_events_ddl!(),
     usage_events_ddl!(),
+    shares_ddl!(),
     r#"
 "#,
 );
