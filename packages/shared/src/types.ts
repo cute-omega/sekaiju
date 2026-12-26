@@ -12,6 +12,7 @@ export * from "./types/sessions.js";
 export * from "./types/worktree.js";
 export * from "./types/sandbox.js";
 export * from "./types/session-events.js";
+export * from "./types/usage.js";
 export * from "./types/agent.js";
 export * from "./types/workspace.js";
 export * from "./types/providers.js";

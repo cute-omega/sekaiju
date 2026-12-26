@@ -176,6 +176,10 @@ export const IPC = {
     /** Read-only session event log viewer payload and replay comparison. */
     sessionEvents: "pi-desktop/session/events",
     sessionReplay: "pi-desktop/session/replay",
+    /** Read-only per-session and global token/cost usage summaries. */
+    usageSessionSummary: "pi-desktop/usage/sessionSummary",
+    usageRange: "pi-desktop/usage/range",
+    usageToday: "pi-desktop/usage/today",
     /** Deterministic first-prompt title for a session that is still untitled. */
     sessionDeriveTitle: "pi-desktop/session/deriveTitle",
     sessionConfigure: "pi-desktop/session/configure",

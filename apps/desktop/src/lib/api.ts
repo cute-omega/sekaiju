@@ -93,6 +93,8 @@ import type {
   SessionDetail,
   SessionEventsResponse,
   SessionReplayResponse,
+  UsageRangeResult,
+  UsageSessionSummary,
   SessionSearchPage,
   SessionSearchContext,
   SessionSearchContextRequest,
@@ -592,6 +594,78 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     }
     value.memory = memory.value;
   }
+  if (Object.prototype.hasOwnProperty.call(value, "usage")) {
+    const usage = value.usage as unknown;
+    if (usage !== null && usage !== undefined) {
+      if (typeof usage !== "object" || Array.isArray(usage)) {
+        throw Object.assign(new Error("usage is invalid"), {
+          errorCode: "INVALID_PARAMS",
+        });
+      }
+      const section = usage as { retentionDays?: unknown; pricing?: unknown };
+      if (
+        section.retentionDays !== undefined &&
+        section.retentionDays !== null &&
+        (!Number.isInteger(section.retentionDays) ||
+          (section.retentionDays as number) < 1 ||
+          (section.retentionDays as number) > 3650)
+      ) {
+        throw Object.assign(new Error("usage.retentionDays is invalid"), {
+          errorCode: "INVALID_PARAMS",
+        });
+      }
+      if (section.pricing !== undefined && section.pricing !== null) {
+        if (!Array.isArray(section.pricing) || section.pricing.length > 500) {
+          throw Object.assign(new Error("usage.pricing is invalid"), {
+            errorCode: "INVALID_PARAMS",
+          });
+        }
+        section.pricing.forEach((entry, index) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            throw Object.assign(
+              new Error(`usage.pricing[${index}] is invalid`),
+              { errorCode: "INVALID_PARAMS" },
+            );
+          }
+          const price = entry as Record<string, unknown>;
+          for (const [key, max] of [["providerId", 128], ["modelId", 256]] as const) {
+            const text = typeof price[key] === "string" ? (price[key] as string).trim() : "";
+            if (!text || text.length > max) {
+              throw Object.assign(
+                new Error(`usage.pricing[${index}].${key} is invalid`),
+                { errorCode: "INVALID_PARAMS" },
+              );
+            }
+          }
+          for (const key of ["inputPerMillion", "cachedPerMillion", "outputPerMillion"]) {
+            const amount = price[key];
+            if (
+              amount !== undefined &&
+              amount !== null &&
+              (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0)
+            ) {
+              throw Object.assign(
+                new Error(`usage.pricing[${index}].${key} is invalid`),
+                { errorCode: "INVALID_PARAMS" },
+              );
+            }
+          }
+          if (
+            price.currency !== undefined &&
+            price.currency !== null &&
+            (typeof price.currency !== "string" ||
+              !price.currency.trim() ||
+              price.currency.trim().length > 12)
+          ) {
+            throw Object.assign(
+              new Error(`usage.pricing[${index}].currency is invalid`),
+              { errorCode: "INVALID_PARAMS" },
+            );
+          }
+        });
+      }
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(value, "sessionEvents")) {
     const events = value.sessionEvents as unknown;
     if (!events || typeof events !== "object" || Array.isArray(events)) {
@@ -813,6 +887,12 @@ export const api = {
     invoke<SessionEventsResponse>(IPC.invoke.sessionEvents, { sessionId }),
   replaySession: (sessionId: string) =>
     invoke<SessionReplayResponse>(IPC.invoke.sessionReplay, { sessionId }),
+  getUsageSessionSummary: (sessionId: string) =>
+    invoke<UsageSessionSummary>(IPC.invoke.usageSessionSummary, { sessionId }),
+  getUsageRange: (input: { from: number; to: number }) =>
+    invoke<UsageRangeResult>(IPC.invoke.usageRange, input),
+  getUsageToday: () =>
+    invoke<UsageRangeResult>(IPC.invoke.usageToday, {}),
   openStateTree: (sessionId: string) =>
     invoke<{ sessionId: string }>(IPC.invoke.stateTreeOpen, { sessionId }),
   getSessionCollaboration: (sessionId: string) =>

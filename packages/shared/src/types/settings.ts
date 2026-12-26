@@ -15,6 +15,7 @@ import type { WebAccessSettings } from "../web-access.js";
 import type { ComputerUseSettings } from "../computer-use.js";
 import type { MemorySettings } from "../memory.js";
 import type { SessionEventsSettings } from "./session-events.js";
+import type { UsageSettings } from "./usage.js";
 
 export type ThemePreference = "system" | "light" | "dark" | `plugin:${string}`;
 
@@ -139,6 +140,11 @@ export type AppSettings = {
    * 30-day retention window; retention trims old events and writes log.trimmed.
    */
   sessionEvents?: SessionEventsSettings;
+  /**
+   * Per-operation token/cost ledger. Absent uses retentionDays=90 and an
+   * empty price table; prices are per million tokens per provider/model.
+   */
+  usage?: UsageSettings;
   /**
    * Trust policy for the network endpoints the user enters themselves: how a
    * user-supplied model base URL, MCP server, or market source is judged.

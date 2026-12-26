@@ -533,6 +533,23 @@ export function registerSessionIpc({
       sessionId: String(input?.sessionId || ""),
     });
   });
+  handle(IPC.invoke.usageSessionSummary, async (input: { sessionId: string }) => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("usage.sessionSummary", {
+      sessionId: String(input?.sessionId || ""),
+    });
+  });
+  handle(IPC.invoke.usageRange, async (input: { from?: number; to?: number } = {}) => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("usage.range", {
+      ...(typeof input?.from === "number" ? { from: input.from } : {}),
+      ...(typeof input?.to === "number" ? { to: input.to } : {}),
+    });
+  });
+  handle(IPC.invoke.usageToday, async () => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("usage.today", {});
+  });
   handle(IPC.invoke.sessionGetScratchPath, async (input: { sessionId: string }) => {
     rejectNativeMutation(input?.sessionId, "scratch access");
     if (!host) throw new Error("host unavailable");

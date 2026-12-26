@@ -14,6 +14,7 @@ import {
   scheduledReturnUsesHistory,
 } from "../features/scheduled/scheduled-return";
 import {
+  IconActivity,
   IconBot,
   IconBranch,
   IconChevronLeft,
@@ -25,6 +26,7 @@ import {
 import { TooltipButton } from "./ui";
 import { SessionTreeDialog } from "./SessionTreeDialog";
 import { BackgroundAgentsDialog } from "./BackgroundAgentsDialog";
+import { UsageDialog } from "../features/session-usage/UsageDialog";
 
 function projectName(path?: string | null, name?: string | null) {
   if (name) return name;
@@ -55,8 +57,10 @@ export function ConversationTopbar({
   const { t } = useTranslation();
   const [sessionTreeOpen, setSessionTreeOpen] = useState(false);
   const [backgroundAgentsOpen, setBackgroundAgentsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const sessions = useAppStore((s) => s.sessions);
+  const messages = useAppStore((s) => s.messages);
   const workspace = useAppStore((s) => s.workspace);
   const keybindings = useAppStore((s) => s.settings?.keybindings);
   const navStack = useAppStore((s) => s.navStack);
@@ -200,6 +204,18 @@ export function ConversationTopbar({
             <TooltipButton
               type="button"
               className="ct-icon-btn"
+              data-action="open-usage"
+              tooltip={t("usage.open")}
+              ariaLabel={t("usage.open")}
+              onClick={() => setUsageOpen(true)}
+            >
+              <IconActivity size={15} />
+            </TooltipButton>
+          ) : null}
+          {activeSessionId && !isRemoteSession(activeSession) ? (
+            <TooltipButton
+              type="button"
+              className="ct-icon-btn"
               tooltip={t("stateTree.openWindow")}
               ariaLabel={t("stateTree.openWindow")}
               onClick={() => void api.openStateTree(activeSessionId).catch(() => undefined)}
@@ -240,6 +256,14 @@ export function ConversationTopbar({
             <SessionTreeDialog
               sessionId={activeSessionId}
               onClose={() => setSessionTreeOpen(false)}
+            />
+          ) : null}
+          {usageOpen && activeSessionId && !isRemoteSession(activeSession) ? (
+            <UsageDialog
+              sessionId={activeSessionId}
+              sessionTitle={activeSession?.title}
+              messages={messages}
+              onClose={() => setUsageOpen(false)}
             />
           ) : null}
         </div>
