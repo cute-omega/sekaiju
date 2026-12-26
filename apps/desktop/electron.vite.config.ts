@@ -71,6 +71,9 @@ export default defineConfig({
           "jiti/static",
           "@picovoice/pvrecorder-node",
           "transcribe-cpp",
+          // Pure-JS WebRTC runtime; keep it in dependencies so its package
+          // entry resolves from packaged node_modules instead of bundling.
+          "werift",
         ],
         input: {
           index: resolve(__dirname, "electron/main/entry.ts"),

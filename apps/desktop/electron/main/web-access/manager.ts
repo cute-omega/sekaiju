@@ -1,6 +1,8 @@
+import type { RTCPeerConnection } from "werift";
 import { networkInterfaces } from "node:os";
 import {
   DEFAULT_WEB_ACCESS_SETTINGS,
+  DEFAULT_WEB_ACCESS_STUN_URLS,
   normalizeWebAccessSettings,
   type WebAccessRelayStatus,
   type WebAccessSettings,
@@ -36,6 +38,8 @@ export type WebAccessManagerOptions = {
   relayReconnectMaxMs?: number;
   relayNow?: () => number;
   relayRandomCode?: () => string;
+  createPeerConnection?: () => RTCPeerConnection;
+  p2pMaxConnections?: number;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,6 +90,7 @@ function disabledRelayStatus(relayUrl: string, error: string | null = null): Web
     error,
     pairingCode: null,
     pairingExpiresAt: null,
+    p2p: { connecting: 0, connected: 0 },
   };
 }
 
@@ -109,6 +114,8 @@ export class WebAccessManager {
   private readonly relayReconnectMaxMs?: number;
   private readonly relayNow?: () => number;
   private readonly relayRandomCode?: () => string;
+  private readonly createPeerConnection?: () => RTCPeerConnection;
+  private readonly p2pMaxConnections?: number;
   private readonly tokenStore: WebAccessTokenStore;
   private readonly handler: WebAccessRequestHandler;
   private readonly relayCredentials: WebAccessRelayCredentialsStore;
@@ -116,7 +123,7 @@ export class WebAccessManager {
   private server: WebAccessServer | null = null;
   private startedWith: { host: string; port: number } | null = null;
   private relayTunnel: WebAccessRelayTunnel | null = null;
-  private relayStartedWith: { relayUrl: string } | null = null;
+  private relayStartedWith: { relayUrl: string; stunUrlsKey: string } | null = null;
   private relayError: string | null = null;
   private error: string | null = null;
   private chain: Promise<void> = Promise.resolve();
@@ -131,6 +138,8 @@ export class WebAccessManager {
     this.relayReconnectMaxMs = options.relayReconnectMaxMs;
     this.relayNow = options.relayNow;
     this.relayRandomCode = options.relayRandomCode;
+    this.createPeerConnection = options.createPeerConnection;
+    this.p2pMaxConnections = options.p2pMaxConnections;
     this.tokenStore = new WebAccessTokenStore(options.dataDir);
     this.handler = new WebAccessRequestHandler({
       dataDir: options.dataDir,
@@ -189,7 +198,10 @@ export class WebAccessManager {
       // Relay requests authenticate through the same handler, so make sure
       // the access token exists even if the LAN listener failed to bind.
       await this.handler.ensureToken().catch(() => undefined);
-      await this.applyRelay(next.relayUrl ?? "");
+      await this.applyRelay(
+        next.relayUrl ?? "",
+        next.stunUrls ?? [...DEFAULT_WEB_ACCESS_STUN_URLS],
+      );
       return this.getStatus();
     });
   }
@@ -230,6 +242,7 @@ export class WebAccessManager {
         error: this.relayError,
         pairingCode: null,
         pairingExpiresAt: null,
+        p2p: { connecting: 0, connected: 0 },
       };
     }
     return {
@@ -284,7 +297,10 @@ export class WebAccessManager {
     });
   }
 
-  private async applyRelay(relayUrl: string): Promise<void> {
+  private async applyRelay(
+    relayUrl: string,
+    stunUrls: string[],
+  ): Promise<void> {
     if (!relayUrl) {
       await this.stopRelayTunnel();
       this.relayError = null;
@@ -298,9 +314,11 @@ export class WebAccessManager {
       this.relayError = "Could not prepare relay credentials";
       return;
     }
+    const stunUrlsKey = JSON.stringify(stunUrls);
     if (
       this.relayTunnel &&
-      this.relayStartedWith?.relayUrl === relayUrl
+      this.relayStartedWith?.relayUrl === relayUrl &&
+      this.relayStartedWith.stunUrlsKey === stunUrlsKey
     ) {
       return;
     }
@@ -318,9 +336,12 @@ export class WebAccessManager {
       reconnectMaxMs: this.relayReconnectMaxMs,
       now: this.relayNow,
       randomCode: this.relayRandomCode,
+      stunUrls,
+      createPeerConnection: this.createPeerConnection,
+      p2pMaxConnections: this.p2pMaxConnections,
     });
     this.relayTunnel = tunnel;
-    this.relayStartedWith = { relayUrl };
+    this.relayStartedWith = { relayUrl, stunUrlsKey };
     this.relayError = null;
     tunnel.start();
   }

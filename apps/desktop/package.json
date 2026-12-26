@@ -33,7 +33,8 @@
   "dependencies": {
     "@picovoice/pvrecorder-node": "1.2.9",
     "transcribe-cpp": "0.2.2",
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "werift": "^0.29.4"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.1.0",

@@ -1,5 +1,7 @@
 import { WebSocket } from "ws";
+import type { RTCPeerConnection } from "werift";
 import {
+  DEFAULT_WEB_ACCESS_STUN_URLS,
   WEB_ACCESS_RELAY_FRAME_VERSION,
   WEB_ACCESS_RELAY_PAIR_CODE_TTL_MS,
   generatePairingCode,
@@ -7,9 +9,10 @@ import {
   type WebAccessRelayStatus,
 } from "@pi-desktop/shared";
 import type {
-  WebAccessRequest,
   WebAccessRequestHandler,
 } from "./server";
+import { handleRelayRequestFrame } from "./relay-request";
+import { WebAccessP2PManager } from "./p2p/manager";
 
 export const DEFAULT_RELAY_RECONNECT_BASE_MS = 1_000;
 export const DEFAULT_RELAY_RECONNECT_MAX_MS = 30_000;
@@ -57,19 +60,15 @@ export type WebAccessRelayTunnelOptions = {
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
   pairingTtlMs?: number;
+  stunUrls?: readonly string[];
+  createPeerConnection?: () => RTCPeerConnection;
+  p2pMaxConnections?: number;
 };
 
 type RelayConnectionState = "connecting" | "connected" | "disconnected";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function isFrameId(value: unknown): value is number | string {
-  return (
-    (typeof value === "number" && Number.isFinite(value)) ||
-    typeof value === "string"
-  );
 }
 
 function frameText(data: unknown): string | null {
@@ -110,6 +109,7 @@ export class WebAccessRelayTunnel {
   private readonly roomId: string;
   private readonly deviceToken: string;
   private readonly handler: WebAccessRequestHandler;
+  private readonly stunUrls: string[];
   private readonly log?: WebAccessRelayLog;
   private readonly socketFactory: (url: string) => RelaySocketLike;
   private readonly now: () => number;
@@ -126,12 +126,16 @@ export class WebAccessRelayTunnel {
   private stopped = false;
   private started = false;
   private pairing: { code: string; expiresAt: number } | null = null;
+  private readonly p2p: WebAccessP2PManager;
 
   constructor(options: WebAccessRelayTunnelOptions) {
     this.relayUrl = options.relayUrl;
     this.roomId = options.roomId;
     this.deviceToken = options.deviceToken;
     this.handler = options.handler;
+    this.stunUrls = [
+      ...(options.stunUrls ?? DEFAULT_WEB_ACCESS_STUN_URLS),
+    ];
     this.log = options.log;
     this.socketFactory =
       options.socketFactory ?? ((url) => new WebSocket(url));
@@ -143,6 +147,25 @@ export class WebAccessRelayTunnel {
       options.reconnectMaxMs ?? DEFAULT_RELAY_RECONNECT_MAX_MS;
     this.pairingTtlMs =
       options.pairingTtlMs ?? WEB_ACCESS_RELAY_PAIR_CODE_TTL_MS;
+    this.p2p = new WebAccessP2PManager({
+      handler: this.handler,
+      stunUrls: this.stunUrls,
+      sendSignal: (clientId, signal) => {
+        this.sendFrame({
+          v: WEB_ACCESS_RELAY_FRAME_VERSION,
+          id: 0,
+          type: "signal",
+          clientId,
+          signal,
+        });
+      },
+      log: this.log
+        ? (level, message, data) => this.log?.(level, message, data)
+        : undefined,
+      onStatusChange: () => this.emitStatus(),
+      createPeerConnection: options.createPeerConnection,
+      maxConnections: options.p2pMaxConnections,
+    });
   }
 
   subscribe(listener: (status: WebAccessRelayStatus) => void): () => void {
@@ -162,6 +185,7 @@ export class WebAccessRelayTunnel {
       error: this.error,
       pairingCode: this.pairing?.code ?? null,
       pairingExpiresAt: this.pairing?.expiresAt ?? null,
+      p2p: this.p2p.getStatus(),
     };
   }
 
@@ -181,6 +205,7 @@ export class WebAccessRelayTunnel {
 
   revokeAllClients(): void {
     this.ensurePairingCode(true);
+    this.p2p.closeAll();
     if (this.socket?.readyState === 1 && this.pairing) {
       this.sendFrame({
         v: WEB_ACCESS_RELAY_FRAME_VERSION,
@@ -197,6 +222,7 @@ export class WebAccessRelayTunnel {
   async stop(): Promise<void> {
     this.stopped = true;
     this.started = false;
+    this.p2p.closeAll();
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
@@ -258,11 +284,23 @@ export class WebAccessRelayTunnel {
       if (frame.type === "req") {
         void this.handleRequest(frame);
       } else if (
+        frame.type === "signal" &&
+        typeof frame.clientId === "string" &&
+        frame.clientId
+      ) {
+        void this.p2p.handleSignal(frame.clientId, frame.signal);
+      } else if (
         frame.type === "event" &&
         frame.event === "client_joined" &&
         typeof frame.clientId === "string"
       ) {
         void this.sendGrant(frame.clientId);
+      } else if (
+        frame.type === "event" &&
+        frame.event === "client_left" &&
+        typeof frame.clientId === "string"
+      ) {
+        this.p2p.closeClient(frame.clientId);
       }
     });
     socket.on("error", () => {
@@ -287,6 +325,7 @@ export class WebAccessRelayTunnel {
   }
 
   private handleDisconnect(message: string): void {
+    this.p2p.closeAll();
     if (this.stopped) {
       this.setState("disconnected", null);
       return;
@@ -380,118 +419,22 @@ export class WebAccessRelayTunnel {
       event: "grant",
       clientId,
       token,
+      stunUrls: this.stunUrls,
     });
   }
 
   private async handleRequest(
     frame: Record<string, unknown>,
   ): Promise<void> {
-    const id = isFrameId(frame.id) ? frame.id : 0;
     const clientId =
       typeof frame.clientId === "string" && frame.clientId
         ? frame.clientId
         : undefined;
-    if (
-      !isFrameId(frame.id) ||
-      typeof frame.method !== "string" ||
-      !frame.method.trim() ||
-      typeof frame.path !== "string" ||
-      !frame.path.startsWith("/")
-    ) {
-      this.sendFrame({
-        v: WEB_ACCESS_RELAY_FRAME_VERSION,
-        id,
-        type: "err",
-        status: 400,
-        error: "invalid request frame",
-        code: "INVALID_PARAMS",
-        ...(clientId ? { clientId } : {}),
-      });
-      return;
-    }
-    let headers: Record<string, string> = {};
-    if (frame.headers !== undefined) {
-      if (!isRecord(frame.headers)) {
-        this.sendFrame({
-          v: WEB_ACCESS_RELAY_FRAME_VERSION,
-          id,
-          type: "err",
-          status: 400,
-          error: "headers must be an object of strings",
-          code: "INVALID_PARAMS",
-          ...(clientId ? { clientId } : {}),
-        });
-        return;
-      }
-      for (const [key, value] of Object.entries(frame.headers)) {
-        if (typeof value === "string") headers[key] = value;
-      }
-    }
-    let body: string | undefined;
-    if (frame.body !== undefined) {
-      try {
-        body = JSON.stringify(frame.body);
-      } catch {
-        this.sendFrame({
-          v: WEB_ACCESS_RELAY_FRAME_VERSION,
-          id,
-          type: "err",
-          status: 400,
-          error: "body is not serializable",
-          code: "INVALID_PARAMS",
-          ...(clientId ? { clientId } : {}),
-        });
-        return;
-      }
-    }
-    const request: WebAccessRequest = {
-      method: frame.method,
-      url: frame.path,
-      headers,
-      body,
-    };
-    try {
-      const response = await this.handler.handle(request);
-      const parsed = parseJsonObject(response.body);
-      if (response.status >= 200 && response.status < 300) {
-        this.sendFrame({
-          v: WEB_ACCESS_RELAY_FRAME_VERSION,
-          id: frame.id,
-          type: "res",
-          status: response.status,
-          body: parsed ?? response.body,
-          ...(clientId ? { clientId } : {}),
-        });
-        return;
-      }
-      const message =
-        parsed && typeof parsed.error === "string"
-          ? parsed.error
-          : "request failed";
-      const code =
-        parsed && typeof parsed.code === "string" ? parsed.code : "INTERNAL";
-      this.sendFrame({
-        v: WEB_ACCESS_RELAY_FRAME_VERSION,
-        id: frame.id,
-        type: "err",
-        status: response.status,
-        error: message,
-        code,
-        ...(parsed && parsed.conflict !== undefined
-          ? { conflict: parsed.conflict }
-          : {}),
-        ...(clientId ? { clientId } : {}),
-      });
-    } catch {
-      this.sendFrame({
-        v: WEB_ACCESS_RELAY_FRAME_VERSION,
-        id: frame.id,
-        type: "err",
-        status: 500,
-        error: "request failed",
-        code: "INTERNAL",
-        ...(clientId ? { clientId } : {}),
-      });
-    }
+    await handleRelayRequestFrame(
+      this.handler,
+      frame,
+      (reply) => this.sendFrame(reply),
+      clientId,
+    );
   }
 }
