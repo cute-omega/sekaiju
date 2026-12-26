@@ -7,8 +7,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = join(here, "../../..");
-const exampleDir = join(repoRoot, "examples/plugins/env-resource-provider");
+const pluginDir = join(here, "../resources/plugins/sekaiju.env-resource");
 const hostEntry = join(here, "../electron/main/plugin-host-process.mjs");
 
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
@@ -27,7 +26,7 @@ function forkPluginProcess({ entry }) {
 }
 
 test("env-resource-provider exposes session_env list/set/unset and commands", { timeout: 15_000 }, async (t) => {
-  const providerKey = "plugin:demo.env-resource:env";
+  const providerKey = "plugin:sekaiju.env-resource:env";
   let overlay = [];
   const calls = [];
   const runtime = new PluginRuntime({
@@ -40,7 +39,7 @@ test("env-resource-provider exposes session_env list/set/unset and commands", { 
         return {
           sessionId,
           providers: overlay.length
-            ? [{ providerKey, pluginId: "demo.env-resource", providerId: "env", entries: overlay.map((entry) => ({ ...entry })) }]
+            ? [{ providerKey, pluginId: "sekaiju.env-resource", providerId: "env", entries: overlay.map((entry) => ({ ...entry })) }]
             : [],
           environment: [],
         };
@@ -55,7 +54,7 @@ test("env-resource-provider exposes session_env list/set/unset and commands", { 
   t.after(async () => {
     for (const loaded of runtime.listLoaded()) await runtime.unload(loaded.manifest.id);
   });
-  await runtime.loadFromPath(exampleDir, ["state.resourceProvider", "agent.tool.register", "ui.view"]);
+  await runtime.loadFromPath(pluginDir, ["state.resourceProvider", "agent.tool.register", "ui.view"]);
   const tool = runtime.getTools().find((entry) => entry.name === "session_env");
   assert.ok(tool, "session_env tool should be registered");
   assert.deepEqual(tool.planSafeActions, ["list"]);
@@ -138,10 +137,10 @@ test("env-resource-provider exposes session_env list/set/unset and commands", { 
 });
 
 test("env-panel view lists masked overlay entries and drives setEnvironment", async () => {
-  const manifest = JSON.parse(await readFile(join(exampleDir, "manifest.json"), "utf8"));
+  const manifest = JSON.parse(await readFile(join(pluginDir, "manifest.json"), "utf8"));
   const view = manifest.contributes.views.find((entry) => entry.id === "env-panel");
   assert.ok(view, "env-panel view should be declared");
-  const htmlPath = join(exampleDir, view.entry);
+  const htmlPath = join(pluginDir, view.entry);
   const html = await readFile(htmlPath, "utf8");
   assert.match(html, /stateResources\.getEnvironment/);
   assert.match(html, /stateResources\.setEnvironment/);

@@ -1,8 +1,8 @@
-# SQLite Resource demo
+# SQLite Resource
 
-This plugin demonstrates a non-directory state-tree resource provider for a
+This bundled plugin provides a non-directory state-tree resource provider for a
 workspace-relative SQLite database. It declares the `sqlite` provider
-(`plugin:demo.sqlite-resource:sqlite`, title `SQLite database`) with
+(`plugin:sekaiju.sqlite-resource:sqlite`, title `SQLite database`) with
 `capture / diff / restore` under the `state.resourceProvider` permission.
 
 ## Configuration
@@ -44,5 +44,5 @@ opaque `snapshotRef`, bounded summary, rows, links, and GC reachability.
 Validate the package with the workspace devkit:
 
 ```bash
-pnpm pi-plugin check examples/plugins/sqlite-resource-provider
+pnpm pi-plugin check apps/desktop/resources/plugins/sekaiju.sqlite-resource
 ```

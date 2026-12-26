@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pluginPath = join(here, "../../../examples/plugins/sqlite-resource-provider/main.js");
+const pluginPath = join(here, "../resources/plugins/sekaiju.sqlite-resource/main.js");
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite");
 

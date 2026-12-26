@@ -36,31 +36,16 @@ Panel chrome contract:
   `top: var(--pi-plugin-titlebar-height, 46px)`. The plugin owns that UI and
   should add `-webkit-app-region: no-drag` to its interactive controls.
 
-## state-resource-provider
+## Built-in resource plugins
 
-Demo plugin demonstrating `contributes.stateResourceProviders` and the
-`state.resourceProvider` permission. It snapshots a workspace `notes.json` file
-under the host-supplied provider storage directory and participates in state
-capture, drift confirmation, switch, and fork. See
-[state-resource-provider/README.md](state-resource-provider/README.md).
+The three resource-provider plugins ship with the app under
+`apps/desktop/resources/plugins` instead of here:
 
-## env-resource-provider
-
-Demo for the Phase 7 session environment overlay:
-`contributes.stateResourceProviders` snapshots the provider's overlay entries
-(never the host environment or a `.env` file), reports drift as variable names
-only, and returns target entries on restore so host-core replaces the provider's
-session overlay atomically. It also contributes the `session_env` agent tool,
-two command-palette commands, and a masked `env-panel` work-panel view. See
-[env-resource-provider/README.md](env-resource-provider/README.md).
-
-## sqlite-resource-provider
-
-Demo for a workspace-relative SQLite database resource provider. It reads the
-`databasePath` setting, snapshots with `node:sqlite` `VACUUM INTO` (falling back
-to a database + `-wal`/`-shm` file copy), reports added/deleted/modified drift,
-and restores the database after clearing stale WAL companions. See
-[sqlite-resource-provider/README.md](sqlite-resource-provider/README.md).
+- `sekaiju.env-resource` — session environment overlay provider with the
+  `session_env` tool, commands, and masked `env-panel` view.
+- `sekaiju.state-resource` — workspace `notes.json` state resource provider.
+- `sekaiju.sqlite-resource` — workspace-relative SQLite database resource
+  provider.
 
 ## ui-slots-lab
 

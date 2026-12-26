@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "sekaiju.sqlite-resource",
+  "name": "SQLite Resource",
+  "version": "0.1.0",
+  "description": "Bundled plugin provider: snapshot and restore a workspace-relative SQLite database as a state-tree resource.",
+  "i18n": {
+    "en": {
+      "name": "SQLite Resource",
+      "description": "Bundled plugin provider: snapshot and restore a workspace-relative SQLite database as a state-tree resource.",
+      "safetyNotes": "Reads and writes only the configured database path inside the session workspace (plus its -wal/-shm companions) and content-addressed snapshot files under the host-supplied provider storage directory. Absolute paths, drive paths, UNC paths, and '..' segments are rejected. No network access."
+    },
+    "zh-CN": {
+      "name": "SQLite 资源",
+      "description": "随安装包发布的资源插件：把工作区相对路径的 SQLite 数据库作为状态树资源进行快照与恢复。",
+      "safetyNotes": "只读写会话工作区内的配置数据库路径（及其 -wal/-shm 伴随文件），以及宿主提供的 provider 存储目录下按内容寻址的快照文件。绝对路径、盘符路径、UNC 路径和 '..' 片段均会被拒绝。无网络访问。"
+    }
+  },
+  "author": "Sekaiju",
+  "main": "main.js",
+  "permissions": ["state.resourceProvider"],
+  "requiresExtensions": ["sekaiju.stateResources/1"],
+  "categories": ["resources", "official"],
+  "safetyNotes": "Reads and writes only the configured database path inside the session workspace (plus its -wal/-shm companions) and content-addressed snapshot files under the host-supplied provider storage directory. Absolute paths, drive paths, UNC paths, and '..' segments are rejected. No network access.",
+  "changelog": "Release 0.1.0: ships as the bundled workspace-relative SQLite state resource provider.",
+  "contributes": {
+    "settings": [
+      {
+        "key": "databasePath",
+        "title": "Database path",
+        "description": "SQLite database path relative to the session workspace (absolute paths and '..' are rejected).",
+        "type": "string",
+        "default": "app.sqlite"
+      }
+    ],
+    "stateResourceProviders": [
+      {
+        "id": "sqlite",
+        "title": "SQLite database",
+        "capabilities": ["capture", "diff", "restore"]
+      }
+    ]
+  },
+  "engines": {
+    "piDesktop": ">=0.20.0"
+  }
+}

@@ -157,6 +157,42 @@ test("Advisor is temporarily not bundled", () => {
   assert.equal(existsSync(resolve("resources/plugins/pi.advisor")), false);
 });
 
+test("the Sekaiju resource plugins ship as bundled plugins with localized metadata", () => {
+  const ids = [
+    "sekaiju.env-resource",
+    "sekaiju.state-resource",
+    "sekaiju.sqlite-resource",
+  ];
+  for (const id of ids) {
+    const dir = `resources/plugins/${id}`;
+    const entry = JSON.parse(read(`${dir}/manifest.json`));
+    assert.equal(entry.id, id);
+    assert.equal(entry.author, "Sekaiju");
+    assert.equal(entry.engines.piDesktop, ">=0.20.0");
+    assert.deepEqual(entry.categories, ["resources", "official"]);
+    assert.ok(entry.safetyNotes.trim());
+    assert.ok(entry.changelog.trim());
+    assert.deepEqual(entry.requiresExtensions, ["sekaiju.stateResources/1"]);
+    assert.ok(entry.permissions.includes("state.resourceProvider"));
+    assert.ok(entry.contributes.stateResourceProviders.length >= 1);
+    for (const locale of ["en", "zh-CN"]) {
+      for (const field of ["name", "description", "safetyNotes"]) {
+        assert.equal(typeof entry.i18n[locale][field], "string");
+        assert.ok(entry.i18n[locale][field].trim(), `${id} i18n.${locale}.${field}`);
+      }
+    }
+    assert.ok(existsSync(resolve(`${dir}/README.md`)), `${id} ships its README`);
+  }
+  const env = JSON.parse(read("resources/plugins/sekaiju.env-resource/manifest.json"));
+  assert.equal(typeof env.contributes.views[0].title.en, "string");
+  assert.equal(typeof env.contributes.views[0].title["zh-CN"], "string");
+  assert.ok(env.contributes.commands.length >= 2);
+  assert.ok(env.contributes.agentTools.length >= 1);
+  for (const old of ["env-resource-provider", "state-resource-provider", "sqlite-resource-provider"]) {
+    assert.equal(existsSync(resolve(`examples/plugins/${old}`)), false);
+  }
+});
+
 test("bundled plugins are packaged and located at runtime", () => {
   assert.ok(
     packageJson.build.extraResources.some(

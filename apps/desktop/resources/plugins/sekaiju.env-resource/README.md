@@ -1,8 +1,8 @@
-# Session Environment Overlay demo
+# Session Environment Overlay
 
-This plugin demonstrates a non-directory state-tree resource provider built on
-the Phase 7 **session environment overlay** contract. The host stores a
-per-session overlay owned by the `env` provider (`plugin:demo.env-resource:env`)
+This bundled plugin provides a non-directory state-tree resource provider built
+on the **session environment overlay** contract. The host stores a per-session
+overlay owned by the `env` provider (`plugin:sekaiju.env-resource:env`)
 and applies it to Bash child processes after inherited host variables and host
 injections. This plugin never reads or writes a workspace `.env` file and never
 copies the host process environment.
@@ -86,5 +86,5 @@ forked sessions.
 Validate the package with the workspace devkit:
 
 ```bash
-pnpm pi-plugin check examples/plugins/env-resource-provider
+pnpm pi-plugin check apps/desktop/resources/plugins/sekaiju.env-resource
 ```

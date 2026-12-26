@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "sekaiju.env-resource",
+  "name": "Session Environment Overlay",
+  "version": "0.2.0",
+  "description": "Bundled plugin provider: snapshot the session environment overlay, report variable-name-only drift, restore overlay entries on state switch or fork, and manage the overlay through a tool, commands, and a view.",
+  "i18n": {
+    "en": {
+      "name": "Session Environment Overlay",
+      "description": "Bundled plugin provider: snapshot the session environment overlay, report variable-name-only drift, restore overlay entries on state switch or fork, and manage the overlay through a tool, commands, and a view.",
+      "safetyNotes": "Never reads or writes workspace .env files and never copies the host process environment. Snapshot files store the overlay entries (names and values) content-addressed under the host-supplied provider storage directory; capture/diff deltas expose variable names only, and the panel view masks values until revealed locally."
+    },
+    "zh-CN": {
+      "name": "会话环境覆盖层",
+      "description": "随安装包发布的资源插件：快照会话环境覆盖层、仅按变量名报告漂移、在状态切换或 fork 时恢复覆盖层条目，并通过工具、命令与面板视图管理覆盖层。",
+      "safetyNotes": "从不读写工作区 .env 文件，也不复制宿主进程环境。快照文件按内容寻址保存在宿主提供的 provider 存储目录下，包含覆盖层的变量名和值；capture/diff 的 delta 只暴露变量名，面板视图在本地显示前始终掩码值。"
+    }
+  },
+  "author": "Sekaiju",
+  "main": "main.js",
+  "permissions": ["state.resourceProvider", "agent.tool.register", "ui.view"],
+  "requiresExtensions": ["sekaiju.stateResources/1"],
+  "categories": ["resources", "official"],
+  "safetyNotes": "Never reads or writes workspace .env files and never copies the host process environment. Snapshot files store the overlay entries (names and values) content-addressed under the host-supplied provider storage directory; capture/diff deltas expose variable names only, and the panel view masks values until revealed locally.",
+  "changelog": "Release 0.2.0: ships as the bundled session environment overlay resource provider.",
+  "contributes": {
+    "commands": [
+      {
+        "id": "env.clear",
+        "title": "Session environment: Clear overlay",
+        "keywords": ["env", "environment", "clear"],
+        "category": "Session environment"
+      },
+      {
+        "id": "env.show",
+        "title": "Session environment: Show overlay",
+        "keywords": ["env", "environment", "show", "list"],
+        "category": "Session environment"
+      }
+    ],
+    "agentTools": [
+      {
+        "name": "session_env",
+        "description": "List, set, or unset variables in this plugin's session environment overlay. list never returns values; set/unset return variable names.",
+        "risk": "medium",
+        "planSafeActions": ["list"],
+        "schema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": ["list", "set", "unset"],
+              "description": "Overlay action to perform"
+            },
+            "name": {
+              "type": "string",
+              "description": "Variable name for set/unset"
+            },
+            "value": {
+              "type": "string",
+              "description": "Variable value for set (use unset to remove)"
+            }
+          },
+          "required": ["action"]
+        }
+      }
+    ],
+    "views": [
+      {
+        "id": "env-panel",
+        "title": {
+          "en": "Session Environment",
+          "zh-CN": "会话环境"
+        },
+        "icon": "key",
+        "entry": "views/env-panel.html",
+        "order": 20
+      }
+    ],
+    "stateResourceProviders": [
+      {
+        "id": "env",
+        "title": "Session environment",
+        "capabilities": ["capture", "diff", "restore"]
+      }
+    ]
+  },
+  "engines": {
+    "piDesktop": ">=0.20.0"
+  }
+}

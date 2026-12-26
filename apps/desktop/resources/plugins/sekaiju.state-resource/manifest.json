@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "sekaiju.state-resource",
+  "name": "Notes State Resource",
+  "version": "0.1.0",
+  "description": "Bundled plugin provider: snapshot a workspace notes.json file as a non-directory state-tree resource.",
+  "i18n": {
+    "en": {
+      "name": "Notes State Resource",
+      "description": "Bundled plugin provider: snapshot a workspace notes.json file as a non-directory state-tree resource.",
+      "safetyNotes": "Only reads and writes notes.json inside the session workspace and content-addressed snapshot files under the host-supplied provider storage directory. No network access and no access outside the workspace."
+    },
+    "zh-CN": {
+      "name": "笔记状态资源",
+      "description": "随安装包发布的资源插件：把工作区的 notes.json 文件作为非目录状态树资源进行快照。",
+      "safetyNotes": "只读写会话工作区内的 notes.json，以及宿主提供的 provider 存储目录下按内容寻址的快照文件。无网络访问，也不访问工作区之外的路径。"
+    }
+  },
+  "author": "Sekaiju",
+  "main": "main.js",
+  "permissions": ["state.resourceProvider"],
+  "requiresExtensions": ["sekaiju.stateResources/1"],
+  "categories": ["resources", "official"],
+  "safetyNotes": "Only reads and writes notes.json inside the session workspace and content-addressed snapshot files under the host-supplied provider storage directory. No network access and no access outside the workspace.",
+  "changelog": "Release 0.1.0: ships as the bundled notes.json state resource provider.",
+  "contributes": {
+    "stateResourceProviders": [
+      {
+        "id": "notes",
+        "title": "Notes JSON file",
+        "capabilities": ["capture", "diff", "restore", "classify"]
+      }
+    ]
+  },
+  "engines": {
+    "piDesktop": ">=0.20.0"
+  }
+}
