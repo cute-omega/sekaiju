@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Policy-Sync: 2026-12-26.1
+Policy-Sync: 2026-12-26.2
 
 Mandatory rules for AI coding agents working in PI-Desktop.
 
@@ -982,3 +982,25 @@ not actually executed.
   computer-use agent swarm; NRI Senju Family is an established product).
 * A naming change is a product decision, not a drive-by edit: check same-niche
   collisions (search + domain) before proposing one.
+
+---
+
+## 21. Sekaiju Plugin Standard
+
+* The upstream PI-Desktop `schemaVersion: 1` manifest contract is the base
+  contract and must not be forked or renamed. Sekaiju-specific additions are
+  optional fields and APIs under **Sekaiju Plugin Extensions v1**
+  (`docs/spec/07-plugins/17-sekaiju-plugin-extensions.md`).
+* A plugin that depends on an extension must declare it in
+  `manifest.requiresExtensions` (for example `sekaiju.stateResources/1`). The
+  host must refuse an unsupported extension at install/load with
+  `EXTENSION_UNSUPPORTED`; never install or load it as a silent no-op.
+* `sekaiju.*` plugin ids are reserved for built-in plugins shipped in this
+  repository. Third-party plugins use their own namespace (for example
+  `io.github.<user>.<name>`); `pi.*` and `demo.*` are not issued to third
+  parties either.
+* Do not claim that Sekaiju extensions or extension plugins are accepted by the
+  upstream PI-Desktop marketplace (`plugins.aiuo.net`). There is no third-party
+  submission channel for extension plugins; delivery is local `.piplug`
+  packages produced by `pi-plugin pack` and installed with "Install plugin
+  package".

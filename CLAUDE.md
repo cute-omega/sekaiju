@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Policy-Sync: 2026-12-26.1
+Policy-Sync: 2026-12-26.2
 
 Instructions for Claude Code CLI and Claude Cowork on PI-Desktop.
 
@@ -340,3 +340,12 @@ Security reports are private via `SECURITY.md` — never open a public issue for
 When unsure which layer owns a concern, follow the frozen process model and existing domain modules — do not invent a new boundary without an ADR.
 
 **Product naming:** Chinese name 归元千树, English name Sekaiju (世界樹). "Kiri" (桐) is a back-story nickname only - never in UI, docs, package names, or external copy.
+
+---
+
+## Sekaiju plugin standard
+
+- The upstream PI-Desktop `schemaVersion: 1` manifest contract is the base contract; do not fork or rename it. Sekaiju additions are optional fields and APIs under **Sekaiju Plugin Extensions v1** (`docs/spec/07-plugins/17-sekaiju-plugin-extensions.md`).
+- Plugins using an extension declare `requiresExtensions` (for example `sekaiju.stateResources/1`); unsupported extensions are refused at install/load with `EXTENSION_UNSUPPORTED`, never a silent no-op.
+- `sekaiju.*` ids are reserved for built-in plugins shipped in this repository; third-party plugins use their own namespace (for example `io.github.<user>.<name>`); `pi.*` and `demo.*` are not issued to third parties.
+- There is no third-party submission channel for extension plugins and do not claim the upstream marketplace (`plugins.aiuo.net`) accepts them; deliver local `.piplug` packages from `pi-plugin pack`.
