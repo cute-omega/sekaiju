@@ -186,6 +186,10 @@
 - 决策日志：`docs/spec/08-meta/decisions-log.md`
 - ADR：`docs/adr/`
 - 示例插件：`examples/plugins/hello`
+- 内置资源插件：`apps/desktop/resources/plugins/sekaiju.env-resource`、
+  `sekaiju.state-resource`、`sekaiju.sqlite-resource`
+- Sekaiju 插件扩展标准：
+  `docs/spec/07-plugins/17-sekaiju-plugin-extensions.md`
 
 ## 交货状态
 

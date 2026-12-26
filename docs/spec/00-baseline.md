@@ -224,6 +224,10 @@
 - Decisions log: `docs/spec/08-meta/decisions-log.md`
 - ADRs: `docs/adr/`
 - Example plugin: `examples/plugins/hello`
+- Built-in resource plugins: `apps/desktop/resources/plugins/sekaiju.env-resource`,
+  `sekaiju.state-resource`, `sekaiju.sqlite-resource`
+- Sekaiju plugin extension standard:
+  `docs/spec/07-plugins/17-sekaiju-plugin-extensions.md`
 
 ## Delivery Status
 

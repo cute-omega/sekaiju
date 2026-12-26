@@ -388,7 +388,11 @@ CREATE TABLE session_state_heads (
   host-core with existing `PLUGIN_INVALID` error style. Only enabled plugins'
   manifests are considered; the provider key is
   `plugin:<pluginId>:<providerId>`. Doc mirrors, devkit checks, and the plugin
-  permissions matrix list the permission as high risk.
+  permissions matrix list the permission as high risk. Resource-provider
+  plugins declare `requiresExtensions: ["sekaiju.stateResources/1"]`; a host
+  that does not implement that extension refuses them with
+  `EXTENSION_UNSUPPORTED` instead of loading them without the API
+  ([17-sekaiju-plugin-extensions.md](../07-plugins/17-sekaiju-plugin-extensions.md)).
 - **Runtime registration**: plugin main registers callbacks with
   `pi.stateResources.registerProvider({ id, capture?, diff?, restore?, classify? })`
   and can call `unregisterProvider(id)`. Callback keys registered must be a
@@ -488,18 +492,19 @@ CREATE TABLE session_state_heads (
 - A forked session also copies the source session's environment overlay rows in
   the same fork-creation transaction, so the new branch keeps the environment
   active after any confirmed provider restore.
-- A worked provider example lives at
-  `examples/plugins/env-resource-provider` (session environment overlay
-  snapshots: capture/diff/restore, variable-name-only deltas, canonical
-  `storageDir/<sha256>.json` snapshots, no `.env` file access), passing the
-  plugin devkit `check` command; see its README. It also exposes the
-  `session_env` agent tool (list/set/unset in the active session), clear/show
-  commands, and a masked `env-panel` work-panel view backed by
-  `stateResources.getEnvironment` / `setEnvironment`. The Phase 6 example at
-  `examples/plugins/state-resource-provider` remains the notes-file provider
-  demo, and `examples/plugins/sqlite-resource-provider` demonstrates a
-  workspace-relative SQLite database resource provider using `VACUUM INTO`
-  with a `file-copy` fallback.
+- Three built-in resource plugins ship under
+  `apps/desktop/resources/plugins` and declare
+  `requiresExtensions: ["sekaiju.stateResources/1"]` (spec 17), passing the
+  plugin devkit `check` command: `sekaiju.env-resource` snapshots the session
+  environment overlay (capture/diff/restore, variable-name-only deltas,
+  canonical `storageDir/<sha256>.json` snapshots, no `.env` file access) and
+  also exposes the `session_env` agent tool (list/set/unset in the active
+  session), clear/show commands, and a masked `env-panel` work-panel view
+  backed by `stateResources.getEnvironment` / `setEnvironment`;
+  `sekaiju.state-resource` is the notes-file provider; and
+  `sekaiju.sqlite-resource` is a workspace-relative SQLite database resource
+  provider using `VACUUM INTO` with a `file-copy` fallback. See each
+  plugin's README.
 
 ### 2.6 Read model, RPC, and separate window
 
@@ -806,7 +811,8 @@ switch.
 - UI/docs/example: preview popover renders provider summaries in all nine
   locales; synchronized spec 23, RPC protocol, manifest/API/IPC/permission docs
   and component spec in English and Chinese; add
-  `examples/plugins/state-resource-provider` passing `pi-plugin check`.
+  the built-in `apps/desktop/resources/plugins/sekaiju.state-resource` passing
+  `pi-plugin check`.
 - Verify: host-core provider capture/unmanaged/failure/timeout/limit, switch
   and fork drift/backup/restore/failure/unavailability, shared row GC, schema
   v26→v27 migration and RPC dispatch; desktop bridge registration/invoke/unload
@@ -827,8 +833,9 @@ switch.
 - Plugin API: `pi.stateResources.setEnvironment(providerId, entries)` with
   `PLUGIN_INVALID` errors for undeclared/unregistered providers, plus host-core
   RPC `stateResources.setEnvironment` / `stateResources.getEnvironment`.
-  Rewrite `examples/plugins/env-resource-provider` to snapshot the overlay
-  instead of reading a workspace `.env` file; remove the temporary dotenv loader.
+  The built-in `apps/desktop/resources/plugins/sekaiju.env-resource` snapshots
+  the overlay instead of reading a workspace `.env` file; the temporary
+  dotenv loader is removed.
 - Verify: v27→v28 migration idempotence; overlay write/replace/bounds/name/
   forbidden-key tests; provider capture/diff environment input and restore
   overlay replacement; Bash set/remove/order tests across shell dialects;

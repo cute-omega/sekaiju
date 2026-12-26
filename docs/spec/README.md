@@ -74,7 +74,8 @@ docs/spec/
 3. `07-plugins/02-plugin-manifest-schema.md`
 4. `07-plugins/03-plugin-api.md`
 5. `07-plugins/10-plugin-devex.md`
-6. `examples/plugins/hello`
+6. `07-plugins/17-sekaiju-plugin-extensions.md`
+7. `examples/plugins/hello`
 
 ## Frozen decisions (short)
 

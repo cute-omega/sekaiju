@@ -3609,6 +3609,15 @@ window; opening a normal panel afterward must still work.
 - **Acceptance**: Security + G
 - **Status**: Documented
 
+#### E2E-PLUGIN-sekaiju-extensions: Extension negotiation and bundled resource plugins
+
+- **Preconditions**: A release build with `apps/desktop/resources/plugins` bundled; a local plugin package declaring `requiresExtensions: ["sekaiju.stateResources/1"]`; a second local package declaring an unknown extension in `requiresExtensions`.
+- **Steps**: 1) Open Extensions → Installed on a fresh profile. 2) Confirm `sekaiju.env-resource`, `sekaiju.state-resource`, and `sekaiju.sqlite-resource` are listed as bundled and enabled. 3) Attempt to uninstall one. 4) Install the supported local package through Install plugin package, then call `pi.plugin.getCapabilities()` from its entry. 5) Try to install or load the unknown-extension package. 6) Run `pnpm pi-plugin check` on both packages.
+- **Expected**: All three built-in resource plugins are listed with bundled source; uninstall is refused with a clear error while disable works; the supported package installs and reports `{ extensions: ["sekaiju.stateResources/1"] }`; the unknown-extension package is refused with `EXTENSION_UNSUPPORTED` before its entry starts; `pi-plugin check` reports `extension.unsupported` at `manifest.requiresExtensions[0]` for the unknown package and passes the supported one.
+- **Specs linked**: `07-plugins/17-sekaiju-plugin-extensions.md`, `07-plugins/02-plugin-manifest-schema.md`, `07-plugins/10-plugin-devex.md`, `03-runtime/08-error-codes.md`
+- **Acceptance**: G (plugin contributions) + E (permissions) + Quality
+- **Status**: Unit-covered (`bundled-plugins.test.mjs`, `plugin-extensions.test.mjs`, host-core manifest/registry tests); Electron walkthrough Draft
+
 #### E2E-024W: Plugin clipboard history captures bounded text and images
 
 - **Preconditions**: The app is running; a test plugin declares and is granted

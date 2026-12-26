@@ -113,7 +113,9 @@ See [15-plugin-center.md](15-plugin-center.md).
 `check` reproduces every rule the installer enforces, so `check` passing implies
 install will pass. It reports errors — a missing or unparseable `manifest.json`,
 missing `main` / `ui.panel` / `manifest.renderer` / skill files, a skill path escaping the plugin
-directory, an unknown permission, a symlink, more than 2000 files, more than
+directory, an unknown permission, a `requiresExtensions` entry this host does
+not implement (`extension.unsupported`, with its manifest location), a symlink,
+more than 2000 files, more than
 50 MB — and warnings, which do not block: high-risk permissions (every
 permission [13-plugin-permissions-matrix.md](13-plugin-permissions-matrix.md)
 marks high; a devkit test keeps the two lists equal), permissions
@@ -125,6 +127,107 @@ exactly as the installer's copy does, and prints the sha256. It runs `check`
 first and refuses to pack a plugin with errors. **Entries are stored
 uncompressed (method 0)**: the installer accepts nothing else, so a `.piplug`
 must never be built with `zip` or another shell tool.
+
+## 5.1 Minimal third-party resource provider
+
+A third-party resource provider uses its own plugin id namespace (for example
+`io.github.<user>.<name>`) and declares the Sekaiju extension it needs. The
+smallest copyable manifest and entry skeleton:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "io.github.example.notes-resource",
+  "name": "Project Notes Resource",
+  "version": "0.1.0",
+  "main": "main.js",
+  "permissions": ["state.resourceProvider"],
+  "requiresExtensions": ["sekaiju.stateResources/1"],
+  "engines": { "piDesktop": ">=0.20.0" },
+  "contributes": {
+    "stateResourceProviders": [
+      {
+        "id": "notes",
+        "title": "Project notes",
+        "capabilities": ["capture", "diff", "restore"]
+      }
+    ]
+  }
+}
+```
+
+```js
+const { createHash } = require("node:crypto");
+const { mkdir, readFile, writeFile } = require("node:fs/promises");
+const { join } = require("node:path");
+
+const FILE_NAME = "notes.md";
+
+async function readSnapshot(input, ref) {
+  if (!ref) return null;
+  try {
+    return await readFile(join(input.storageDir, ref.slice("sha256:".length)), "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+module.exports = {
+  async onLoad() {
+    await pi.stateResources.registerProvider({
+      id: "notes",
+      async capture(input) {
+        const live = await readFile(join(input.workspacePath, FILE_NAME), "utf8").catch(() => "");
+        const hash = createHash("sha256").update(live, "utf8").digest("hex");
+        await mkdir(input.storageDir, { recursive: true });
+        await writeFile(join(input.storageDir, hash), live, "utf8");
+        const parent = await readSnapshot(input, input.parentSnapshotRef);
+        const changed = parent !== null && parent !== live;
+        return {
+          managed: true,
+          changed,
+          snapshotRef: `sha256:${hash}`,
+          delta: changed ? { modified: [FILE_NAME] } : {},
+        };
+      },
+      async diff(input) {
+        const live = await readFile(join(input.workspacePath, FILE_NAME), "utf8").catch(() => "");
+        const target = await readSnapshot(input, input.targetSnapshotRef);
+        const changed = target !== null && target !== live;
+        return {
+          managed: true,
+          changed,
+          snapshotRef: input.targetSnapshotRef,
+          delta: changed ? { modified: [FILE_NAME] } : {},
+        };
+      },
+      async restore(input) {
+        const target = await readSnapshot(input, input.targetSnapshotRef);
+        if (target !== null) await writeFile(join(input.workspacePath, FILE_NAME), target, "utf8");
+        return { managed: true, changed: false, snapshotRef: input.targetSnapshotRef };
+      },
+    });
+  },
+};
+```
+
+`requiresExtensions` is mandatory for a plugin using `pi.stateResources`:
+`pi-plugin check` rejects an unknown extension with `extension.unsupported`
+and its manifest location, and the host refuses it at install/load with
+`EXTENSION_UNSUPPORTED`. Package for local delivery with `pi-plugin pack` and
+install the resulting `.piplug` through **Install plugin package**:
+
+```bash
+pnpm pi-plugin check .
+pnpm pi-plugin pack .
+# Extensions → Install plugin package → dist/io.github.example.notes-resource-0.1.0.piplug
+```
+
+There is no third-party submission channel for extension plugins today;
+`plugins.aiuo.net` is the upstream marketplace and does not accept them. Do not
+advertise an extension plugin as listed there. See
+[17-sekaiju-plugin-extensions.md](17-sekaiju-plugin-extensions.md).
 
 ## 6. Agent tools
 

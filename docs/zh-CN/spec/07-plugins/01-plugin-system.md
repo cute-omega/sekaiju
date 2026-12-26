@@ -625,3 +625,20 @@ Plugins → Load Development Plugin → choose directory
 存储库中的示例插件：
 
 - `examples/plugins/hello`
+
+## 20. Sekaiju Plugin Extensions 与内置资源插件
+
+归元千树沿用上游 `schemaVersion: 1` 的 manifest 契约，并在 **Sekaiju Plugin
+Extensions v1** 标准下增加可选的、显式协商的能力。依赖某个扩展的插件在
+`manifest.requiresExtensions` 中声明（例如 `sekaiju.stateResources/1`），宿主在
+无法支持该扩展时以 `EXTENSION_UNSUPPORTED` 拒绝，而不是加载一个缺少所需 API 的
+插件。
+
+`apps/desktop/resources/plugins` 下随安装包发布三个资源 provider 插件：
+`sekaiju.env-resource`、`sekaiju.state-resource`、`sekaiju.sqlite-resource`。它们
+是普通的 bundled 插件：默认启用、只能随应用版本移除，并像其他 bundled 插件一样
+允许更新。`sekaiju.*` id 保留给随归元千树发布的插件；第三方插件使用自己的命名空间
+（例如 `io.github.<user>.<name>`），`pi.*` / `demo.*` 同样不发给第三方。第三方包通过
+`pi-plugin pack` 生成 `.piplug` 后本地安装；扩展插件目前没有第三方提交入口，上游市场
+也不接收它们。见
+[17-sekaiju-plugin-extensions.md](/zh-CN/spec/07-plugins/17-sekaiju-plugin-extensions)。

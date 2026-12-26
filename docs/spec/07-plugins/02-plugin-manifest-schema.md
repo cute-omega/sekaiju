@@ -73,6 +73,7 @@ type PluginManifestV1 = {
  onUninstall?: string;
  };
  activationEvents?: string[]; // e.g. onCommand:xxx / onStartup
+ requiresExtensions?: string[]; // Sekaiju Plugin Extensions v1 (spec 17); unknown entries fail with EXTENSION_UNSUPPORTED
  /**
   * First-registration default for bundled plugins. Omitted means enabled.
   * Marketplace and development installs still enable after the user grants
@@ -660,6 +661,15 @@ MVP may implement only:
     callbacks through `pi.stateResources.registerProvider`; callback keys must
     be declared capabilities, and each declared `capture`/`diff`/`restore`
     capability requires its callback (see [03-plugin-api.md](03-plugin-api.md)).
+
+21. `requiresExtensions` is an optional array of unique extension identifiers
+    matching `^[a-z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*)+\/[1-9][0-9]*$` (for
+    example `sekaiju.stateResources/1`). This host implements
+    `sekaiju.stateResources/1`; a manifest requiring an unknown extension is
+    refused at install/load with `EXTENSION_UNSUPPORTED` instead of loading
+    without the API it depends on. `pi.plugin.getCapabilities()` reports the
+    implemented extensions. See
+    [17-sekaiju-plugin-extensions.md](17-sekaiju-plugin-extensions.md).
 
 ## 8. Example: minimal plugin
 

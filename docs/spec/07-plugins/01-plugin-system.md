@@ -669,3 +669,25 @@ That is:
 Example plugin in the repo:
 
 - `examples/plugins/hello`
+
+## 20. Sekaiju Plugin Extensions and bundled resource plugins
+
+Sekaiju keeps the upstream `schemaVersion: 1` manifest contract and adds
+optional, explicitly negotiated capabilities under the **Sekaiju Plugin
+Extensions v1** standard. A plugin that depends on an extension declares it in
+`manifest.requiresExtensions` (for example `sekaiju.stateResources/1`), and the
+host refuses an unsupported extension with `EXTENSION_UNSUPPORTED` instead of
+loading the plugin without the API it needs.
+
+Three resource-provider plugins ship bundled under
+`apps/desktop/resources/plugins`: `sekaiju.env-resource`,
+`sekaiju.state-resource`, and `sekaiju.sqlite-resource`. They are ordinary
+bundled plugins: enabled by default, uninstallable only by the application
+release, and updatable like other bundled plugins. `sekaiju.*` ids are reserved
+for plugins shipped with Sekaiju; third-party plugins use their own namespace
+(for example `io.github.<user>.<name>`), and `pi.*` / `demo.*` are not issued to
+third parties either. Third-party packages are delivered as `.piplug` files
+built by `pi-plugin pack` and installed locally; there is no third-party
+submission channel for extension plugins, and the upstream marketplace does not
+accept them. See
+[17-sekaiju-plugin-extensions.md](17-sekaiju-plugin-extensions.md).

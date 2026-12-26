@@ -58,6 +58,7 @@ type PluginManifestV1 = {
  onUninstall?: string;
  };
  activationEvents?: string[]; // e.g. onCommand:xxx / onStartup
+ requiresExtensions?: string[]; // Sekaiju Plugin Extensions v1（规格 17）；未知条目以 EXTENSION_UNSUPPORTED 拒绝
  /**
   * 随应用打包插件的首次注册默认值。省略表示启用。
   * 市场安装和开发加载仍在用户授权后启用。
@@ -550,6 +551,13 @@ MVP 只能实现：
     为非空、无重复且属于 `capture | diff | restore | classify` 的子集。运行时插件通过
     `pi.stateResources.registerProvider` 注册回调；回调键必须属于已声明能力，且声明的
     `capture`/`diff`/`restore` 必须提供对应回调（见 [03-plugin-api.md](/zh-CN/spec/07-plugins/03-plugin-api)）。
+
+21. `requiresExtensions` 是可选的唯一扩展标识符数组，每项匹配
+    `^[a-z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*)+\/[1-9][0-9]*$`（例如
+    `sekaiju.stateResources/1`）。本宿主实现 `sekaiju.stateResources/1`；声明了
+    未知扩展的 manifest 在安装/加载时以 `EXTENSION_UNSUPPORTED` 被拒绝，而不是
+    缺少所需 API 仍继续加载。`pi.plugin.getCapabilities()` 返回宿主实现的扩展。
+    见 [17-sekaiju-plugin-extensions.md](/zh-CN/spec/07-plugins/17-sekaiju-plugin-extensions)。
 
 ## 8. 示例：最小插件
 

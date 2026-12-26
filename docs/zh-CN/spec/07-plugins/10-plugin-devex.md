@@ -107,8 +107,9 @@ pnpm pi-plugin publish .
 `check` 重现安装程序强制执行的每条规则，因此 `check` 传递意味着
 安装会通过。它报告错误 - 丢失或无法解析的 `manifest.json`，
 缺少 `main` / `ui.panel` / `manifest.renderer` / 技能文件，转义插件的技能路径
-目录，未知权限，符号链接，超过 2000 个文件，超过
-50 MB — 以及警告，不会阻止：高风险权限（[13-plugin-permissions-matrix.md](13-plugin-permissions-matrix.md)
+目录，未知权限，本宿主未实现的 `requiresExtensions` 条目（`extension.unsupported`，
+并带 manifest 位置），符号链接，超过 2000 个文件，超过
+50 MB — 以及警告，不会阻止：高风险权限（[13-plugin-permissions-matrix.md](/zh-CN/spec/07-plugins/13-plugin-permissions-matrix)
 中标为 high 的全部权限，devkit 测试保证两份列表一致）、权限
 声明但从未被代码使用，`contributes.skills` 不带
 `agent.prompt.inject`（技能将是惰性的），以及空的 `contributes`。
@@ -118,6 +119,104 @@ pnpm pi-plugin publish .
 首先并拒绝打包有错误的插件。 **条目已存储
 未压缩（方法 0）**：安装程序不接受任何其他内容，因此 `.piplug`
 绝不能使用 `zip` 或其他 shell 工具构建。
+
+## 5.1 最小第三方资源 provider
+
+第三方资源 provider 使用自己的插件 id 命名空间（例如
+`io.github.<user>.<name>`），并声明所需的 Sekaiju 扩展。最小可抄的 manifest 与入口骨架：
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "io.github.example.notes-resource",
+  "name": "Project Notes Resource",
+  "version": "0.1.0",
+  "main": "main.js",
+  "permissions": ["state.resourceProvider"],
+  "requiresExtensions": ["sekaiju.stateResources/1"],
+  "engines": { "piDesktop": ">=0.20.0" },
+  "contributes": {
+    "stateResourceProviders": [
+      {
+        "id": "notes",
+        "title": "Project notes",
+        "capabilities": ["capture", "diff", "restore"]
+      }
+    ]
+  }
+}
+```
+
+```js
+const { createHash } = require("node:crypto");
+const { mkdir, readFile, writeFile } = require("node:fs/promises");
+const { join } = require("node:path");
+
+const FILE_NAME = "notes.md";
+
+async function readSnapshot(input, ref) {
+  if (!ref) return null;
+  try {
+    return await readFile(join(input.storageDir, ref.slice("sha256:".length)), "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+module.exports = {
+  async onLoad() {
+    await pi.stateResources.registerProvider({
+      id: "notes",
+      async capture(input) {
+        const live = await readFile(join(input.workspacePath, FILE_NAME), "utf8").catch(() => "");
+        const hash = createHash("sha256").update(live, "utf8").digest("hex");
+        await mkdir(input.storageDir, { recursive: true });
+        await writeFile(join(input.storageDir, hash), live, "utf8");
+        const parent = await readSnapshot(input, input.parentSnapshotRef);
+        const changed = parent !== null && parent !== live;
+        return {
+          managed: true,
+          changed,
+          snapshotRef: `sha256:${hash}`,
+          delta: changed ? { modified: [FILE_NAME] } : {},
+        };
+      },
+      async diff(input) {
+        const live = await readFile(join(input.workspacePath, FILE_NAME), "utf8").catch(() => "");
+        const target = await readSnapshot(input, input.targetSnapshotRef);
+        const changed = target !== null && target !== live;
+        return {
+          managed: true,
+          changed,
+          snapshotRef: input.targetSnapshotRef,
+          delta: changed ? { modified: [FILE_NAME] } : {},
+        };
+      },
+      async restore(input) {
+        const target = await readSnapshot(input, input.targetSnapshotRef);
+        if (target !== null) await writeFile(join(input.workspacePath, FILE_NAME), target, "utf8");
+        return { managed: true, changed: false, snapshotRef: input.targetSnapshotRef };
+      },
+    });
+  },
+};
+```
+
+使用 `pi.stateResources` 的插件必须声明 `requiresExtensions`：`pi-plugin check`
+对未知扩展报 `extension.unsupported` 并指出 manifest 位置，宿主在安装/加载时以
+`EXTENSION_UNSUPPORTED` 拒绝。用 `pi-plugin pack` 打包后在本地通过
+**Install plugin package（安装插件包）** 安装生成的 `.piplug`：
+
+```bash
+pnpm pi-plugin check .
+pnpm pi-plugin pack .
+# Extensions → Install plugin package → dist/io.github.example.notes-resource-0.1.0.piplug
+```
+
+扩展插件目前没有第三方提交入口；`plugins.aiuo.net` 是上游市场，不接收这类扩展插件。
+不要宣称扩展插件可以上架该市场。见
+[17-sekaiju-plugin-extensions.md](/zh-CN/spec/07-plugins/17-sekaiju-plugin-extensions)。
 
 ## 6. Agent 工具
 

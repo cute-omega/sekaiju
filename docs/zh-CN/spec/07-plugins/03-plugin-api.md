@@ -85,7 +85,14 @@ pi.plugin.getManifest(): PluginManifestV1
 pi.plugin.getSettings<T=Record<string, unknown>>(): Promise<T>
 pi.plugin.setSettings(partial: Record<string, unknown>): Promise<void>
 pi.plugin.getDataPath(): Promise<string> // plugin-private directory
+pi.plugin.getCapabilities(): Promise<{ extensions: string[] }> // 已实现的 Sekaiju 扩展
 ```
+
+`getCapabilities` 返回宿主已实现的 Sekaiju Plugin Extensions（当前为
+`["sekaiju.stateResources/1"]`）。使用某个扩展的插件应在
+`manifest.requiresExtensions` 中声明；缺少该扩展的宿主会以
+`EXTENSION_UNSUPPORTED` 拒绝插件，而不是静默装上一个无功能的插件；见
+[17-sekaiju-plugin-extensions.md](/zh-CN/spec/07-plugins/17-sekaiju-plugin-extensions)。
 
 插件页面会渲染 `contributes.settings` 中声明的字段，并将修改持久化到插件私有设置文件。
 支持生成字符串、数字、布尔、枚举、JSON 和 `shortcut` 控件。生成式 `title` /
@@ -246,7 +253,7 @@ provider 的条目，传入则要求是该插件 manifest 已声明且当前已�
 `PLUGIN_INVALID`）并只返回该项。它同样需要 `state.resourceProvider` 权限与活跃会话
 上下文。绑定会话的停靠工作面板视图可通过面板桥通道 `stateResources.getEnvironment`
 （`{ providerId? }`）与 `stateResources.setEnvironment`（`{ providerId, entries }`）
-调用；示例 `env-panel` 视图用它们展示掩码值并删除/清空条目，且不记录值。host-core 在校验每个 `(session, provider)` 最多 128 项、
+调用；内置 `sekaiju.env-resource` 的 `env-panel` 视图用它们展示掩码值并删除/清空条目，且不记录值。host-core 在校验每个 `(session, provider)` 最多 128 项、
 名称匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、值 ≤ 8192 字节，并拒绝禁键（shell/解释器/
 git 配置变量及任何大小写不敏感的 `PI_*` 前缀）后写入 schema v28 的
 `session_state_env_overlays`。`restore` 返回 `result.environment` 时，宿主在一个

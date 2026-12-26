@@ -1475,6 +1475,15 @@ task-candidate E2E 从请求工作树运行，但使用主工作区已经准备�
 
 - **焦点回归**：在浅色和深色主题下打开市场卡片，再按 Escape。与鼠标关闭一样，Escape 关闭后卡片不残留横线或焦点框。再用 Tab 和 Shift+Tab 导航：详情按钮显示完整、未裁剪的焦点框，安装按钮仍可单独获得焦点。 自动化焦点状态回归：`node scripts/e2e-plugin-detail-focus.mjs`；焦点框外观需进行视觉验证。
 
+#### E2E-PLUGIN-sekaiju-extensions：扩展协商与内置资源插件
+
+- **先决条件**：发布构建打包了 `apps/desktop/resources/plugins`；一个声明 `requiresExtensions: ["sekaiju.stateResources/1"]` 的本地插件包；另一个声明未知扩展的本地插件包。
+- **步骤**：1) 在全新配置下打开扩展 → 已安装。2) 确认 `sekaiju.env-resource`、`sekaiju.state-resource` 和 `sekaiju.sqlite-resource` 被列为 bundled 且已启用。3) 尝试卸载其中一个。4) 通过“安装插件包”安装受支持的本地包，并从其入口调用 `pi.plugin.getCapabilities()`。5) 尝试安装或加载未知扩展包。6) 对两个包运行 `pnpm pi-plugin check`。
+- **预期**：三个内置资源插件均以 bundled 来源列出；卸载被明确拒绝而禁用可用；受支持的包安装成功并报告 `{ extensions: ["sekaiju.stateResources/1"] }`；未知扩展包在入口启动前以 `EXTENSION_UNSUPPORTED` 被拒绝；`pi-plugin check` 对未知包在 `manifest.requiresExtensions[0]` 报 `extension.unsupported`，对受支持包通过。
+- **链接规格**：`07-plugins/17-sekaiju-plugin-extensions.md`、`07-plugins/02-plugin-manifest-schema.md`、`07-plugins/10-plugin-devex.md`、`03-runtime/08-error-codes.md`
+- **验收**：G（插件贡献）、E（权限）、质量
+- **状态**：单元覆盖（`bundled-plugins.test.mjs`、`plugin-extensions.test.mjs`、host-core manifest/registry 测试）；Electron 走查草稿
+
 #### E2E-024W：插件剪贴板历史捕获有界的文本和图片
 
 - **先决条件**：应用正在运行；测试插件声明并获授 `clipboard.read`；Composer 可以接收

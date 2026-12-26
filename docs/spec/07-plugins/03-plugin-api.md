@@ -102,7 +102,14 @@ pi.plugin.getManifest(): PluginManifestV1
 pi.plugin.getSettings<T=Record<string, unknown>>(): Promise<T>
 pi.plugin.setSettings(partial: Record<string, unknown>): Promise<void>
 pi.plugin.getDataPath(): Promise<string> // plugin-private directory
+pi.plugin.getCapabilities(): Promise<{ extensions: string[] }> // implemented Sekaiju extensions
 ```
+
+`getCapabilities` reports the Sekaiju Plugin Extensions this host implements
+(today `["sekaiju.stateResources/1"]`). A plugin that uses an extension should
+declare it in `manifest.requiresExtensions`, so a host without it refuses the
+plugin with `EXTENSION_UNSUPPORTED` instead of loading a silent no-op; see
+[17-sekaiju-plugin-extensions.md](17-sekaiju-plugin-extensions.md).
 
 The installed Plugins page renders every `contributes.settings` field and
 persists edits in the plugin's private settings file. Supported generated
@@ -284,8 +291,8 @@ of this plugin (otherwise `PLUGIN_INVALID`) and filters to it. It requires the
 same `state.resourceProvider` permission and an active session context. Docked
 work-panel views bound to a session can use the panel bridge channels
 `stateResources.getEnvironment` (`{ providerId? }`) and
-`stateResources.setEnvironment` (`{ providerId, entries }`); the demo
-`env-panel` view uses them to list masked values and delete/clear entries
+`stateResources.setEnvironment` (`{ providerId, entries }`); the built-in
+`sekaiju.env-resource` `env-panel` view uses them to list masked values and delete/clear entries
 without logging values. Host-core stores rows in
 `schema v28` `session_state_env_overlays` after validating at most 128 entries
 per `(session, provider)`, names matching `^[A-Za-z_][A-Za-z0-9_]*$`, values
