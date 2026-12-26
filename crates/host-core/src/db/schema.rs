@@ -160,6 +160,8 @@ CREATE TABLE turn_queue (
   position         INTEGER NOT NULL,
   priority         INTEGER,
   voice_origin_json TEXT,
+  kind             TEXT NOT NULL DEFAULT 'prompt'
+                   CHECK (kind IN ('prompt', 'steer')),
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);

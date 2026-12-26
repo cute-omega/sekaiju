@@ -24,6 +24,20 @@ pub struct VoiceOrigin {
 /// Initial target from the RACP limits table (spec §12).
 pub const MAX_QUEUED_TURNS_PER_SESSION: i64 = 8;
 
+/// How a queued entry is delivered when it reaches the head of its session.
+pub const QUEUE_KIND_PROMPT: &str = "prompt";
+pub const QUEUE_KIND_STEER: &str = "steer";
+
+fn normalize_kind(kind: Option<&str>) -> Result<String> {
+    match kind.unwrap_or(QUEUE_KIND_PROMPT) {
+        QUEUE_KIND_PROMPT => Ok(QUEUE_KIND_PROMPT.into()),
+        QUEUE_KIND_STEER => Ok(QUEUE_KIND_STEER.into()),
+        other => Err(anyhow!(
+            "INVALID_ARGUMENT: unknown queue kind {other:?}; expected prompt or steer"
+        )),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedTurnInput {
@@ -39,6 +53,9 @@ pub struct QueuedTurnInput {
     pub voice_origin: Option<VoiceOrigin>,
     pub attachments: Option<Value>,
     pub permission_mode: String,
+    /// Delivery mode; absent keeps the pre-v29 behavior (`prompt`).
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -61,6 +78,9 @@ pub struct QueuedTurn {
     pub attachments: Option<Value>,
     pub permission_mode: String,
     pub position: i64,
+    /// `prompt` starts the next turn; `steer` is delivered into the active
+    /// turn as a user interjection after the current tool call.
+    pub kind: String,
     /// Set once the entry is promoted ("send now"). The value is the entry's
     /// place inside the session's priority block, so promotions leave in the
     /// order they were clicked. `None` means the entry was never promoted.
@@ -72,6 +92,7 @@ pub struct QueuedTurn {
 fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
     let attachments: Option<String> = row.get(6)?;
     let voice_origin_json: Option<String> = row.get(13)?;
+    let kind: String = row.get(14)?;
     let voice_origin = voice_origin_json
         .map(|value| {
             serde_json::from_str(&value).map_err(|error| {
@@ -95,6 +116,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
         permission_mode: row.get(7)?,
         position: row.get(8)?,
         priority: row.get(11)?,
+        kind,
         user_message_id: row.get(12)?,
         voice_origin,
         created_at: ms_to_ts(row.get::<_, i64>(9)?),
@@ -103,7 +125,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
 
 const SELECT: &str = "SELECT id, session_id, principal, idempotency_key, input_hash, content,
         attachments_json, permission_mode, position, created_at, session_message_id, priority,
-        user_message_id, voice_origin_json
+        user_message_id, voice_origin_json, kind
  FROM turn_queue";
 
 /// Delivery order: promoted entries first in click order (ascending
@@ -114,6 +136,7 @@ const ORDER_BY: &str = "ORDER BY (priority IS NULL) ASC, priority ASC, position 
 /// the existing entry when the input hash matches and fails with
 /// `IDEMPOTENCY_CONFLICT` otherwise; a full queue fails with `QUEUE_FULL`.
 pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
+    let kind = normalize_kind(input.kind.as_deref())?;
     if let Some(origin) = &input.voice_origin {
         if origin.call_id.trim().is_empty()
             || origin.call_id.len() > 128
@@ -183,8 +206,8 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
         "INSERT INTO turn_queue (
             id, session_id, principal, idempotency_key, input_hash, content,
             attachments_json, permission_mode, position, created_at, session_message_id,
-            user_message_id, voice_origin_json
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            user_message_id, voice_origin_json, kind
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             id,
             input.session_id,
@@ -198,7 +221,8 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
             created_at,
             input.session_message_id,
             input.user_message_id,
-            voice_origin_json
+            voice_origin_json,
+            kind
         ],
     )?;
     tx.commit()?;
@@ -215,6 +239,7 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
         attachments: input.attachments,
         permission_mode: input.permission_mode,
         position: max_position + 1,
+        kind,
         priority: None,
         created_at: ms_to_ts(created_at),
     })
@@ -284,6 +309,41 @@ pub fn prioritize(db: &Database, id: &str) -> Result<Option<QueuedTurn>> {
     tx.execute(
         "UPDATE turn_queue SET priority = ?1 WHERE id = ?2",
         params![next_priority, id],
+    )?;
+    let entry = tx
+        .prepare_cached(&format!("{SELECT} WHERE id = ?1"))?
+        .query_row(params![id], row_to_entry)?;
+    tx.commit()?;
+    Ok(Some(entry))
+}
+
+/// Promote one entry to the end of its session's priority block and mark it
+/// as a steering interjection (`kind = 'steer'`) delivered into the active
+/// turn after its current tool call finishes. Promotion is one-way like
+/// `prioritize`; `Ok(None)` means the entry is not queued.
+pub fn steer(db: &Database, id: &str) -> Result<Option<QueuedTurn>> {
+    let conn = db.conn();
+    let tx = conn.unchecked_transaction()?;
+    let Some((session_id, priority)) = tx
+        .prepare_cached("SELECT session_id, priority FROM turn_queue WHERE id = ?1")?
+        .query_row(params![id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
+        })
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    if priority.is_some() {
+        return Err(anyhow!("ALREADY_PRIORITIZED"));
+    }
+    let next_priority: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(priority), 0) + 1 FROM turn_queue WHERE session_id = ?1",
+        params![session_id],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "UPDATE turn_queue SET kind = ?1, priority = ?2 WHERE id = ?3",
+        params![QUEUE_KIND_STEER, next_priority, id],
     )?;
     let entry = tx
         .prepare_cached(&format!("{SELECT} WHERE id = ?1"))?
@@ -387,6 +447,7 @@ mod tests {
             voice_origin: None,
             attachments: None,
             permission_mode: "ask".into(),
+            kind: None,
         }
     }
 
@@ -532,7 +593,7 @@ mod tests {
         assert_eq!(entries[0].content, "existing");
         assert!(entries[0].user_message_id.is_none());
         assert!(entries[0].voice_origin.is_none());
-        assert_eq!(crate::db::SCHEMA_VERSION, 28);
+        assert_eq!(crate::db::SCHEMA_VERSION, 29);
     }
 
     #[test]
@@ -691,4 +752,82 @@ mod tests {
             .unwrap();
         assert!(list(&db, None).unwrap().is_empty());
     }
+    #[test]
+    fn kind_defaults_to_prompt_and_steer_promotes_into_the_priority_block() {
+        let (_dir, db, session_id) = open_with_session();
+        let first = push(&db, input(&session_id, "one", None)).unwrap();
+        assert_eq!(first.kind, "prompt");
+        let mut steer_input = input(&session_id, "interject", None);
+        steer_input.kind = Some("steer".into());
+        let second = push(&db, steer_input).unwrap();
+        assert_eq!(second.kind, "steer");
+        assert!(second.priority.is_none());
+        let promoted = steer(&db, &first.id).unwrap().unwrap();
+        assert_eq!(promoted.kind, "steer");
+        assert_eq!(promoted.priority, Some(1));
+        assert_eq!(content_order(&db, &session_id), ["one", "interject"]);
+        // Steering is one-way, like Send now.
+        assert_eq!(steer(&db, &first.id).unwrap_err().to_string(), "ALREADY_PRIORITIZED");
+        assert!(steer(&db, "missing").unwrap().is_none());
+        assert_eq!(
+            list(&db, Some(&session_id)).unwrap()[0].kind,
+            "steer"
+        );
+    }
+
+    #[test]
+    fn push_rejects_an_unknown_kind_without_writing_a_row() {
+        let (_dir, db, session_id) = open_with_session();
+        let mut bad = input(&session_id, "x", None);
+        bad.kind = Some("cloud".into());
+        let error = push(&db, bad).unwrap_err().to_string();
+        assert!(error.starts_with("INVALID_ARGUMENT:"), "{error}");
+        assert!(list(&db, Some(&session_id)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v28_queue_upgrades_with_existing_entries_as_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.sqlite");
+        let session_id;
+        let entry_id;
+        {
+            let db = Database::open(&path).unwrap();
+            let session = sessions::create_session(
+                &db,
+                Some("Queue".into()),
+                Some("agent".into()),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            session_id = session.id;
+            entry_id = push(&db, input(&session_id, "before v29", None)).unwrap().id;
+            db.conn()
+                .execute_batch(
+                    "ALTER TABLE turn_queue DROP COLUMN kind;
+                     PRAGMA user_version = 28;",
+                )
+                .unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        let entries = list(&db, Some(&session_id)).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, entry_id);
+        assert_eq!(entries[0].kind, "prompt");
+        // Migrated rows stay usable and a restart keeps the kind.
+        steer(&db, &entry_id).unwrap().unwrap();
+        drop(db);
+        let reopened = Database::open(&path).unwrap();
+        assert_eq!(list(&reopened, Some(&session_id)).unwrap()[0].kind, "steer");
+        assert_eq!(
+            reopened
+                .conn()
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            crate::db::SCHEMA_VERSION
+        );
+    }
+
 }

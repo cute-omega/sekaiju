@@ -313,6 +313,7 @@ mod tests {
             attachments: None,
             voice_origin: None,
             steering: None,
+            interjection: None,
             created_at: created_at.into(),
             thinking: None,
             status: None,

@@ -3693,6 +3693,8 @@ async fn handle_request(
                     rpc_err(1008, message, "IDEMPOTENCY_CONFLICT")
                 } else if message.starts_with("session not found") {
                     rpc_err(1007, message, "SESSION_NOT_FOUND")
+                } else if message.starts_with("INVALID_ARGUMENT:") {
+                    rpc_err(1002, message, "INVALID_PARAMS")
                 } else {
                     rpc_err(1000, message, "INTERNAL")
                 }
@@ -3723,6 +3725,24 @@ async fn handle_request(
                 .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
             let entry = turn_queue::prioritize(&st.db, id)
+                .map_err(|e| {
+                    let message = e.to_string();
+                    if message == "ALREADY_PRIORITIZED" {
+                        rpc_err(1008, message, "CONFLICT")
+                    } else {
+                        rpc_err(1000, message, "INTERNAL")
+                    }
+                })?
+                .ok_or_else(|| rpc_err(1007, "queue entry not found", "NOT_FOUND"))?;
+            Ok(json!({ "entry": entry }))
+        }
+        "session.queueSteer" => {
+            let id = params
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let entry = turn_queue::steer(&st.db, id)
                 .map_err(|e| {
                     let message = e.to_string();
                     if message == "ALREADY_PRIORITIZED" {
@@ -11008,6 +11028,104 @@ mod tests {
         }
         let st = state.lock().await;
         assert_eq!(st.plugins.locale(), "en-US");
+    }
+
+    #[tokio::test]
+    async fn queue_steer_and_limits_surface_stable_rpc_error_codes() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let mut app_state = AppState::open(data_dir.path()).unwrap();
+        app_state.handshook = true;
+        let session = crate::sessions::create_session(
+            &app_state.db,
+            Some("Queue RPC".into()),
+            Some("agent".into()),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(app_state));
+        let tx = mpsc::unbounded_channel().0;
+        let mut ids = Vec::new();
+        for index in 0..8 {
+            let pushed = handle_request(
+                state.clone(),
+                "session.queuePush",
+                json!({
+                    "sessionId": session.id,
+                    "principal": "desktop",
+                    "inputHash": format!("h{index}"),
+                    "content": format!("prompt {index}"),
+                    "permissionMode": "ask"
+                }),
+                tx.clone(),
+            )
+            .await
+            .unwrap();
+            ids.push(pushed["entry"]["id"].as_str().unwrap().to_string());
+            assert_eq!(pushed["entry"]["kind"], json!("prompt"));
+        }
+        let full = handle_request(
+            state.clone(),
+            "session.queuePush",
+            json!({
+                "sessionId": session.id,
+                "principal": "desktop",
+                "inputHash": "overflow",
+                "content": "overflow",
+                "permissionMode": "ask"
+            }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(full.data.unwrap()["errorCode"], "AGENT_BUSY");
+
+        let bad_kind = handle_request(
+            state.clone(),
+            "session.queuePush",
+            json!({
+                "sessionId": session.id,
+                "principal": "desktop",
+                "inputHash": "bad",
+                "content": "bad",
+                "permissionMode": "ask",
+                "kind": "cloud"
+            }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad_kind.data.unwrap()["errorCode"], "INVALID_PARAMS");
+
+        let steered = handle_request(
+            state.clone(),
+            "session.queueSteer",
+            json!({ "id": ids[0] }),
+            tx.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(steered["entry"]["kind"], json!("steer"));
+        assert_eq!(steered["entry"]["priority"], json!(1));
+        let again = handle_request(
+            state.clone(),
+            "session.queueSteer",
+            json!({ "id": ids[0] }),
+            tx.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(again.data.unwrap()["errorCode"], "CONFLICT");
+        let missing = handle_request(
+            state,
+            "session.queueSteer",
+            json!({ "id": "missing" }),
+            tx,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing.data.unwrap()["errorCode"], "NOT_FOUND");
     }
 }
 

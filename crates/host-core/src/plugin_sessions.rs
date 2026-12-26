@@ -195,8 +195,8 @@ fn parse_message(
             .or_insert_with(|| Uuid::new_v4().to_string())
             .clone();
         let status = input.tool_status.as_deref().unwrap_or_default();
-        if !matches!(status, "success" | "error") {
-            return Err(invalid("message.toolStatus must be success or error"));
+        if !matches!(status, "success" | "error" | "interrupted") {
+            return Err(invalid("message.toolStatus must be success, error, or interrupted"));
         }
         let args = input
             .tool_args
@@ -236,6 +236,7 @@ fn parse_message(
         attachments: None,
         voice_origin: None,
         steering: None,
+        interjection: None,
         created_at,
         thinking: None,
         status: None,

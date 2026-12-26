@@ -473,7 +473,6 @@ fn v27_to_v28_migration_adds_env_overlay_table_and_is_idempotent() {
     };
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert_eq!(schema_version(db.conn()), 28);
     assert!(migration_backup_path(&path, 27).exists());
     assert!(table_exists(db.conn(), "session_state_env_overlays"));
     assert!(table_exists(db.conn(), "session_state_provider_resources"));
@@ -490,7 +489,7 @@ fn v27_to_v28_migration_adds_env_overlay_table_and_is_idempotent() {
         .unwrap();
     drop(db);
     let reopened = Database::open(&path).unwrap();
-    assert_eq!(schema_version(reopened.conn()), 28);
+    assert_eq!(schema_version(reopened.conn()), SCHEMA_VERSION);
     let value: Option<String> = reopened
         .conn()
         .query_row(

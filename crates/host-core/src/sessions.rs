@@ -207,6 +207,9 @@ pub struct UiMessage {
     /// Accepted input to an existing turn, preserved by Stop after renderer reload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steering: Option<bool>,
+    /// Steering input that interrupted the running turn at its tool boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interjection: Option<bool>,
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
@@ -390,6 +393,9 @@ pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String
     if let Some(steering) = message.steering {
         meta_obj.insert("steering".into(), json!(steering));
     }
+    if let Some(interjection) = message.interjection {
+        meta_obj.insert("interjection".into(), json!(interjection));
+    }
     if let Some(status) = &message.status {
         meta_obj.insert("status".into(), json!(status));
     }
@@ -541,6 +547,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
     let session_message = meta.get("sessionMessage").cloned();
     let voice_origin = meta.get("voiceOrigin").cloned();
     let steering = meta.get("steering").and_then(Value::as_bool);
+    let interjection = meta.get("interjection").and_then(Value::as_bool);
     let status = meta
         .get("status")
         .and_then(|v| v.as_str())
@@ -675,6 +682,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             voice_origin: voice_origin.clone(),
             attachments: None,
             steering,
+            interjection,
             created_at: record.created_at,
             thinking,
             status,
@@ -729,6 +737,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             voice_origin,
             attachments,
             steering,
+            interjection,
             created_at: record.created_at,
             thinking,
             status,
@@ -4338,6 +4347,7 @@ mod tests {
             attachments: None,
             voice_origin: None,
             steering: None,
+            interjection: None,
             created_at: ts.into(),
             thinking: None,
             status: None,
@@ -5223,6 +5233,7 @@ mod tests {
             attachments: None,
             voice_origin: None,
             steering: None,
+            interjection: None,
             created_at: "2025-05-01T00:00:02Z".into(),
             thinking: None,
             status: Some("complete".into()),
@@ -5841,6 +5852,7 @@ mod tests {
             attachments: None,
             voice_origin: None,
             steering: None,
+            interjection: None,
             created_at: "2025-05-01T00:00:01Z".into(),
             thinking: Some("first plan\nsecond plan".into()),
             status: Some("complete".into()),
@@ -5930,6 +5942,7 @@ mod tests {
             attachments: None,
             voice_origin: None,
             steering: None,
+            interjection: None,
             created_at: "2025-05-01T00:00:01Z".into(),
             thinking: None,
             status: Some("complete".into()),
