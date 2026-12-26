@@ -99,6 +99,30 @@ export function ComputerUseSettingsSection({
         />
       </SettingsRow>
       <SettingsRow
+        title={t("settings.computerUse.liveView")}
+        description={t("settings.computerUse.liveViewDesc")}
+      >
+        <SettingsToggle
+          checked={saved.liveView}
+          label={t("settings.computerUse.liveView")}
+          disabled={busy !== null}
+          busy={busy === "save"}
+          onChange={() => void persist({ ...saved, liveView: !saved.liveView })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title={t("settings.computerUse.overlay")}
+        description={t("settings.computerUse.overlayDesc")}
+      >
+        <SettingsToggle
+          checked={saved.overlay}
+          label={t("settings.computerUse.overlay")}
+          disabled={busy !== null}
+          busy={busy === "save"}
+          onChange={() => void persist({ ...saved, overlay: !saved.overlay })}
+        />
+      </SettingsRow>
+      <SettingsRow
         title={t("settings.computerUse.emergencyStop")}
         description={t("settings.computerUse.emergencyStopDesc", {
           shortcut: COMPUTER_USE_EMERGENCY_STOP_SHORTCUT,

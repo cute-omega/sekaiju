@@ -103,6 +103,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.webAccess.revokeAllClients",
       "settings.computerUse.title",
       "settings.computerUse.enable",
+      "settings.computerUse.liveView",
+      "settings.computerUse.overlay",
       "settings.computerUse.emergencyStop",
       "settings.computerUse.backendStatus",
     ],

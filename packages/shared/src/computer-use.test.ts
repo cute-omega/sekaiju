@@ -14,6 +14,8 @@ describe("computer use settings", () => {
     expect(DEFAULT_COMPUTER_USE_SETTINGS).toEqual({
       enabled: false,
       emergencyStopShortcut: true,
+      liveView: false,
+      overlay: true,
     });
     expect(normalizeComputerUseSettings(undefined)).toEqual(
       DEFAULT_COMPUTER_USE_SETTINGS,
@@ -28,21 +30,40 @@ describe("computer use settings", () => {
     expect(normalizeComputerUseSettings({ enabled: true })).toEqual({
       enabled: true,
       emergencyStopShortcut: true,
+      liveView: false,
+      overlay: true,
     });
     expect(
       normalizeComputerUseSettings({
         enabled: true,
         emergencyStopShortcut: false,
+        liveView: true,
+        overlay: false,
       }),
-    ).toEqual({ enabled: true, emergencyStopShortcut: false });
+    ).toEqual({
+      enabled: true,
+      emergencyStopShortcut: false,
+      liveView: true,
+      overlay: false,
+    });
     expect(
       normalizeComputerUseSettings({ enabled: "yes", emergencyStopShortcut: 0 }),
     ).toEqual(DEFAULT_COMPUTER_USE_SETTINGS);
     expect(
-      validateComputerUseSettings({ enabled: false, emergencyStopShortcut: true }),
+      validateComputerUseSettings({
+        enabled: false,
+        emergencyStopShortcut: true,
+        liveView: true,
+        overlay: false,
+      }),
     ).toEqual({
       ok: true,
-      value: { enabled: false, emergencyStopShortcut: true },
+      value: {
+        enabled: false,
+        emergencyStopShortcut: true,
+        liveView: true,
+        overlay: false,
+      },
     });
     expect(validateComputerUseSettings(null)).toEqual({
       ok: true,
@@ -53,6 +74,8 @@ describe("computer use settings", () => {
       [],
       { enabled: "yes" },
       { emergencyStopShortcut: 1 },
+      { liveView: 1 },
+      { overlay: "no" },
     ]) {
       expect(validateComputerUseSettings(invalid).ok).toBe(false);
     }

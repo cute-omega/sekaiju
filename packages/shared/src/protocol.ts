@@ -472,6 +472,8 @@ export const IPC = {
     liveVoiceTranscript: "pi-desktop/voice/live/event/transcript",
     liveVoiceWidgetState: "pi-desktop/voice/live/event/widgetState",
     liveVoiceWidgetAction: "pi-desktop/voice/live/event/widgetAction",
+    /** Annotation/clear payloads sent to the transparent CUA action overlay. */
+    computerOverlay: "pi-desktop/computer-overlay/event",
   },
 } as const;
 

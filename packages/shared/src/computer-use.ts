@@ -14,11 +14,17 @@ export type ComputerUseSettings = {
   enabled: boolean;
   /** Register the global emergency-stop shortcut. Default true. */
   emergencyStopShortcut: boolean;
+  /** Allow authenticated web clients to subscribe to live screen frames. Default false. */
+  liveView: boolean;
+  /** Show the click-through action annotation overlay. Default true. */
+  overlay: boolean;
 };
 
 export const DEFAULT_COMPUTER_USE_SETTINGS: ComputerUseSettings = {
   enabled: false,
   emergencyStopShortcut: true,
+  liveView: false,
+  overlay: true,
 };
 
 export type ComputerBackendKind = "windows-powershell" | "unsupported";
@@ -48,6 +54,8 @@ export function normalizeComputerUseSettings(
   return {
     enabled: record.enabled === true,
     emergencyStopShortcut: record.emergencyStopShortcut !== false,
+    liveView: record.liveView === true,
+    overlay: record.overlay !== false,
   };
 }
 
@@ -75,6 +83,18 @@ export function validateComputerUseSettings(
     return {
       ok: false,
       error: "computerUse.emergencyStopShortcut must be a boolean",
+    };
+  }
+  if (value.liveView !== undefined && typeof value.liveView !== "boolean") {
+    return {
+      ok: false,
+      error: "computerUse.liveView must be a boolean",
+    };
+  }
+  if (value.overlay !== undefined && typeof value.overlay !== "boolean") {
+    return {
+      ok: false,
+      error: "computerUse.overlay must be a boolean",
     };
   }
   return { ok: true, value: normalizeComputerUseSettings(value) };

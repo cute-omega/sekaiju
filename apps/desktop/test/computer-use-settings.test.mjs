@@ -71,10 +71,14 @@ test("computer use settings default off and validate at both boundaries", () => 
   assert.deepEqual(shared.DEFAULT_COMPUTER_USE_SETTINGS, {
     enabled: false,
     emergencyStopShortcut: true,
+    liveView: false,
+    overlay: true,
   });
   assert.deepEqual(shared.normalizeComputerUseSettings(undefined), {
     enabled: false,
     emergencyStopShortcut: true,
+    liveView: false,
+    overlay: true,
   });
   assert.equal(shared.validateComputerUseSettings("on").ok, false);
 
@@ -88,29 +92,44 @@ test("computer use settings default off and validate at both boundaries", () => 
     assert.deepEqual(displayed.computerUse, {
       enabled: false,
       emergencyStopShortcut: true,
+      liveView: false,
+      overlay: true,
     });
     assert.deepEqual(main.normalizeSettings({}).computerUse, {
       enabled: false,
       emergencyStopShortcut: true,
+      liveView: false,
+      overlay: true,
     });
     const written = renderer.validateSettingsWrite({
       ...displayed,
-      computerUse: { enabled: true, emergencyStopShortcut: false },
+      computerUse: {
+        enabled: true,
+        emergencyStopShortcut: false,
+        liveView: true,
+        overlay: false,
+      },
     });
     assert.deepEqual(written.computerUse, {
       enabled: true,
       emergencyStopShortcut: false,
+      liveView: true,
+      overlay: false,
     });
     const mainWritten = main.validateSettingsWrite({
-      computerUse: { enabled: true },
+      computerUse: { enabled: true, liveView: true },
     });
     assert.deepEqual(mainWritten.computerUse, {
       enabled: true,
       emergencyStopShortcut: true,
+      liveView: true,
+      overlay: true,
     });
     for (const invalid of [
       { enabled: "yes" },
       { emergencyStopShortcut: 1 },
+      { liveView: "yes" },
+      { overlay: 1 },
     ]) {
       assert.throws(
         () =>
@@ -144,9 +163,15 @@ test("settings UI, IPC status, and main lifecycle wire computer use", () => {
   );
   assert.match(sectionSource, /api\.getComputerUseStatus\(\)/);
   assert.match(sectionSource, /settings\.computerUse\.enable/);
+  assert.match(sectionSource, /settings\.computerUse\.liveView/);
+  assert.match(sectionSource, /settings\.computerUse\.liveViewDesc/);
+  assert.match(sectionSource, /settings\.computerUse\.overlay/);
+  assert.match(sectionSource, /settings\.computerUse\.overlayDesc/);
   assert.match(sectionSource, /settings\.computerUse\.emergencyStop/);
   assert.match(sectionSource, /settings\.computerUse\.backendStatus/);
   assert.match(settingsSearchSource, /settings\.computerUse\.title/);
+  assert.match(settingsSearchSource, /settings\.computerUse\.liveView/);
+  assert.match(settingsSearchSource, /settings\.computerUse\.overlay/);
   assert.match(settingsIpcSource, /applyComputerUseSettings/);
   assert.match(settingsIpcSource, /applyComputerUseSettings\?\.\(prospectiveSettings\)/);
   assert.match(registerSource, /registerComputerUseIpc/);
@@ -170,6 +195,10 @@ test("computer use copy exists in every locale and is localized", () => {
       "description",
       "enable",
       "enableDesc",
+      "liveView",
+      "liveViewDesc",
+      "overlay",
+      "overlayDesc",
       "emergencyStop",
       "emergencyStopDesc",
       "backendStatus",

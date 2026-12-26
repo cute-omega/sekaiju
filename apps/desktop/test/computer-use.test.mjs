@@ -132,7 +132,12 @@ test("emergency stop cancels active and queued actions, disables use, and notifi
   assert.equal(helper.stopped >= 1, true);
   assert.equal(manager.getSettings().enabled, false);
   assert.deepEqual(disabledPatches, [
-    { enabled: false, emergencyStopShortcut: true },
+    {
+      enabled: false,
+      emergencyStopShortcut: true,
+      liveView: false,
+      overlay: true,
+    },
   ]);
   assert.deepEqual(hostCalls, [
     { method: "computer.emergencyStop", params: { sessionIds: ["s1"] } },

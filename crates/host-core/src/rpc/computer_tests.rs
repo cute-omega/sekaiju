@@ -286,6 +286,8 @@ async fn computer_emergency_stop_disables_and_appends_system_notice() {
     .unwrap();
     assert_eq!(settings["computerUse"]["enabled"], false);
     assert_eq!(settings["computerUse"]["emergencyStopShortcut"], true);
+    assert_eq!(settings["computerUse"]["liveView"], false);
+    assert_eq!(settings["computerUse"]["overlay"], true);
 
     let detail = handle_request(
         state.clone(),

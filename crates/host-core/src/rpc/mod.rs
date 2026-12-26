@@ -1175,7 +1175,7 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 "INVALID_PARAMS",
             ));
         };
-        for key in ["enabled", "emergencyStopShortcut"] {
+        for key in ["enabled", "emergencyStopShortcut", "liveView", "overlay"] {
             if computer_use
                 .get(key)
                 .is_some_and(|field| !field.is_boolean())
@@ -1617,9 +1617,19 @@ fn normalize_computer_settings_json(value: Value) -> Value {
                 .get("emergencyStopShortcut")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let live_view = object
+                .get("liveView")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let overlay = object
+                .get("overlay")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
             json!({
                 "enabled": enabled,
                 "emergencyStopShortcut": shortcut,
+                "liveView": live_view,
+                "overlay": overlay,
             })
         }
         other => other,
