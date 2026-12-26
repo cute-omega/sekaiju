@@ -996,6 +996,11 @@ export type AgentRuntimeOptions = {
   workspaceRoot?: string;
   /** Shared sandbox binding; enables the Browser tool for this session. */
   sandboxId?: string;
+  /**
+   * Record model request/response events into host-core's append-only session
+   * event log. Sidecar launches enable it; direct runtime unit tests default off.
+   */
+  sessionEventLog?: boolean;
   /** Instructions resolved from the session's workspace. */
   projectInstructions?: ProjectInstructions;
   /** Durable project context loaded from host-owned project memory. */
@@ -1903,6 +1908,8 @@ export class DesktopAgentRuntime {
   private workspaceRoot?: string;
   /** Non-empty only when the session is bound to a shared sandbox. */
   private sandboxId?: string;
+  /** Record model events into host-core's session event log (sidecar launches). */
+  private sessionEventLog: boolean;
   private commandShell: CommandShellOption;
   private baseProjectInstructions?: ProjectInstructions;
   private projectInstructions?: ProjectInstructions;
@@ -2095,6 +2102,7 @@ export class DesktopAgentRuntime {
     // Remote workspaces are never isolated (ADR 0329).
     this.workspaceRoot = opts.remoteWorkspace ? undefined : opts.workspaceRoot?.trim() || undefined;
     this.sandboxId = opts.remoteWorkspace ? undefined : opts.sandboxId?.trim() || undefined;
+    this.sessionEventLog = opts.sessionEventLog === true;
     this.customSystemPrompt = opts.customSystemPrompt;
     this.baseProjectInstructions = opts.projectInstructions;
     this.projectInstructions = opts.projectInstructions;
@@ -2166,6 +2174,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const tools = this.declaredTools();
     this.agent = new Agent({
       streamFn: (m, context, options) => {
+        const run = () => {
         this.setAgentActivity({ phase: "waiting-model", since: Date.now() });
         this.providerResponseStatus = undefined;
         this.providerRetryHeaders = undefined;
@@ -2297,6 +2306,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         return withStreamIdleTimeout(retryStream, m, streamIdleTimeoutMs(), () =>
           stallAbort.abort(),
         );
+        };
+        if (!this.sessionEventLog) return run();
+        return (async () => {
+          await this.host.call("session.recordModelEvent", {
+            sessionId: this.sessionId,
+            ...(this.turnId ? { turnId: this.turnId } : {}),
+            kind: "model.request",
+            payload: {
+              providerId: this.provider.id,
+              modelId: m.id,
+              messageCount: context.messages?.length ?? 0,
+            },
+          });
+          return run();
+        })();
       },
       // A vendor account has no long-lived key. Leaving it unset keeps pi-ai
       // from overriding the auth the provider just resolved for this request.
@@ -8540,6 +8564,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
                   thinking: nextThinking,
                 })
               : undefined;
+          const messageStatus =
+            failed || emptyResponse
+              ? "error"
+              : aborted
+                ? "aborted"
+                : "complete";
           this.currentAssistant = {
             ...this.currentAssistant,
             content: nextText,
@@ -8548,11 +8578,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               : content.hasThinking
                 ? { thinking: undefined }
                 : {}),
-            status: failed || emptyResponse
-              ? "error"
-              : aborted
-                ? "aborted"
-                : "complete",
+            status: messageStatus,
             modelId: this.provider.modelId,
             providerId: this.provider.id,
             ...(usage ? { usage } : {}),
@@ -8566,6 +8592,57 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               : {}),
             ...(hostedSearch ? { hostedSearch } : {}),
           };
+          if (this.sessionEventLog) {
+            const rawContent = (event.message as { content?: unknown }).content;
+            const hasToolCalls =
+              Array.isArray(rawContent) &&
+              rawContent.some((part) => {
+                const type =
+                  part && typeof part === "object"
+                    ? (part as { type?: unknown }).type
+                    : undefined;
+                return (
+                  type === "toolCall" ||
+                  type === "tool_call" ||
+                  type === "tool_use"
+                );
+              });
+            try {
+              await this.host.call("session.recordModelEvent", {
+                sessionId: this.sessionId,
+                ...(this.turnId ? { turnId: this.turnId } : {}),
+                kind: "model.response",
+                payload: {
+                  providerId: this.provider.id,
+                  modelId: this.provider.modelId,
+                  messageId: this.currentAssistant.id,
+                  status: messageStatus,
+                  hasToolCalls,
+                  ...(usage ? { usage } : {}),
+                  ...(responseDurationMs !== undefined
+                    ? { responseDurationMs }
+                    : {}),
+                  ...(classifiedError ? { errorCode: classifiedError.code } : {}),
+                  summary: String(this.currentAssistant.content ?? "")
+                    .replace(/\s+/g, " ")
+                    .trim()
+                    .slice(0, 500),
+                },
+              });
+            } catch (error) {
+              this.emit({
+                type: "error",
+                error: {
+                  code: "EVENT_LOG_DEGRADED",
+                  message: `session event log write failed: ${
+                    error instanceof Error ? error.message : String(error)
+                  }`,
+                  retriable: false,
+                },
+              });
+              return;
+            }
+          }
           this.emit({ type: "message_end", message: this.currentAssistant });
           this.activeProviderRetryAttempt = 0;
           this.streamStartedAt = undefined;

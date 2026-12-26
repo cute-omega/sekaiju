@@ -56,6 +56,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "session.appendMessage",
   "session.appendCompaction",
   "session.replaceMessages",
+  "session.recordModelEvent",
   "workspace.get",
   "plans.enter",
   "plans.submit",

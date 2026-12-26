@@ -128,6 +128,8 @@ type RuntimeParams = {
   workspaceRoot?: string;
   /** Shared sandbox binding; enables the Browser tool and snapshots. */
   sandboxId?: string;
+  /** Record this runtime's model events in host-core's session event log. */
+  sessionEventLog?: boolean;
   customSystemPrompt?: CustomSystemPrompt;
   projectInstructions?: ProjectInstructions;
   projectMemory?: string;
@@ -327,6 +329,7 @@ async function runtimeFor(
     remoteWorkspace: params.remoteWorkspace,
     workspaceRoot: params.workspaceRoot,
     sandboxId: params.sandboxId,
+    sessionEventLog: params.sessionEventLog !== false,
     customSystemPrompt: params.customSystemPrompt,
     projectInstructions: params.projectInstructions,
     projectMemory: params.projectMemory,
