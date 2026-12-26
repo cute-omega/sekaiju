@@ -27,15 +27,56 @@ pub const MAX_QUEUED_TURNS_PER_SESSION: i64 = 8;
 /// How a queued entry is delivered when it reaches the head of its session.
 pub const QUEUE_KIND_PROMPT: &str = "prompt";
 pub const QUEUE_KIND_STEER: &str = "steer";
+pub const QUEUE_KIND_BACKGROUND_REPORT: &str = "background_report";
 
 fn normalize_kind(kind: Option<&str>) -> Result<String> {
     match kind.unwrap_or(QUEUE_KIND_PROMPT) {
         QUEUE_KIND_PROMPT => Ok(QUEUE_KIND_PROMPT.into()),
         QUEUE_KIND_STEER => Ok(QUEUE_KIND_STEER.into()),
+        QUEUE_KIND_BACKGROUND_REPORT => Ok(QUEUE_KIND_BACKGROUND_REPORT.into()),
         other => Err(anyhow!(
-            "INVALID_ARGUMENT: unknown queue kind {other:?}; expected prompt or steer"
+            "INVALID_ARGUMENT: unknown queue kind {other:?}; expected prompt, steer, or background_report"
         )),
     }
+}
+
+/// Provenance for a host-authored background report. Other queue kinds carry
+/// none, so a renderer cannot attach an agent badge to an ordinary prompt.
+fn normalize_source(kind: &str, source: Option<Value>) -> Result<Option<Value>> {
+    if kind != QUEUE_KIND_BACKGROUND_REPORT {
+        if source.is_some() {
+            return Err(anyhow!(
+                "INVALID_ARGUMENT: source is only allowed for background_report"
+            ));
+        }
+        return Ok(None);
+    }
+    let Some(Value::Object(object)) = source else {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: background_report requires a source object"
+        ));
+    };
+    if object.keys().any(|key| key != "agentId" && key != "title") {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: background_report source accepts only agentId and title"
+        ));
+    }
+    let agent_id = object
+        .get("agentId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.chars().count() <= 128)
+        .ok_or_else(|| anyhow!("INVALID_ARGUMENT: source.agentId is invalid"))?;
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.chars().count() <= 200)
+        .ok_or_else(|| anyhow!("INVALID_ARGUMENT: source.title is invalid"))?;
+    Ok(Some(serde_json::json!({
+        "agentId": agent_id,
+        "title": title,
+    })))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -56,6 +97,9 @@ pub struct QueuedTurnInput {
     /// Delivery mode; absent keeps the pre-v29 behavior (`prompt`).
     #[serde(default)]
     pub kind: Option<String>,
+    /// Background-report provenance `{ agentId, title }`; rejected for other kinds.
+    #[serde(default)]
+    pub source: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -79,8 +123,11 @@ pub struct QueuedTurn {
     pub permission_mode: String,
     pub position: i64,
     /// `prompt` starts the next turn; `steer` is delivered into the active
-    /// turn as a user interjection after the current tool call.
+    /// turn as a user interjection after the current tool call;
+    /// `background_report` is a host-authored status report with `source`.
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Value>,
     /// Set once the entry is promoted ("send now"). The value is the entry's
     /// place inside the session's priority block, so promotions leave in the
     /// order they were clicked. `None` means the entry was never promoted.
@@ -93,11 +140,23 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
     let attachments: Option<String> = row.get(6)?;
     let voice_origin_json: Option<String> = row.get(13)?;
     let kind: String = row.get(14)?;
+    let source_json: Option<String> = row.get(15)?;
     let voice_origin = voice_origin_json
         .map(|value| {
             serde_json::from_str(&value).map_err(|error| {
                 rusqlite::Error::FromSqlConversionFailure(
                     13,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()?;
+    let source = source_json
+        .map(|value| {
+            serde_json::from_str(&value).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    15,
                     rusqlite::types::Type::Text,
                     Box::new(error),
                 )
@@ -117,6 +176,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
         position: row.get(8)?,
         priority: row.get(11)?,
         kind,
+        source,
         user_message_id: row.get(12)?,
         voice_origin,
         created_at: ms_to_ts(row.get::<_, i64>(9)?),
@@ -125,7 +185,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
 
 const SELECT: &str = "SELECT id, session_id, principal, idempotency_key, input_hash, content,
         attachments_json, permission_mode, position, created_at, session_message_id, priority,
-        user_message_id, voice_origin_json, kind
+        user_message_id, voice_origin_json, kind, source_json
  FROM turn_queue";
 
 /// Delivery order: promoted entries first in click order (ascending
@@ -137,6 +197,7 @@ const ORDER_BY: &str = "ORDER BY (priority IS NULL) ASC, priority ASC, position 
 /// `IDEMPOTENCY_CONFLICT` otherwise; a full queue fails with `QUEUE_FULL`.
 pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
     let kind = normalize_kind(input.kind.as_deref())?;
+    let source = normalize_source(&kind, input.source)?;
     if let Some(origin) = &input.voice_origin {
         if origin.call_id.trim().is_empty()
             || origin.call_id.len() > 128
@@ -201,13 +262,14 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    let source_json = source.as_ref().map(serde_json::to_string).transpose()?;
     let created_at = now_ms();
     tx.execute(
         "INSERT INTO turn_queue (
             id, session_id, principal, idempotency_key, input_hash, content,
             attachments_json, permission_mode, position, created_at, session_message_id,
-            user_message_id, voice_origin_json, kind
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            user_message_id, voice_origin_json, kind, source_json
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             id,
             input.session_id,
@@ -222,7 +284,8 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
             input.session_message_id,
             input.user_message_id,
             voice_origin_json,
-            kind
+            kind,
+            source_json
         ],
     )?;
     tx.commit()?;
@@ -240,9 +303,42 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
         permission_mode: input.permission_mode,
         position: max_position + 1,
         kind,
+        source,
         priority: None,
         created_at: ms_to_ts(created_at),
     })
+}
+
+/// Queue a host-authored background report into the owning conversation.
+/// Delivery uses the same bounded queue and ordering as user prompts.
+pub fn push_background_report(
+    db: &Database,
+    session_id: &str,
+    content: &str,
+    agent_id: &str,
+    title: &str,
+) -> Result<QueuedTurn> {
+    push(
+        db,
+        QueuedTurnInput {
+            id: None,
+            session_id: session_id.to_string(),
+            principal: "background-agent".to_string(),
+            idempotency_key: None,
+            input_hash: format!("background-report:{}:{}", agent_id, now_ms()),
+            content: content.to_string(),
+            session_message_id: None,
+            user_message_id: None,
+            voice_origin: None,
+            attachments: None,
+            permission_mode: "ask".to_string(),
+            kind: Some(QUEUE_KIND_BACKGROUND_REPORT.to_string()),
+            source: Some(serde_json::json!({
+                "agentId": agent_id,
+                "title": title,
+            })),
+        },
+    )
 }
 
 /// Entries in delivery order, for one session or for every session: promoted
@@ -448,6 +544,7 @@ mod tests {
             attachments: None,
             permission_mode: "ask".into(),
             kind: None,
+            source: None,
         }
     }
 
@@ -593,7 +690,7 @@ mod tests {
         assert_eq!(entries[0].content, "existing");
         assert!(entries[0].user_message_id.is_none());
         assert!(entries[0].voice_origin.is_none());
-        assert_eq!(crate::db::SCHEMA_VERSION, 30);
+        assert_eq!(crate::db::SCHEMA_VERSION, 31);
     }
 
     #[test]

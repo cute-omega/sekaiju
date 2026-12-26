@@ -68,6 +68,80 @@ CREATE INDEX IF NOT EXISTS idx_memory_session
 /// Same DDL as the fresh schema, exposed for the v29 -> v30 migration.
 pub(crate) const MEMORY_ENTRIES_DDL: &str = memory_entries_ddl!();
 
+/// Persistent background agents bound to one owning conversation (schema v31).
+/// One additive table plus its session/due indexes; deterministic internal
+/// session ids `bg-<id>` are derived, not stored twice.
+macro_rules! background_agents_ddl {
+    () => {
+        r#"
+CREATE TABLE IF NOT EXISTS background_agents (
+  id           TEXT PRIMARY KEY,
+  session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  title        TEXT NOT NULL CHECK (
+                 length(title) > 0 AND length(title) <= 80
+                 AND instr(title, char(0)) = 0
+               ),
+  instructions TEXT NOT NULL CHECK (
+                 length(instructions) > 0 AND length(instructions) <= 4000
+                 AND instr(instructions, char(0)) = 0
+               ),
+  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('manual', 'interval', 'cron')),
+  trigger_spec TEXT,
+  status       TEXT NOT NULL DEFAULT 'idle'
+               CHECK (status IN ('idle', 'running', 'paused', 'finished')),
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL,
+  last_run_at  INTEGER,
+  next_run_at  INTEGER,
+  last_error   TEXT,
+  last_report  TEXT,
+  run_count    INTEGER NOT NULL DEFAULT 0 CHECK (run_count >= 0),
+  active_run   INTEGER NOT NULL DEFAULT 0 CHECK (active_run IN (0, 1)),
+  CHECK (
+    (trigger_kind = 'manual' AND trigger_spec IS NULL)
+    OR (trigger_kind IN ('interval', 'cron') AND trigger_spec IS NOT NULL AND length(trigger_spec) > 0)
+  )
+);
+CREATE INDEX IF NOT EXISTS idx_background_agents_session
+  ON background_agents(session_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_background_agents_due
+  ON background_agents(status, next_run_at)
+  WHERE status = 'idle' AND next_run_at IS NOT NULL;
+"#
+    };
+}
+
+pub(crate) const BACKGROUND_AGENTS_DDL: &str = background_agents_ddl!();
+
+/// The schema-v31 turn queue carries host-authored background reports beside
+/// user prompts/steering, with JSON provenance kept only for those reports.
+/// Shared by fresh databases and the v30 -> v31 table rebuild.
+pub(crate) const TURN_QUEUE_DDL_V31: &str = r#"
+CREATE TABLE turn_queue (
+  id               TEXT PRIMARY KEY,
+  session_id       TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  principal        TEXT NOT NULL,
+  idempotency_key  TEXT,
+  input_hash       TEXT NOT NULL,
+  content          TEXT NOT NULL,
+  attachments_json TEXT,
+  session_message_id TEXT,
+  user_message_id  TEXT,
+  permission_mode  TEXT NOT NULL,
+  position         INTEGER NOT NULL,
+  priority         INTEGER,
+  voice_origin_json TEXT,
+  kind             TEXT NOT NULL DEFAULT 'prompt'
+                   CHECK (kind IN ('prompt', 'steer', 'background_report')),
+  source_json      TEXT,
+  created_at       INTEGER NOT NULL
+);
+CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
+CREATE UNIQUE INDEX idx_turn_queue_idempotency
+  ON turn_queue(session_id, principal, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+"#;
+
 pub(crate) const SCHEMA_LATEST: &str = concat!(
     r#"
 CREATE TABLE kv (
@@ -203,7 +277,8 @@ CREATE TABLE turn_queue (
   priority         INTEGER,
   voice_origin_json TEXT,
   kind             TEXT NOT NULL DEFAULT 'prompt'
-                   CHECK (kind IN ('prompt', 'steer')),
+                   CHECK (kind IN ('prompt', 'steer', 'background_report')),
+  source_json      TEXT,
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
@@ -343,6 +418,7 @@ CREATE INDEX idx_audit_session ON audit_log(session_id, ts) WHERE session_id IS 
 
 "#,
     memory_entries_ddl!(),
+    background_agents_ddl!(),
     r#"
 "#,
 );

@@ -2,6 +2,7 @@ mod activation;
 mod agent_capabilities;
 mod artifacts;
 mod audit;
+mod background_agents;
 mod computer;
 mod config_sync;
 mod data_relocation;

@@ -3210,6 +3210,7 @@ pub fn builtin_tool_defs() -> Value {
     ]);
     if let Some(items) = definitions.as_array_mut() {
         items.push(crate::memory::tool_definition());
+        items.push(crate::background_agents::tool_definition());
     }
     definitions
 }

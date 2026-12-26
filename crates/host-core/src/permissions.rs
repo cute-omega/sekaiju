@@ -122,6 +122,7 @@ impl PermissionManager {
             "Read" | "Glob" | "Grep" | "ScheduledTaskList" | "TodoWrite" => Risk::Low,
             "Write" | "Edit" | "Bash" | "GenerateImages" | "Computer" => Risk::High,
             "Memory" => Risk::Medium,
+            "BackgroundAgent" => Risk::Medium,
             name if name.starts_with("plugin_") => match declared {
                 Some("low") => Risk::Low,
                 Some("high") => Risk::High,

@@ -1,3 +1,4 @@
+mod background_agents_rpc;
 mod config_sync_rpc;
 mod memory;
 mod remote_tools;
@@ -2820,6 +2821,9 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             let sessions = sessions
                 .into_iter()
+                // Background-agent internal sessions stay addressable through
+                // `session.get` but are hidden from the main conversation list.
+                .filter(|summary| !summary.id.starts_with("bg-"))
                 .map(|summary| remote_tools::session_value(&st.db, summary))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({ "sessions": sessions }))
@@ -3679,23 +3683,63 @@ async fn handle_request(
                 .get("status")
                 .and_then(|v| v.as_str())
                 .unwrap_or("completed");
-            let st = state.lock().await;
-            let result = sessions::end_turn_settling(
-                &st.db,
-                turn_id,
-                status,
-                params.get("errorCode").and_then(|v| v.as_str()),
-                params.get("usage"),
-                params
-                    .get("createNotification")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true),
-                params
-                    .get("recoverInflight")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let error_code = params.get("errorCode").and_then(|v| v.as_str());
+            let create_notification = params
+                .get("createNotification")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let recover_inflight = params
+                .get("recoverInflight")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let (result, background_report) = {
+                let st = state.lock().await;
+                let session_id: Option<String> = st
+                    .db
+                    .conn()
+                    .query_row(
+                        "SELECT session_id FROM turns WHERE id = ?1",
+                        [turn_id],
+                        |row| row.get(0),
+                    )
+                    .ok();
+                let result = sessions::end_turn_settling(
+                    &st.db,
+                    turn_id,
+                    status,
+                    error_code,
+                    params.get("usage"),
+                    create_notification,
+                    recover_inflight,
+                )
+                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                let background_report = session_id.as_deref().and_then(|session_id| {
+                    crate::background_agents::finish_from_turn_end(
+                        &st.db,
+                        session_id,
+                        status,
+                        error_code,
+                        crate::db::now_ms(),
+                    )
+                    .ok()
+                    .filter(|finished| finished.queued)
+                });
+                (result, background_report)
+            };
+            if let Some(finished) = background_report {
+                if let Some(agent) = &finished.agent {
+                    emit_notification(
+                        &tx,
+                        "backgroundAgents.reportQueued",
+                        json!({
+                            "sessionId": agent.session_id,
+                            "agentId": agent.id,
+                            "entryId": finished.queue_entry_id,
+                        }),
+                    )
+                    .await;
+                }
+            }
             let mut response = json!({ "ok": result.updated });
             if let Some(notification) = result.notification {
                 response["notification"] = json!(notification);
@@ -4262,6 +4306,11 @@ async fn handle_request(
             scheduled_rpc::handle(&st, method, params)
         }
 
+        method if method.starts_with("backgroundAgent.") => {
+            let st = state.lock().await;
+            background_agents_rpc::handle(&st, method, params)
+        }
+
         method if method.starts_with("worktree.") => {
             worktree_rpc::handle(&state, method, params).await
         }
@@ -4610,6 +4659,7 @@ async fn handle_request(
                                 "Write" | "Edit" => "Modifies files in your workspace",
                                 "Bash" => "Runs a shell command in your workspace",
                                 "Memory" => "Reads or modifies long-term memory",
+                                "BackgroundAgent" => "Manages resident background agents",
                                 name if name.starts_with("mcp_") => {
                                     "MCP server tool requires approval"
                                 }
@@ -4963,6 +5013,15 @@ async fn handle_request(
                 } else if p.tool_name == "Memory" {
                     let st = state.lock().await;
                     memory::execute_tool(&st, &p)
+                } else if p.tool_name == "BackgroundAgent" {
+                    let result = {
+                        let st = state.lock().await;
+                        background_agents_rpc::execute_tool(&st, &p)
+                    };
+                    if result.ok {
+                        emit_notification(&tx, "backgroundAgents.wake", json!({})).await;
+                    }
+                    result
                 } else if tools::is_desktop_dispatched(&p.tool_name) {
                     // Plugin and MCP dispatch has its own bounded default, sized
                     // to outlast Electron's budgets; command-shell timeout

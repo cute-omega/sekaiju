@@ -202,6 +202,9 @@ pub struct UiMessage {
     /// Minimal provenance for an accepted Live Voice work input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_origin: Option<Value>,
+    /// Host-authored background-agent report provenance `{ agentId, title }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_source: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<MessageAttachment>>,
     /// Accepted input to an existing turn, preserved by Stop after renderer reload.
@@ -390,6 +393,9 @@ pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String
     if let Some(origin) = &message.voice_origin {
         meta_obj.insert("voiceOrigin".into(), origin.clone());
     }
+    if let Some(source) = &message.background_source {
+        meta_obj.insert("backgroundSource".into(), source.clone());
+    }
     if let Some(steering) = message.steering {
         meta_obj.insert("steering".into(), json!(steering));
     }
@@ -546,6 +552,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
         .and_then(|value| serde_json::from_value(value.clone()).ok());
     let session_message = meta.get("sessionMessage").cloned();
     let voice_origin = meta.get("voiceOrigin").cloned();
+    let background_source = meta.get("backgroundSource").cloned();
     let steering = meta.get("steering").and_then(Value::as_bool);
     let interjection = meta.get("interjection").and_then(Value::as_bool);
     let status = meta
@@ -680,6 +687,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             skill_mentions: skill_mentions.clone(),
             session_message,
             voice_origin: voice_origin.clone(),
+            background_source: background_source.clone(),
             attachments: None,
             steering,
             interjection,
@@ -735,6 +743,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             skill_mentions,
             session_message,
             voice_origin,
+            background_source,
             attachments,
             steering,
             interjection,
@@ -4346,6 +4355,8 @@ mod tests {
             skill_mentions: None,
             attachments: None,
             voice_origin: None,
+
+            background_source: None,
             steering: None,
             interjection: None,
             created_at: ts.into(),
@@ -5232,6 +5243,8 @@ mod tests {
             skill_mentions: None,
             attachments: None,
             voice_origin: None,
+
+            background_source: None,
             steering: None,
             interjection: None,
             created_at: "2025-05-01T00:00:02Z".into(),
@@ -5851,6 +5864,8 @@ mod tests {
             skill_mentions: None,
             attachments: None,
             voice_origin: None,
+
+            background_source: None,
             steering: None,
             interjection: None,
             created_at: "2025-05-01T00:00:01Z".into(),
@@ -5941,6 +5956,8 @@ mod tests {
             skill_mentions: None,
             attachments: None,
             voice_origin: None,
+
+            background_source: None,
             steering: None,
             interjection: None,
             created_at: "2025-05-01T00:00:01Z".into(),

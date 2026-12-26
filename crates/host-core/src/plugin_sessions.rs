@@ -237,6 +237,8 @@ fn parse_message(
         skill_mentions: None,
         attachments: None,
         voice_origin: None,
+
+        background_source: None,
         steering: None,
         interjection: None,
         created_at,
