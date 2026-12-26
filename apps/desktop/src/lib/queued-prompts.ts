@@ -1,9 +1,12 @@
+import type { QueueEntryKind } from "@pi-desktop/shared";
 import type { ComposerDraftSnapshot } from "./composer-smart-stop";
 
 export type QueuedPrompt = {
   id: string;
   sessionId: string;
   content: string;
+  /** Delivery mode reported by the Host; absent means prompt. */
+  kind?: QueueEntryKind;
   draft: ComposerDraftSnapshot;
   createdAt: number;
   /**
@@ -87,6 +90,25 @@ export function promoteQueuedPrompt(
     { ...item, priority: highest + 1 },
     ...waiting,
   ]);
+}
+
+/**
+ * Interject: promote one plain row into the priority block and mark it as a
+ * steering interjection. Already-promoted rows are a no-op.
+ */
+export function interjectQueuedPrompt(
+  queues: QueuedPrompts,
+  sessionId: string,
+  promptId: string,
+): QueuedPrompts {
+  const promoted = promoteQueuedPrompt(queues, sessionId, promptId);
+  if (promoted === queues) return queues;
+  const queue = promoted[sessionId] ?? [];
+  return withSessionQueue(
+    queues,
+    sessionId,
+    queue.map((item) => (item.id === promptId ? { ...item, kind: "steer" } : item)),
+  );
 }
 
 /**

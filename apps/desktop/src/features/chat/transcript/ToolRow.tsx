@@ -284,9 +284,11 @@ function HostToolRow({
         ? t("chat.toolFailed")
         : run === "denied"
           ? t("chat.toolDenied")
-          : run === "ok"
-            ? t("chat.toolCompleted")
-            : "";
+          : run === "interrupted"
+            ? t("chat.toolInterrupted")
+            : run === "ok"
+              ? t("chat.toolCompleted")
+              : "";
   // A lifecycle row never falls back to its arguments: while it is still
   // running it has no roster yet, and `delegationIds` would otherwise reach the
   // head as a JSON blob of UUIDs (D268).
@@ -305,7 +307,9 @@ function HostToolRow({
               ? t("chat.toolFailed")
               : status === "denied"
                 ? t("chat.toolDenied")
-                : t("chat.toolCompleted");
+                : status === "interrupted"
+                  ? t("chat.toolInterrupted")
+                  : t("chat.toolCompleted");
   const delegationPayload =
     variant === "topology" ? toolResultPayload(message) : undefined;
   const delegationId =
@@ -384,7 +388,9 @@ function HostToolRow({
         ? "is-error"
         : run === "denied" || (!run && status === "denied")
           ? "is-denied"
-          : "is-done";
+          : status === "interrupted" || run === "interrupted"
+            ? "is-denied"
+            : "is-done";
   const caret = hasDetails ? <IconChevronRight size={12} /> : null;
 
   return (
@@ -549,6 +555,8 @@ function HostToolRow({
               </span>
             ) : status === "denied" ? (
               <span className="tool-row-status">{t("chat.toolDenied")}</span>
+            ) : status === "interrupted" ? (
+              <span className="tool-row-status">{t("chat.toolInterrupted")}</span>
             ) : null}
             {runHead && statusLabel ? null : (
               <span className="sr-only" role="status" aria-live="polite">

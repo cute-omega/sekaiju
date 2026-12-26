@@ -185,7 +185,8 @@ test("settings routes, global search, and composer use build visibility", () => 
   assert.match(composer, /useVoiceInput/);
   assert.doesNotMatch(composer, /VoiceOverlay|voiceEnabled/);
   assert.match(composerToolbar, /<LiveVoiceControls\b/);
-  assert.doesNotMatch(composerToolbar, /VoiceMicButton|voicePhase|onVoiceToggle|onVoiceCancel/);
+  assert.match(composerToolbar, /<VoiceMicButton\b/);
+  assert.match(composerToolbar, /onVoiceToggle/);
 });
 
 test("Live Voice keeps its Model configuration link on the card heading", () => {

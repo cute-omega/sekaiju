@@ -11,6 +11,7 @@ import { api } from "../../lib/api";
 import { isRemoteSession, sessionAllows } from "../../lib/remote-session-safety";
 import {
   enqueueQueuedPrompt,
+  interjectQueuedPrompt,
   isPendingQueuedPrompt,
   isPromotedQueuedPrompt,
   promoteQueuedPrompt,
@@ -70,6 +71,7 @@ export function createQueueSlice({
   | "moveQueuedPrompt"
   | "editQueuedPrompt"
   | "sendQueuedNow"
+  | "interjectQueuedPrompt"
   | "refreshQueuedPrompts"
   | "applyQueueChanged"
   | "sendPrompt"
@@ -83,6 +85,7 @@ export function createQueueSlice({
       id: entry.id,
       sessionId: entry.sessionId,
       content: entry.content,
+      ...(entry.kind === "steer" ? { kind: "steer" as const } : {}),
       draft: queuedDrafts.get(entry.id) ?? {
         text: entry.content,
         fileReferences: (entry.attachments ?? []).map((attachment) => {
@@ -300,6 +303,33 @@ export function createQueueSlice({
         // The Host delivers promoted input into the active turn, or keeps it
         // queued when that turn can no longer accept steering.
         await api.prioritizeQueuedPrompt(promptId);
+      } catch (error) {
+        await get().refreshQueuedPrompts(sessionId);
+        const detail = error instanceof Error ? error.message : String(error);
+        get().showToast(detail, { variant: "error" });
+      }
+    },
+
+    interjectQueuedPrompt: async (promptId) => {
+      const sessionId = get().activeSessionId;
+      if (!sessionId) return;
+      const item = queuedPromptForSession(
+        get().queuedPrompts,
+        sessionId,
+        promptId,
+      );
+      if (!item || isPendingQueuedPrompt(item) || isPromotedQueuedPrompt(item)) {
+        return;
+      }
+      set((state) => ({
+        queuedPrompts: interjectQueuedPrompt(
+          state.queuedPrompts,
+          sessionId,
+          promptId,
+        ),
+      }));
+      try {
+        await api.steerQueuedPrompt(promptId);
       } catch (error) {
         await get().refreshQueuedPrompts(sessionId);
         const detail = error instanceof Error ? error.message : String(error);

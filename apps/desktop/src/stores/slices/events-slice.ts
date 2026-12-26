@@ -631,7 +631,11 @@ export function createEventsSlice({
               toolDurationMs: toolStart
                 ? Math.max(0, envelope.ts - Date.parse(toolStart.createdAt))
                 : 0,
-              toolStatus: event.isError ? ("error" as const) : ("success" as const),
+              toolStatus: event.interrupted
+                ? ("interrupted" as const)
+                : event.isError
+                  ? ("error" as const)
+                  : ("success" as const),
               toolResult: event.result,
               ...(event.toolUsage ? { toolUsage: event.toolUsage } : {}),
               status: "complete" as const,

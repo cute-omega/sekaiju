@@ -130,6 +130,67 @@ test("Send now promotes queued input without stopping the running session", asyn
   }
 });
 
+test("Interject promotes a queued row through the steering RPC and only when a turn runs", async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom",
+    esbuild: { jsx: "automatic" },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  const previousWindow = globalThis.window;
+  try {
+    const { createQueueSlice } = await server.ssrLoadModule("/src/stores/slices/queue-slice.ts");
+    const { ComposerStatus } = await server.ssrLoadModule("/src/features/chat/composer/ComposerStatus.tsx");
+    const invoked = [];
+    let entries = [];
+    globalThis.window = { piDesktop: { invoke: async (channel, payload) => {
+      invoked.push([channel, payload]);
+      if (channel === IPC.invoke.agentQueuePush) {
+        const entry = { ...payload, id: "queued-row", position: 1, kind: "prompt", createdAt: "2026-10-13T00:00:00Z" };
+        entries = [entry];
+        return { ok: true, data: entry };
+      }
+      if (channel === IPC.invoke.agentQueueSteer) {
+        entries = entries.map((entry) => ({ ...entry, kind: "steer", priority: 1 }));
+        return { ok: true, data: { ok: true } };
+      }
+      if (channel === IPC.invoke.agentQueueList) return { ok: true, data: { entries } };
+      if (channel === IPC.invoke.agentStop) throw new Error("interject must not stop the turn");
+      throw new Error(`Unexpected IPC: ${channel}`);
+    } } };
+    let state = {
+      activeSessionId: "session-a", sessions: [{ id: "session-a", source: "desktop" }],
+      pendingPlans: {}, runningSessions: { "session-a": true }, queuedPrompts: {}, showToast: assert.fail,
+    };
+    const slice = createQueueSlice({
+      get: () => state,
+      set: (patch) => { state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) }; },
+      promptAttachmentsFromDraft: () => [],
+    });
+    Object.assign(state, slice);
+    assert.equal(await slice.sendPrompt("Correct the plan now."), true);
+    const renderStatus = (turnRunning) => renderToStaticMarkup(createElement(ComposerStatus, {
+      t: (key) => key, queuedPrompts: state.queuedPrompts["session-a"] ?? [],
+      ...slice, turnRunning, approvalPending: false, droppedDirectories: [],
+    }));
+    assert.equal(renderStatus(false).includes("composer-queued-prompt-interject"), false);
+    assert.match(renderStatus(true), /composer-queued-prompt-interject/);
+    await slice.interjectQueuedPrompt("queued-row");
+    assert.deepEqual(invoked.filter(([channel]) => channel === IPC.invoke.agentQueueSteer), [
+      [IPC.invoke.agentQueueSteer, { turnId: "queued-row" }],
+    ]);
+    assert.equal(invoked.some(([channel]) => channel === IPC.invoke.agentStop), false);
+    assert.equal(state.queuedPrompts["session-a"][0].kind, "steer");
+    slice.applyQueueChanged({ sessionId: "session-a", entries });
+    assert.equal(state.queuedPrompts["session-a"][0].kind, "steer");
+    slice.applyQueueChanged({ sessionId: "session-a", entries: [] });
+    assert.deepEqual(state.queuedPrompts["session-a"] ?? [], []);
+  } finally {
+    globalThis.window = previousWindow;
+    await server.close();
+  }
+});
+
 test("pending queue actions stay locked until admission succeeds", async (t) => {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),

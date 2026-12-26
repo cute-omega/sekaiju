@@ -86,5 +86,8 @@ test("Composer keeps Live Voice and no longer mounts local Dictation controls", 
   assert.match(composer, /useVoiceInput/);
   assert.doesNotMatch(composer, /VoiceOverlay|voiceEnabled/);
   assert.match(toolbar, /<LiveVoiceControls\b/);
-  assert.doesNotMatch(toolbar, /VoiceMicButton|voicePhase|onVoiceToggle|onVoiceCancel/);
+  // Local press-to-talk is back beside the Composer controls; only the mic
+  // permission is requested after the first click.
+  assert.match(toolbar, /<VoiceMicButton\b/);
+  assert.match(toolbar, /onVoiceToggle/);
 });

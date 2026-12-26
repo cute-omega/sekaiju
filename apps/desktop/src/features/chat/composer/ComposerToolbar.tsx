@@ -22,6 +22,8 @@ import {
 } from "../../../components/icons";
 import { ModeIcon } from "./ComposerModeIcon";
 import { LiveVoiceControls } from "../../voice/live/LiveVoiceControls";
+import { VoiceMicButton } from "../../voice/VoiceMicButton";
+import type { VoicePhase } from "../../voice/useVoiceInput";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import {
   MODE_LABEL_KEYS,
@@ -66,6 +68,10 @@ export type ComposerToolbarProps = {
   hasDraftContent: boolean;
   abort: AppState["abort"];
   submit: () => Promise<void>;
+  voicePhase?: VoicePhase;
+  voiceError?: boolean;
+  onVoiceToggle?: () => void;
+  onVoiceCancel?: () => void;
   workSessionId?: string;
   workSessionLabel?: string;
 };
@@ -105,6 +111,10 @@ export function ComposerToolbar({
   hasDraftContent,
   abort,
   submit,
+  voicePhase,
+  voiceError = false,
+  onVoiceToggle,
+  onVoiceCancel,
   workSessionId,
   workSessionLabel,
 }: ComposerToolbarProps) {
@@ -128,6 +138,16 @@ export function ComposerToolbar({
             <IconPlus size={15} aria-hidden="true" />
           </TooltipButton>
         </div>
+        {localToolsAllowed && onVoiceToggle ? (
+          <VoiceMicButton
+            t={t}
+            phase={voicePhase ?? "idle"}
+            disabled={controlsBlocked}
+            hasError={voiceError}
+            onToggle={onVoiceToggle}
+            onCancel={onVoiceCancel ?? onVoiceToggle}
+          />
+        ) : null}
         {localToolsAllowed ? <LiveVoiceControls t={t} workSessionId={workSessionId} /> : null}
         <TooltipButton
           type="button"

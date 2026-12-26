@@ -54,6 +54,7 @@ import { useComposerTransforms } from "../features/chat/composer/hooks/useCompos
 import { ComposerInput } from "../features/chat/composer/ComposerInput";
 import { useComposerModelMenu } from "../features/chat/composer/hooks/useComposerModelMenu";
 import { useVoiceInput } from "../features/voice/useVoiceInput";
+import { VoiceInputStatus } from "../features/voice/VoiceInputStatus";
 import { ComposerToolbar } from "../features/chat/composer/ComposerToolbar";
 import { ComposerStatus } from "../features/chat/composer/ComposerStatus";
 
@@ -80,6 +81,10 @@ export function Composer({
   const moveQueuedPrompt = useAppStore((s) => s.moveQueuedPrompt);
   const editQueuedPrompt = useAppStore((s) => s.editQueuedPrompt);
   const sendQueuedNow = useAppStore((s) => s.sendQueuedNow);
+  const interjectQueuedPrompt = useAppStore((s) => s.interjectQueuedPrompt);
+  const statusInterjecting = useAppStore((s) =>
+    s.activeSessionId ? Boolean(s.agentStatuses[s.activeSessionId]?.interjecting) : false,
+  );
   const abort = useAppStore((s) => s.abort);
   const isRunning = useAppStore((s) => s.isRunning);
   const planningState = useAppStore((s) =>
@@ -464,20 +469,28 @@ export function Composer({
     return submit(steering);
   };
 
-  // Keep the legacy listener for already-started or IPC-owned Dictation, but
-  // the Composer no longer exposes a Dictation control or overlay.
-  useVoiceInput({
-    enabled: localToolsAllowed && import.meta.env.DEV && !!settings?.voice?.enabled,
+  // Local voice input uses the same prompt submission path as typing, so a
+  // result sent while a turn is running queues behind it.
+  const voiceInput = useVoiceInput({
+    enabled: localToolsAllowed && promptAllowed,
+    settings: settings?.voice,
     onTranscriptionComplete: (text) => {
-      const current = readLiveDraft();
-      if (!current.trim()) {
-        applyEditorDraft(text, fileReferencesRef.current, text.length);
-      } else {
-        const next = current + " " + text;
-        applyEditorDraft(next, fileReferencesRef.current, next.length);
+      const content = text.trim();
+      if (!content) {
+        showToast(t("chat.voiceEmpty"), { variant: "info" });
+        return;
       }
+      if (sendBlocked || !modelReady) {
+        showToast(t("chat.voiceUnavailable"), { variant: "info" });
+        return;
+      }
+      void sendPrompt(content, undefined, activeSessionId ?? undefined).then((accepted) => {
+        if (!accepted) showToast(t("chat.voiceSubmitFailed"), { variant: "error" });
+      });
     },
   });
+  const interjecting =
+    statusInterjecting || queuedPrompts.some((item) => item.kind === "steer");
   const completions = useComposerCompletions({
     value,
     cursor,
@@ -543,11 +556,19 @@ export function Composer({
           moveQueuedPrompt={moveQueuedPrompt}
           editQueuedPrompt={handleEditQueuedPrompt}
           sendQueuedNow={sendQueuedNow}
+          interjectQueuedPrompt={interjectQueuedPrompt}
+          turnRunning={runActive}
+          interjecting={interjecting}
           approvalPending={approvalPending}
           droppedDirectories={droppedDirectories}
           openDroppedFolderAsProject={openDroppedFolderAsProject}
           insertDroppedDirectoryPaths={insertDroppedDirectoryPaths}
           dismissDroppedDirectories={dismissDroppedDirectories}
+        />
+        <VoiceInputStatus
+          t={t}
+          state={voiceInput.state}
+          error={voiceInput.error}
         />
         <div
           ref={composerShellRef}
@@ -633,6 +654,14 @@ export function Composer({
             hasDraftContent={hasDraftContent}
             abort={abort}
             submit={submitFromComposer}
+            voicePhase={voiceInput.state.phase}
+            voiceError={Boolean(voiceInput.error)}
+            onVoiceToggle={
+              localToolsAllowed && promptAllowed
+                ? () => void voiceInput.toggle()
+                : undefined
+            }
+            onVoiceCancel={voiceInput.cancel}
             workSessionId={activeSessionId ?? undefined}
             workSessionLabel={activeSessionSummary?.title}
           />

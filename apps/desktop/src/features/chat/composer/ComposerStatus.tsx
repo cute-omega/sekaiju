@@ -22,6 +22,11 @@ export type ComposerStatusProps = {
   moveQueuedPrompt: (id: string, direction: QueuedPromptDirection) => Promise<void>;
   editQueuedPrompt: (id: string) => void;
   sendQueuedNow: (id: string) => Promise<void>;
+  interjectQueuedPrompt: (id: string) => Promise<void>;
+  /** The active turn is running: queued rows may be promoted as interjections. */
+  turnRunning?: boolean;
+  /** A steering interjection is being delivered/interrupting the active turn. */
+  interjecting?: boolean;
   approvalPending: boolean;
   droppedDirectories: ComposerDropItem[];
   openDroppedFolderAsProject: () => Promise<void>;
@@ -37,6 +42,9 @@ export function ComposerStatus({
   moveQueuedPrompt,
   editQueuedPrompt,
   sendQueuedNow,
+  interjectQueuedPrompt,
+  turnRunning = false,
+  interjecting = false,
   approvalPending,
   droppedDirectories,
   openDroppedFolderAsProject,
@@ -50,7 +58,14 @@ export function ComposerStatus({
           className="composer-queued-prompts"
           role="list"
           aria-label={t("chat.queuedPrompts")}
+          data-queued-count={queuedPrompts.length}
+          data-interjecting={interjecting ? "true" : "false"}
         >
+          {interjecting ? (
+            <span className="composer-queued-interjecting" role="status" aria-live="polite">
+              {t("chat.interjecting")}
+            </span>
+          ) : null}
           {queuedPrompts.map((item) => {
             const label =
               item.content.trim() ||
@@ -116,6 +131,21 @@ export function ComposerStatus({
                       ? t("common.saving")
                       : t("chat.sendNow")}
                 </TooltipButton>
+                {turnRunning ? (
+                  <TooltipButton
+                    type="button"
+                    className="composer-queued-prompt-interject"
+                    tooltip={actionLabel(t("chat.interjectQueuedPrompt"))}
+                    ariaLabel={actionLabel(t("chat.interjectQueuedPrompt"))}
+                    disabled={sendNowLocked || item.kind === "steer"}
+                    aria-disabled={sendNowLocked || item.kind === "steer"}
+                    onClick={() => void interjectQueuedPrompt(item.id)}
+                  >
+                    {item.kind === "steer"
+                      ? t("chat.interjectQueuedPromptPending")
+                      : t("chat.interjectQueuedPrompt")}
+                  </TooltipButton>
+                ) : null}
                 <TooltipButton
                   type="button"
                   className="composer-queued-prompt-action composer-queued-prompt-edit"

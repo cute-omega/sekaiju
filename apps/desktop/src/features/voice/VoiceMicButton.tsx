@@ -1,5 +1,5 @@
 /**
- * Microphone button for the Composer toolbar.
+ * Narrow press-to-talk microphone button for the Composer toolbar.
  */
 
 import type { TFunction } from "i18next";
@@ -10,6 +10,7 @@ interface VoiceMicButtonProps {
   t: TFunction;
   phase: VoicePhase;
   disabled: boolean;
+  hasError?: boolean;
   onToggle: () => void;
   onCancel: () => void;
 }
@@ -18,26 +19,38 @@ export function VoiceMicButton({
   t,
   phase,
   disabled,
+  hasError = false,
   onToggle,
   onCancel,
 }: VoiceMicButtonProps) {
-  const isActive =
-    phase === "starting" ||
-    phase === "listening" ||
-    phase === "transcribing";
+  const isListening =
+    phase === "preparing" || phase === "starting" || phase === "listening";
+  const isTranscribing = phase === "transcribing";
+  const isActive = isListening || isTranscribing;
 
-  const tooltip = isActive
-    ? t("settings.voiceCancel")
-    : t("settings.voiceRecording").replace("…", "");
+  const tooltip = isListening
+    ? t("chat.voiceStop")
+    : isTranscribing
+      ? t("chat.voiceTranscribing")
+      : hasError
+        ? t("chat.voiceRetry")
+        : t("chat.voiceInput");
 
   return (
     <TooltipButton
       type="button"
-      className={`icon-btn${isActive ? " voice-active" : ""}`}
+      className={`icon-btn icon-btn-square voice-mic-button${isActive ? " is-active" : ""}${hasError ? " has-error" : ""}`}
       tooltip={tooltip}
       ariaLabel={tooltip}
+      aria-pressed={phase === "listening"}
       disabled={disabled && !isActive}
-      onClick={isActive ? onCancel : onToggle}
+      onClick={() => {
+        if (phase === "listening" || phase === "idle" || phase === "error" || phase === "done") {
+          onToggle();
+        } else {
+          onCancel();
+        }
+      }}
     >
       <MicIcon active={isActive} phase={phase} />
     </TooltipButton>
@@ -47,8 +60,8 @@ export function VoiceMicButton({
 function MicIcon({ active, phase }: { active: boolean; phase: VoicePhase }) {
   return (
     <svg
-      width="16"
-      height="16"
+      width="15"
+      height="15"
       viewBox="0 0 16 16"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"

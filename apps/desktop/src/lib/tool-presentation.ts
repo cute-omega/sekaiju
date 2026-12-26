@@ -482,9 +482,10 @@ function askToolResultBlock(
  */
 export function runOutcome(
   message: ToolPresentationMessage,
-): "running" | "denied" | "failed" | "ok" | "unknown" {
+): "running" | "denied" | "interrupted" | "failed" | "ok" | "unknown" {
   if (message.toolStatus === "running") return "running";
   if (message.toolStatus === "denied") return "denied";
+  if (message.toolStatus === "interrupted") return "interrupted";
   const details = asRecord(toolResultPayload(message));
   if (details && "exitCode" in details) {
     return numberAt(details, "exitCode") === 0 ? "ok" : "failed";

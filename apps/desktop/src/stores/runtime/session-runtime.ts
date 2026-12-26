@@ -329,7 +329,7 @@ export function createSessionRuntime({ get, set }: StoreAccess): SessionRuntime 
           toolDurationMs: toolStart
             ? Math.max(0, envelope.ts - Date.parse(toolStart.createdAt))
             : 0,
-          toolStatus: event.isError ? "error" : "success",
+          toolStatus: event.interrupted ? "interrupted" : event.isError ? "error" : "success",
           toolResult: event.result,
           ...(event.toolUsage ? { toolUsage: event.toolUsage } : {}),
           status: "complete",

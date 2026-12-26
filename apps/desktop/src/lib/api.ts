@@ -1084,6 +1084,8 @@ export const api = {
     invoke(IPC.invoke.agentQueueRemove, { turnId }),
   prioritizeQueuedPrompt: (turnId: string) =>
     invoke(IPC.invoke.agentQueuePrioritize, { turnId }),
+  steerQueuedPrompt: (turnId: string) =>
+    invoke(IPC.invoke.agentQueueSteer, { turnId }),
   reorderQueuedPrompt: (turnId: string, direction: "up" | "down") =>
     invoke<{ moved: boolean }>(IPC.invoke.agentQueueReorder, { turnId, direction }),
   getStatus: (sessionId: string) =>
