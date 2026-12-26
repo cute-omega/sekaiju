@@ -1,16 +1,16 @@
 ---
 layout: home
-title: PI-Desktop
-titleTemplate: 可拆卸的 AI Agent 桌面工作台
+title: 归元千树
+titleTemplate: '面向 AI Agent 的本地优先桌面工作台，以状态树为核心'
 hero:
-  name: PI-Desktop
-  text: 可拆卸的 AI Agent 桌面工作台。
-  tagline: 把项目、Agent、模型、插件和工作流，装进一个长期可用的桌面环境。
+  name: 归元千树
+  text: 你干过的每一步，都是树上节点。
+  tagline: '给 AI Agent 的本地优先桌面工作台：会记住的千树、能动手的身体、随时随地能打开的远程窗口，以及把「资源」当一等公民的插件平台。'
   actions:
     - theme: brand
-      text: 立即下载
-      link: https://github.com/vastsa/PI-Desktop/releases/latest
-    - theme: alt
-      text: 使用文档
+      text: 快速开始
       link: /zh-CN/guide/
+    - theme: alt
+      text: 插件开发
+      link: /zh-CN/plugin-development
 ---

@@ -1,16 +1,16 @@
 ---
 layout: home
-title: PI-Desktop
-titleTemplate: A modular desktop workspace for AI agents
+title: Sekaiju
+titleTemplate: 'A local-first desktop workspace for AI agents built around a state tree'
 hero:
-  name: PI-Desktop
-  text: A desktop workspace for AI agents.
-  tagline: Bring projects, agents, models, plugins, and workflows into one persistent desktop environment.
+  name: Sekaiju
+  text: Every state of your work is a node in the tree.
+  tagline: 'A local-first desktop workspace for AI agents: a state tree that remembers, a body that can use the computer, a remote window you can open from anywhere, and a plugin platform built for resources.'
   actions:
     - theme: brand
-      text: Download
-      link: https://github.com/vastsa/PI-Desktop/releases/latest
-    - theme: alt
-      text: Documentation
+      text: Start here
       link: /guide/
+    - theme: alt
+      text: Plugin guide
+      link: /plugin-development
 ---

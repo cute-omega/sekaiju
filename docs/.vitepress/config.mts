@@ -136,7 +136,7 @@ const enNav: DefaultTheme.NavItem[] = [
   { text: 'ADRs', link: '/adr/README' },
   { text: 'Plugin guide', link: '/plugin-development' },
   { text: 'Privacy policy', link: '/privacy-policy' },
-  { text: 'GitHub', link: 'https://github.com/vastsa/PI-Desktop' },
+  { text: 'GitHub', link: 'https://github.com/cute-omega/sekaiju' },
 ]
 
 const zhNav: DefaultTheme.NavItem[] = [
@@ -145,12 +145,12 @@ const zhNav: DefaultTheme.NavItem[] = [
   { text: 'ADR', link: '/zh-CN/adr/' },
   { text: '插件开发', link: '/zh-CN/plugin-development' },
   { text: '隐私政策（英文）', link: '/privacy-policy' },
-  { text: 'GitHub', link: 'https://github.com/vastsa/PI-Desktop' },
+  { text: 'GitHub', link: 'https://github.com/cute-omega/sekaiju' },
 ]
 
 export default defineConfig({
-  title: 'PI-Desktop',
-  description: 'A modular desktop workspace for AI agents',
+  title: 'Sekaiju',
+  description: 'A local-first desktop workspace for AI agents built around a state tree.',
   // Product shell is dark-base; lock docs to the same charcoal system.
   appearance: 'force-dark',
   cleanUrls: true,
@@ -164,9 +164,10 @@ export default defineConfig({
     'zh-CN': {
       label: '简体中文',
       lang: 'zh-CN',
-      title: 'PI-Desktop 文档',
-      description: '面向 AI 智能体的模块化桌面工作区',
+      title: '归元千树',
+      description: '面向 AI Agent 的本地优先桌面工作台，以状态树为核心。',
       themeConfig: {
+        siteTitle: '归元千树',
         nav: zhNav,
         sidebar: zhSidebar,
         search: { provider: 'local', options: { translations: { button: { buttonText: '搜索文档', buttonAriaLabel: '搜索文档' }, modal: { noResultsText: '没有找到相关结果', resetButtonTitle: '清除查询', footer: { selectText: '选择', navigateText: '切换', closeText: '关闭' } } } } },
@@ -177,8 +178,8 @@ export default defineConfig({
         sidebarMenuLabel: '目录',
         darkModeSwitchLabel: '外观',
         langMenuLabel: '切换语言',
-        editLink: { pattern: 'https://github.com/vastsa/PI-Desktop/edit/main/docs/:path', text: '在 GitHub 上编辑此页' },
-        footer: { message: '本地优先 · 模型可替换 · 插件可扩展。 <a href="https://aiuo.net" target="_blank" rel="noreferrer">AIUO.NET</a>', copyright: 'Copyright © 2026 PI-Desktop 贡献者' },
+        editLink: { pattern: 'https://github.com/cute-omega/sekaiju/edit/main/docs/:path', text: '在 GitHub 上编辑此页' },
+        footer: { message: '本地优先 · 模型可替换 · 插件可扩展。', copyright: 'Copyright © 2026 归元千树贡献者' },
       },
     },
   },
@@ -188,14 +189,14 @@ export default defineConfig({
     theme: { light: 'github-light', dark: 'github-dark' },
   },
   themeConfig: {
-    logo: '/app-icon.png',
-    siteTitle: 'PI-Desktop',
+    logo: '/assets/guanyuan-qianshu/icon-256.png',
+    siteTitle: 'Sekaiju',
     search: { provider: 'local' },
-    socialLinks: [{ icon: 'github', link: 'https://github.com/vastsa/PI-Desktop' }],
-    editLink: { pattern: 'https://github.com/vastsa/PI-Desktop/edit/main/docs/:path', text: 'Edit this page on GitHub' },
+    socialLinks: [{ icon: 'github', link: 'https://github.com/cute-omega/sekaiju' }],
+    editLink: { pattern: 'https://github.com/cute-omega/sekaiju/edit/main/docs/:path', text: 'Edit this page on GitHub' },
     outline: { level: 'deep', label: 'On this page' },
     docFooter: { prev: 'Previous', next: 'Next' },
-    footer: { message: 'Local-first · Model-agnostic · Plugin-powered. <a href="https://aiuo.net" target="_blank" rel="noreferrer">AIUO.NET</a>', copyright: 'Copyright © 2026 PI-Desktop contributors' },
+    footer: { message: 'Local-first · Model-agnostic · Plugin-powered.', copyright: 'Copyright © 2026 Sekaiju contributors' },
     nav: enNav,
     sidebar: enSidebar,
   },
