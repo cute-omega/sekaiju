@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Policy-Sync: 2026-12-26.2
+Policy-Sync: 2026-12-26.3
 
 Mandatory rules for AI coding agents working in PI-Desktop.
 
@@ -982,6 +982,16 @@ not actually executed.
   computer-use agent swarm; NRI Senju Family is an established product).
 * A naming change is a product decision, not a drive-by edit: check same-niche
   collisions (search + domain) before proposing one.
+* Display brand vs internal identifiers: user-visible names, window titles,
+  tray tooltips, menus, notifications, installer metadata, and update
+  destinations use 归元千树 / Sekaiju through the localized catalog. Internal
+  identifiers stay stable for data migration and protocol compatibility:
+  `PI-Desktop` installation/userData names (`APP_INSTALLATION_NAME`,
+  `~/.pi-desktop`, `PI-Desktop Dev` development profile), `pi-desktop/*` IPC
+  channels, `@pi-desktop/*` package names, `pi-desktop-host-core`,
+  `PI_DESKTOP_*` environment variables, MCP client names/ids, plugin import
+  markers, and persisted storage keys. Changing an internal identifier
+  requires an explicit migration and compatibility plan.
 
 ---
 
