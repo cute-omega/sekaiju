@@ -290,6 +290,8 @@ function Capture-Screenshot($request) {
       tempPath = $tempPath
       width = $captureWidth
       height = $captureHeight
+      originX = $captureX
+      originY = $captureY
       display = $selection.display
       displayCount = $selection.displayCount
     }

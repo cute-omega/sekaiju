@@ -93,6 +93,7 @@ export default defineConfig({
           index: resolve(__dirname, "electron/preload/index.ts"),
           "plugin-panel": resolve(__dirname, "electron/preload/plugin-panel.ts"),
           "state-tree": resolve(__dirname, "electron/preload/state-tree.ts"),
+          overlay: resolve(__dirname, "electron/preload/overlay.ts"),
         },
         output: {
           format: "cjs",

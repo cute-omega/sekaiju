@@ -11,6 +11,10 @@ import {
   type ComputerActionRequest,
   type CuaHelper,
 } from "./helper-client";
+import {
+  computerActionAnnotation,
+  type ComputerOverlay,
+} from "./overlay";
 
 export { CuaHelperError } from "./helper-client";
 export type { ComputerActionRequest, CuaHelper } from "./helper-client";
@@ -26,6 +30,8 @@ export type ComputerUseManagerDependencies = {
   unregisterShortcut?: (accelerator: string) => void;
   callHost?: (method: string, params: unknown) => Promise<unknown>;
   onSettingsDisabled?: (settings: ComputerUseSettings) => void;
+  onSettingsApplied?: (settings: ComputerUseSettings) => void;
+  overlay?: ComputerOverlay;
   onSystemMessages?: (
     messages: Array<{ sessionId: string; message: unknown }>,
   ) => void;
@@ -165,8 +171,39 @@ export class ComputerUseManager {
     if (!next.enabled && wasEnabled) {
       this.cancelAll("CAPABILITY_UNAVAILABLE", "Computer use is disabled in Settings");
     }
+    if (!next.enabled || !next.overlay) {
+      this.clearOverlay();
+    }
     this.syncShortcut();
+    this.notifySettingsApplied();
     return this.getSettings();
+  }
+
+  private clearOverlay(): void {
+    try {
+      this.deps.overlay?.clear();
+    } catch {
+      // Overlay feedback is best-effort.
+    }
+  }
+
+  private notifySettingsApplied(): void {
+    try {
+      this.deps.onSettingsApplied?.(this.getSettings());
+    } catch {
+      // Consumers refresh their own state.
+    }
+  }
+
+  private annotateAction(request: ComputerActionRequest): void {
+    if (!this.settings.enabled || !this.settings.overlay) return;
+    const annotation = computerActionAnnotation(request);
+    if (!annotation) return;
+    try {
+      this.deps.overlay?.annotate(annotation);
+    } catch {
+      // Overlay feedback must never block desktop input.
+    }
   }
 
   private syncShortcut(): void {
@@ -248,6 +285,7 @@ export class ComputerUseManager {
       this.helper.stop();
       this.helper = null;
     }
+    this.clearOverlay();
   }
 
   execute(request: ComputerActionRequest, meta: JobMeta = {}): Promise<unknown> {
@@ -329,6 +367,7 @@ export class ComputerUseManager {
     }
     const helper = this.ensureHelper();
     try {
+      this.annotateAction(request);
       const result = await raceWithSignal(
         helper.request(request, COMPUTER_ACTION_TIMEOUT_MS),
         job.controller.signal,
@@ -367,6 +406,26 @@ export class ComputerUseManager {
       if (typeof record.displayCount === "number") {
         payload.displayCount = record.displayCount;
       }
+      if (typeof record.width === "number") payload.width = record.width;
+      if (typeof record.height === "number") payload.height = record.height;
+      if (
+        typeof record.originX === "number" &&
+        Number.isFinite(record.originX)
+      ) {
+        payload.originX = record.originX;
+      }
+      if (
+        typeof record.originY === "number" &&
+        Number.isFinite(record.originY)
+      ) {
+        payload.originY = record.originY;
+      }
+      if (
+        typeof record.display === "number" ||
+        typeof record.display === "string"
+      ) {
+        payload.display = record.display;
+      }
       return payload;
     } catch (error) {
       throw new ComputerActionError(
@@ -376,6 +435,41 @@ export class ComputerUseManager {
     } finally {
       await unlink(tempPath).catch(() => undefined);
     }
+  }
+
+  /** Reuse the Computer screenshot path for the live screen view. */
+  async captureScreenshot(display: unknown = "all"): Promise<{
+    pngBase64: string;
+    width?: number;
+    height?: number;
+    originX?: number;
+    originY?: number;
+  }> {
+    const result = await this.execute(
+      { action: "screenshot", display },
+      {},
+    );
+    const record =
+      result && typeof result === "object"
+        ? (result as Record<string, unknown>)
+        : {};
+    if (typeof record.pngBase64 !== "string" || !record.pngBase64) {
+      throw new ComputerActionError(
+        "TOOL_FAILED",
+        "desktop helper returned no screenshot data",
+      );
+    }
+    return {
+      pngBase64: record.pngBase64,
+      ...(typeof record.width === "number" ? { width: record.width } : {}),
+      ...(typeof record.height === "number" ? { height: record.height } : {}),
+      ...(typeof record.originX === "number"
+        ? { originX: record.originX }
+        : {}),
+      ...(typeof record.originY === "number"
+        ? { originY: record.originY }
+        : {}),
+    };
   }
 
   abortHostRequest(query: {
@@ -462,11 +556,13 @@ export class ComputerUseManager {
     this.cancelAll("TOOL_ABORTED", "computer use was emergency stopped");
     this.settings = { ...this.settings, enabled: false };
     const disabled = this.getSettings();
+    this.clearOverlay();
     try {
       this.deps.onSettingsDisabled?.(disabled);
     } catch {
       // Renderer state refresh is best-effort.
     }
+    this.notifySettingsApplied();
     this.log("info", "computer emergency stop", {
       cancelled: jobs.length,
       sessions: sessionIds.size,
@@ -498,6 +594,11 @@ export class ComputerUseManager {
 
   dispose(): void {
     this.cancelAll("TOOL_ABORTED", "computer use was disposed");
+    try {
+      this.deps.overlay?.dispose?.();
+    } catch {
+      // Overlay teardown is best-effort.
+    }
     if (this.shortcutRegistered) {
       try {
         this.deps.unregisterShortcut?.(COMPUTER_USE_EMERGENCY_STOP_SHORTCUT);
