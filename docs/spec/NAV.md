@@ -52,6 +52,7 @@
 - [25-background-agents.md](03-runtime/25-background-agents.md)
 - [26-shared-sandbox.md](03-runtime/26-shared-sandbox.md)
 - [27-session-event-log.md](03-runtime/27-session-event-log.md)
+- [28-usage-ledger.md](03-runtime/28-usage-ledger.md)
 - [svg-attachment-input.md](03-runtime/svg-attachment-input.md)
 
 ## 4. UX

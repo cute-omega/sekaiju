@@ -55,6 +55,7 @@
 - [25-background-agents.md](/zh-CN/spec/03-runtime/25-background-agents)
 - [26-shared-sandbox.md](/zh-CN/spec/03-runtime/26-shared-sandbox)
 - [27-session-event-log.md](/zh-CN/spec/03-runtime/27-session-event-log)
+- [28-usage-ledger.md](/zh-CN/spec/03-runtime/28-usage-ledger)
 - [svg-attachment-input.md](/zh-CN/spec/03-runtime/svg-attachment-input)
 
 ## 4. 用户体验

@@ -1636,3 +1636,30 @@ metadata. Approval/rejection remain digest-bound. Only the new S3 format is
 supported; there is no old-data detection or migration. Disconnect removes
 only current S3 credentials, keys and local sync metadata/staging; unrelated
 files and remote objects remain intact. See `22-config-sync.md`.
+
+## Usage ledger RPC (schema v34)
+
+`session.recordUsage` accepts `{ sessionId, turnId, usage }`. `usage` may be a
+canonical `inputTokens`/`outputTokens`/`totalTokens` snapshot, an `operations`
+array, a raw provider usage object (`prompt_tokens`/`input_tokens`/
+`completion_tokens`/`output_tokens`/cached/reasoning aliases), or `null` to
+record an unavailable marker with NULL token fields. Negative or non-numeric
+token values are rejected with `INVALID_PARAMS`. Deterministic operation ids
+make outbox replay idempotent.
+
+Read-only usage methods:
+
+| Method | Params | Result |
+|---|---|---|
+| `usage.sessionSummary` | `sessionId` | session totals plus per-turn rows (provider/model, tokens, cost/currency, duration, availability) |
+| `usage.range` | optional `from`, `to` (epoch ms, numeric string, RFC3339, or `YYYY-MM-DD`) | totals, `byDay`, `byModel`; inclusive window; `from > to` is `INVALID_PARAMS` |
+| `usage.today` | none | the range shape for the local calendar day |
+
+Settings `usage` is normalized on read and validated on write:
+`retentionDays` (default 90, 1..3650) and `pricing` entries
+`{ providerId, modelId, inputPerMillion?, cachedPerMillion?, outputPerMillion?,
+currency? }`. Costs are computed only from a matching entry when required
+prices/currency and tokens are present; otherwise `costEstimate` and `currency`
+are `null`. Missing usage leaves token fields `null` and exposes
+`usageUnavailableProviders`. No prompt or response content is stored in
+`usage_events` or returned by these methods.

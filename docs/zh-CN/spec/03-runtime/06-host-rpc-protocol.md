@@ -1193,3 +1193,17 @@ schedule，Manual 转 Hourly 继续使用现有默认间隔行为。
 保存和读取工作区绑定时统一使用现有项目路径规范化规则。在 Windows 上，
 斜杠方向、大小写、末尾分隔符和扩展路径前缀的差异不会再让同项目会话看不到任务。
 缺失的旧版绑定与显式 null 仍保持不同语义；其他项目的工具不能查询或修改绑定任务。
+
+## 用量账本 RPC（schema v34）
+
+`session.recordUsage` 接受 `{ sessionId, turnId, usage }`。`usage` 可以是规范的 `inputTokens`/`outputTokens`/`totalTokens` 快照、`operations` 数组、原始 provider 用量对象（`prompt_tokens`/`input_tokens`/`completion_tokens`/`output_tokens`/缓存/推理别名），或 `null` 以记录 token 字段为 NULL 的不可用标记。负数或非数字 token 值会以 `INVALID_PARAMS` 拒绝。确定性的操作 id 保证 outbox 重放幂等。
+
+只读用量方法：
+
+| 方法 | 参数 | 结果 |
+|---|---|---|
+| `usage.sessionSummary` | `sessionId` | 会话合计与逐回合行（provider/model、token、成本/币种、耗时、可用性） |
+| `usage.range` | 可选 `from`、`to`（毫秒时间戳、数字字符串、RFC3339 或 `YYYY-MM-DD`） | 合计、`byDay`、`byModel`；闭区间；`from > to` 返回 `INVALID_PARAMS` |
+| `usage.today` | 无 | 本地日历日的同构范围结果 |
+
+设置 `usage` 在读取时规范化、写入时校验：`retentionDays`（默认 90，1..3650）以及 `pricing` 条目 `{ providerId, modelId, inputPerMillion?, cachedPerMillion?, outputPerMillion?, currency? }`。只有存在匹配条目且所需价格/币种和 token 齐全时才计算成本；否则 `costEstimate` 与 `currency` 为 `null`。缺失用量会让 token 字段保持 `null`，并暴露 `usageUnavailableProviders`。`usage_events` 不保存 prompt 或响应内容，这些方法也不会返回它们。
