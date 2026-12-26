@@ -42,6 +42,29 @@ pub struct PluginManifest {
     /// installs still enable after the user grants permissions.
     #[serde(default, rename = "enabledByDefault")]
     pub enabled_by_default: Option<bool>,
+    /// Sekaiju Plugin Extensions this plugin requires, e.g.
+    /// `["sekaiju.stateResources/1"]`.
+    #[serde(default, rename = "requiresExtensions")]
+    pub requires_extensions: Vec<String>,
+}
+
+/// Validate the Sekaiju extension identifiers a manifest requires.
+pub(crate) fn validate_required_extensions(extensions: &[String]) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for extension in extensions {
+        if extension.trim().is_empty() {
+            bail!("PLUGIN_INVALID: requiresExtensions entries must be non-empty");
+        }
+        if !seen.insert(extension.as_str()) {
+            bail!("PLUGIN_INVALID: requiresExtensions declares {extension} twice");
+        }
+        if !SUPPORTED_PLUGIN_EXTENSIONS.contains(&extension.as_str()) {
+            bail!(
+                "EXTENSION_UNSUPPORTED: plugin requires extension {extension} which this host does not support"
+            );
+        }
+    }
+    Ok(())
 }
 
 impl PluginManager {
@@ -60,6 +83,7 @@ impl PluginManager {
         if manifest.name.trim().is_empty() || manifest.version.trim().is_empty() {
             bail!("PLUGIN_INVALID: name/version required");
         }
+        validate_required_extensions(&manifest.requires_extensions)?;
         let main_path = path.join(&manifest.main);
         if !main_path.exists() {
             bail!("PLUGIN_LOAD_FAILED: main entry missing");
@@ -119,5 +143,30 @@ mod tests {
         fs::create_dir_all(dir.path().join("ui")).unwrap();
         fs::write(dir.path().join("ui/index.html"), "<!doctype html>").unwrap();
         assert!(PluginManager::read_manifest(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn requires_extensions_are_negotiated() {
+        let dir = tempdir().unwrap();
+        let mut manifest = base();
+        manifest["requiresExtensions"] = json!(["sekaiju.stateResources/1"]);
+        write_manifest(dir.path(), manifest);
+        fs::write(dir.path().join("main.js"), "export function onLoad() {}").unwrap();
+        assert!(PluginManager::read_manifest(dir.path()).is_ok());
+
+        let mut unsupported = base();
+        unsupported["requiresExtensions"] = json!(["acme.futureThing/1"]);
+        write_manifest(dir.path(), unsupported);
+        let error = PluginManager::read_manifest(dir.path()).unwrap_err();
+        assert!(error.to_string().starts_with("EXTENSION_UNSUPPORTED:"));
+
+        let mut duplicate = base();
+        duplicate["requiresExtensions"] =
+            json!(["sekaiju.stateResources/1", "sekaiju.stateResources/1"]);
+        write_manifest(dir.path(), duplicate);
+        let error = PluginManager::read_manifest(dir.path()).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("declares sekaiju.stateResources/1 twice"));
     }
 }

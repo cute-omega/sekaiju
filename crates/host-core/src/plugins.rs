@@ -17,6 +17,13 @@ pub(crate) use crate::activation::ActivationScope;
 pub(crate) const MAX_PACKAGE_BYTES: u64 = 50 * 1024 * 1024;
 pub(crate) const MAX_PACKAGE_FILES: usize = 2000;
 
+/// Sekaiju Plugin Extensions v1 identifiers this host implements.
+///
+/// A manifest declaring any other `requiresExtensions` entry is refused with
+/// `EXTENSION_UNSUPPORTED` at install/load instead of loading without the API
+/// it depends on.
+pub(crate) const SUPPORTED_PLUGIN_EXTENSIONS: &[&str] = &["sekaiju.stateResources/1"];
+
 mod device;
 mod install;
 mod manifest;
@@ -32,6 +39,7 @@ mod resolve;
 mod state_resources;
 mod validation;
 
+pub(crate) use manifest::validate_required_extensions;
 pub use manifest::PluginManifest;
 pub use marketplace::{market_channel_from_settings, MarketChannel, OFFICIAL_CHANNEL_CATALOG_URL};
 pub use model::{

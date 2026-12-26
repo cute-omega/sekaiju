@@ -1895,6 +1895,8 @@ fn plugin_err(err: impl ToString) -> JsonRpcError {
     let msg = err.to_string();
     if msg.contains("PLUGIN_INVALID") {
         rpc_err(1009, msg, "PLUGIN_INVALID")
+    } else if msg.contains("EXTENSION_UNSUPPORTED") {
+        rpc_err(1025, msg, "EXTENSION_UNSUPPORTED")
     } else if msg.contains("PLUGIN_LOAD_FAILED") {
         rpc_err(1010, msg, "PLUGIN_LOAD_FAILED")
     } else if msg.contains("PLUGIN_INTEGRITY") {
@@ -5499,6 +5501,8 @@ async fn handle_request(
                 let msg = e.to_string();
                 if msg.contains("PLUGIN_INVALID") {
                     rpc_err(1009, msg, "PLUGIN_INVALID")
+                } else if msg.contains("EXTENSION_UNSUPPORTED") {
+                    rpc_err(1025, msg, "EXTENSION_UNSUPPORTED")
                 } else {
                     rpc_err(1010, msg, "PLUGIN_LOAD_FAILED")
                 }

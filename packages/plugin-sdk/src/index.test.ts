@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  isSupportedPluginExtension,
   pluginMcpToolKey,
   pluginSkillId,
   pluginThemeId,
   pluginToolName,
   resolvePluginLocalizedString,
+  SEKAIJU_PLUGIN_EXTENSIONS,
   validateContributions,
   validateManifest,
   LEGACY_FS_PERMISSIONS,
@@ -1070,6 +1072,32 @@ describe("contributes.providers", () => {
     expect(validateContributions({ providers: [{ ...provider, name: "  " }] })).toMatch(
       /requires a name/,
     );
+  });
+});
+
+describe("manifest requiresExtensions", () => {
+  it("accepts well-formed extension identifiers in the known list", () => {
+    expect(SEKAIJU_PLUGIN_EXTENSIONS).toContain("sekaiju.stateResources/1");
+    expect(isSupportedPluginExtension("sekaiju.stateResources/1")).toBe(true);
+    expect(isSupportedPluginExtension("acme.unknown/1")).toBe(false);
+    expect(
+      validateManifest({ ...base, requiresExtensions: ["sekaiju.stateResources/1"] }).ok,
+    ).toBe(true);
+  });
+
+  it("rejects malformed, duplicate and non-array declarations", () => {
+    expect(validateManifest({ ...base, requiresExtensions: "sekaiju.stateResources/1" as never }).error)
+      .toMatch(/must be an array/);
+    expect(validateManifest({ ...base, requiresExtensions: [""] }).error)
+      .toMatch(/must match/);
+    expect(validateManifest({ ...base, requiresExtensions: ["sekaiju.stateResources/0"] }).error)
+      .toMatch(/must match/);
+    expect(
+      validateManifest({
+        ...base,
+        requiresExtensions: ["sekaiju.stateResources/1", "sekaiju.stateResources/1"],
+      }).error,
+    ).toMatch(/declares "sekaiju.stateResources\/1" twice/);
   });
 });
 

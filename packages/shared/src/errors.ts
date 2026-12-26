@@ -208,6 +208,8 @@ export const ErrorCodes = {
   PLAN_EXECUTION_FAILED: "PLAN_EXECUTION_FAILED",
   PLAN_EXECUTION_INTERRUPTED: "PLAN_EXECUTION_INTERRUPTED",
   PLUGIN_INVALID: "PLUGIN_INVALID",
+  /** The manifest requires a Sekaiju extension this host does not implement. */
+  EXTENSION_UNSUPPORTED: "EXTENSION_UNSUPPORTED",
   PLUGIN_LOAD_FAILED: "PLUGIN_LOAD_FAILED",
   /**
    * Remote Agent Control Protocol codes (spec 19-remote-agent-control-protocol

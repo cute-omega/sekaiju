@@ -1160,6 +1160,72 @@ fn view_contributions_require_permission_and_an_existing_entry() {
 }
 
 #[test]
+fn enabling_a_plugin_with_an_unknown_extension_is_refused() {
+    let data = tempdir().unwrap();
+    let plugin_dir = tempdir().unwrap();
+    let root = plugin_dir.path().join("demo.ext");
+    let manifest = |extension: &str| {
+        json!({
+            "schemaVersion": 1,
+            "id": "demo.ext",
+            "name": "Extension",
+            "version": "0.1.0",
+            "main": "main.js",
+            "requiresExtensions": [extension],
+        })
+    };
+    write_plugin(&root, manifest("sekaiju.stateResources/1"), &[]);
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    mgr.load_dev(root.to_str().unwrap()).unwrap();
+    assert!(mgr.get("demo.ext").unwrap().enabled);
+    mgr.set_enabled("demo.ext", false).unwrap();
+
+    write_plugin(&root, manifest("acme.futureThing/1"), &[]);
+    let error = mgr.set_enabled("demo.ext", true).unwrap_err();
+    assert!(error.to_string().starts_with("EXTENSION_UNSUPPORTED:"));
+    assert!(!mgr.get("demo.ext").unwrap().enabled);
+}
+
+#[test]
+fn shipped_resource_plugins_register_as_bundled_and_cannot_be_uninstalled() {
+    let bundled =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/resources/plugins");
+    assert!(
+        bundled.is_dir(),
+        "bundled resources/plugins directory must exist in the repository"
+    );
+    let data = tempdir().unwrap();
+    let mut mgr = PluginManager::new(data.path(), MarketChannel::Official, None);
+    mgr.sync_builtin(Some(&bundled)).unwrap();
+    let listed = mgr.list();
+    for id in [
+        "sekaiju.env-resource",
+        "sekaiju.state-resource",
+        "sekaiju.sqlite-resource",
+    ] {
+        let plugin = listed
+            .iter()
+            .find(|plugin| plugin.id == id)
+            .unwrap_or_else(|| panic!("{id} must appear in the plugin list"));
+        assert!(plugin.bundled, "{id} must be marked bundled");
+        assert_eq!(plugin.source, "builtin");
+        assert!(plugin.enabled, "{id} is enabled by default");
+        assert!(
+            plugin
+                .permissions
+                .iter()
+                .any(|permission| permission == "state.resourceProvider"),
+            "{id} declares the state.resourceProvider permission"
+        );
+        assert!(mgr
+            .uninstall(id)
+            .unwrap_err()
+            .to_string()
+            .contains("cannot be uninstalled"));
+    }
+}
+
+#[test]
 fn bundled_plugins_refresh_from_disk_but_keep_user_state() {
     let ship = tempdir().unwrap();
     let plugin_manifest = |version: &str| {

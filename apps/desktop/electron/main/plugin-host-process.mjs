@@ -186,6 +186,7 @@ function buildApi() {
       getSettings: () => call("plugin.getSettings"),
       setSettings: (partial) => call("plugin.setSettings", [partial]),
       getDataPath: () => call("plugin.getDataPath"),
+      getCapabilities: () => call("plugin.getCapabilities"),
     },
     commands: {
       register: async (command) => {

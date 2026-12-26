@@ -331,6 +331,21 @@ impl PluginManager {
     }
 
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<Option<PluginSummary>> {
+        if enabled {
+            let plugin_path = self
+                .runtime
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.path.clone());
+            if let Some(path) = plugin_path {
+                let manifest_path = Path::new(&path).join("manifest.json");
+                if let Ok(raw) = fs::read_to_string(&manifest_path) {
+                    if let Ok(manifest) = serde_json::from_str::<PluginManifest>(&raw) {
+                        validate_required_extensions(&manifest.requires_extensions)?;
+                    }
+                }
+            }
+        }
         if let Some(plugin) = self.runtime.iter_mut().find(|p| p.id == id) {
             plugin.enabled = enabled;
             plugin.status = if enabled {

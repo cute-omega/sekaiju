@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import {
   isExternalThemeAssetPath,
   isLocalNetDomain,
+  isSupportedPluginExtension,
   LEGACY_FS_PERMISSIONS,
   normalizeThemeAssetPath,
   PLUGIN_FS_MODES,
@@ -121,6 +122,8 @@ export type CheckIssue = {
   /** Stable machine code, e.g. `manifest.missing` or `permission.unknown`. */
   code: string;
   message: string;
+  /** Manifest/package location this issue points at, when there is one. */
+  location?: string;
 };
 
 export type CheckResult = {
@@ -206,6 +209,15 @@ export async function check(dirInput: string): Promise<CheckResult> {
     errors.push({
       code: "manifest.invalid-id",
       message: `manifest.id "${manifest.id}" must be a lowercase dotted id such as "acme.notes" (${PLUGIN_ID_PATTERN.source})`,
+    });
+  }
+
+  for (const [index, extension] of (manifest.requiresExtensions ?? []).entries()) {
+    if (isSupportedPluginExtension(extension)) continue;
+    errors.push({
+      code: "extension.unsupported",
+      location: `manifest.requiresExtensions[${index}]`,
+      message: `manifest.requiresExtensions declares "${extension}", which this host does not implement`,
     });
   }
 

@@ -35,8 +35,10 @@ import {
   resolveFsAccess,
   resolveMcpRefs,
   isExternalThemeAssetPath,
+  isSupportedPluginExtension,
   normalizeThemeAssetPath,
   sanitizeThemeCss,
+  SEKAIJU_PLUGIN_EXTENSIONS,
   skillIdFromPath,
   themeAssetUrl,
   formatPluginThemeVariables,
@@ -537,6 +539,7 @@ const HOST_API_ALLOWLIST = new Set([
   "plugin.getSettings",
   "plugin.setSettings",
   "plugin.getDataPath",
+  "plugin.getCapabilities",
   "ui.openPanel",
   "ui.closePanel",
   "ui.showToast",
@@ -2294,6 +2297,14 @@ export class PluginRuntime {
       throw new Error(`PLUGIN_INVALID: ${validated.error}`);
     }
     const manifest = validated.manifest;
+    for (const extension of manifest.requiresExtensions ?? []) {
+      if (!isSupportedPluginExtension(extension)) {
+        throw apiError(
+          "EXTENSION_UNSUPPORTED",
+          `plugin ${manifest.id} requires extension ${extension} which this host does not support`,
+        );
+      }
+    }
     await this.unload(manifest.id);
 
     const mainPath = resolveInsidePlugin(pluginPath, manifest.main);
@@ -2747,6 +2758,8 @@ export class PluginRuntime {
         });
       case "plugin.getSettings":
         return api.plugin.getSettings();
+      case "plugin.getCapabilities":
+        return api.plugin.getCapabilities();
       case "app.getAppearance":
         return api.app.getAppearance();
       case "app.setTheme":
@@ -5603,6 +5616,7 @@ export class PluginRuntime {
           writeFileSync(join(dataPath(), "settings.json"), JSON.stringify(next, null, 2), "utf8");
         },
         getDataPath: async () => dataPath(),
+        getCapabilities: async () => ({ extensions: [...SEKAIJU_PLUGIN_EXTENSIONS] }),
       },
       ui: {
         openPanel: async (options?: { title?: string }) => {

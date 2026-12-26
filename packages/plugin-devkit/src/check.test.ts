@@ -89,6 +89,24 @@ describe("check", () => {
     expect((await check(dir)).warnings.map((w) => w.code)).not.toContain("net.local-domain");
   });
 
+  it("reports an unsupported requiresExtensions entry with its manifest location", async () => {
+    const dir = join(await tempDir(), "extensions");
+    await scaffold({ dir, template: "panel-basic" });
+    await editManifest(dir, (m) => {
+      m.requiresExtensions = ["sekaiju.stateResources/1", "acme.futureThing/1"];
+    });
+    const result = await check(dir);
+    expect(result.ok).toBe(false);
+    const issue = result.errors.find((error) => error.code === "extension.unsupported");
+    expect(issue?.location).toBe("manifest.requiresExtensions[1]");
+    expect(issue?.message).toContain("acme.futureThing/1");
+
+    await editManifest(dir, (m) => {
+      m.requiresExtensions = ["sekaiju.stateResources/1"];
+    });
+    expect((await check(dir)).ok).toBe(true);
+  });
+
   it("rejects a manifest id outside the schema's dotted lowercase shape", async () => {
     const dir = join(await tempDir(), "badid");
     await scaffold({ dir, template: "panel-basic" });

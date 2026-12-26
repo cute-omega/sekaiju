@@ -77,10 +77,12 @@ async function runCheck(flags: Flags): Promise<number> {
   const dir = resolve(flags.positional[0] ?? ".");
   const result = await check(dir);
   for (const issue of result.errors) {
-    process.stderr.write(`error  ${issue.code}: ${issue.message}\n`);
+    const location = issue.location ? ` (${issue.location})` : "";
+    process.stderr.write(`error  ${issue.code}${location}: ${issue.message}\n`);
   }
   for (const issue of result.warnings) {
-    process.stdout.write(`warn   ${issue.code}: ${issue.message}\n`);
+    const location = issue.location ? ` (${issue.location})` : "";
+    process.stdout.write(`warn   ${issue.code}${location}: ${issue.message}\n`);
   }
   if (!result.ok) {
     process.stderr.write(`\n${result.errors.length} error(s) in ${dir}\n`);

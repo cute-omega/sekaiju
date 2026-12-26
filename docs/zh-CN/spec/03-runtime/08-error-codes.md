@@ -236,6 +236,7 @@ reveal 不并入任何行，必须重新读取。
 |---|---|---|
 | `PLUGIN_NOT_FOUND` | 不 | 插件 ID 缺失 |
 | `PLUGIN_INVALID` | 不 | manifest/package 无效 |
+| `EXTENSION_UNSUPPORTED` | 不 | manifest 的 `requiresExtensions` 声明了当前宿主未实现的 Sekaiju 扩展 |
 | `PLUGIN_LOAD_FAILED` | 也许 | enable/load 失败 |
 | `PLUGIN_DISABLED` | 不 | 插件已禁用（保留） |
 | `PLUGIN_PERMISSION_DENIED` | 不 | 插件缺少该调用所需的已声明且已授予的权限 |

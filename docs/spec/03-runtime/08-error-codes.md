@@ -240,6 +240,7 @@ malformed.
 |---|---|---|
 | `PLUGIN_NOT_FOUND` | no | plugin id missing |
 | `PLUGIN_INVALID` | no | manifest/package invalid |
+| `EXTENSION_UNSUPPORTED` | no | the manifest's `requiresExtensions` names a Sekaiju extension this host does not implement |
 | `PLUGIN_LOAD_FAILED` | maybe | enable/load failed |
 | `PLUGIN_DISABLED` | no | plugin disabled (reserved) |
 | `PLUGIN_PERMISSION_DENIED` | no | plugin lacks the declared and granted permission the call needs |

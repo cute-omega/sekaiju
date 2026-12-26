@@ -40,6 +40,21 @@ export type PluginNetFetchResult = {
  */
 export const PLUGIN_ID_PATTERN = /^[a-z0-9]+(\.[a-z0-9_-]+)+$/;
 
+/**
+ * Sekaiju Plugin Extensions v1 identifiers this SDK and host implement
+ * (docs/spec/07-plugins/17-sekaiju-plugin-extensions.md).
+ */
+export const SEKAIJU_PLUGIN_EXTENSIONS = ["sekaiju.stateResources/1"] as const;
+export type SekaijuPluginExtension = (typeof SEKAIJU_PLUGIN_EXTENSIONS)[number];
+
+/** `<namespace>.<name>/<positive integer version>`, e.g. `sekaiju.stateResources/1`. */
+export const PLUGIN_EXTENSION_PATTERN =
+  /^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z][a-zA-Z0-9]*)+\/[1-9][0-9]*$/;
+
+export function isSupportedPluginExtension(extension: string): boolean {
+  return (SEKAIJU_PLUGIN_EXTENSIONS as readonly string[]).includes(extension);
+}
+
 /** `author` may be a display string or a contact object (manifest schema §2). */
 export type PluginManifestAuthor =
   | string
@@ -207,6 +222,18 @@ export type PluginManifest = {
   net?: { domains?: PluginNetDomain[] };
   engines?: { piDesktop?: string };
   activationEvents?: string[];
+  /**
+   * Sekaiju Plugin Extensions this plugin requires, e.g.
+   * `["sekaiju.stateResources/1"]`. The host refuses an unknown extension at
+   * install/load with `EXTENSION_UNSUPPORTED` instead of loading the plugin
+   * without the API it depends on.
+   */
+  requiresExtensions?: string[];
+  /** Bundled/package metadata; display strings for these live in `i18n`. */
+  license?: string;
+  categories?: string[];
+  safetyNotes?: string;
+  changelog?: string;
 };
 
 /**
@@ -1208,6 +1235,12 @@ export type PluginStateResourceProvider = {
   classify?: PluginStateResourceCallback;
 };
 
+/** Host capabilities a plugin can query through `pi.plugin.getCapabilities()`. */
+export type PluginHostCapabilities = {
+  /** Sekaiju Plugin Extension identifiers this host implements. */
+  extensions: string[];
+};
+
 export type PluginHostApi = {
   app: {
     getVersion: () => Promise<string>;
@@ -1233,6 +1266,8 @@ export type PluginHostApi = {
     getSettings: () => Promise<Record<string, unknown>>;
     setSettings: (partial: Record<string, unknown>) => Promise<void>;
     getDataPath: () => Promise<string>;
+    /** Extension identifiers this host implements, for runtime feature detection. */
+    getCapabilities: () => Promise<PluginHostCapabilities>;
   };
   commands: {
     register: (command: PluginCommand) => Promise<void>;
@@ -1622,6 +1657,10 @@ export function validateManifest(raw: unknown): {
   }
   const i18nError = manifestI18nError((m as Record<string, unknown>).i18n);
   if (i18nError) return { ok: false, error: i18nError };
+  const extensionsError = manifestRequiresExtensionsError(
+    (m as Record<string, unknown>).requiresExtensions,
+  );
+  if (extensionsError) return { ok: false, error: extensionsError };
   const ui = m.ui as
     | {
         title?: unknown;
@@ -2414,6 +2453,29 @@ function manifestI18nError(value: unknown): string | undefined {
         return `manifest.i18n.${locale}.${field} must be a string`;
       }
     }
+  }
+  return undefined;
+}
+
+/**
+ * Shape check for `manifest.requiresExtensions`. Unknown extensions are not
+ * rejected here: the host negotiates them with `EXTENSION_UNSUPPORTED`, and
+ * the devkit check reports the unknown entry with its manifest location.
+ */
+function manifestRequiresExtensionsError(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    return "manifest.requiresExtensions must be an array of extension identifiers";
+  }
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "string" || !PLUGIN_EXTENSION_PATTERN.test(entry)) {
+      return "manifest.requiresExtensions entries must match <namespace>.<name>/<version>";
+    }
+    if (seen.has(entry)) {
+      return `manifest.requiresExtensions declares "${entry}" twice`;
+    }
+    seen.add(entry);
   }
   return undefined;
 }
