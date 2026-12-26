@@ -85,6 +85,7 @@ import { WorktreeBehindWatcher } from "../features/worktree/WorktreeBehind";
 import { useArmedDelete } from "../hooks/use-armed-delete";
 import { ProjectDeleteDialog } from "./ProjectDeleteDialog";
 import { SessionRenameDialog } from "./SessionRenameDialog";
+import { EventLogDialog } from "../features/session-events/EventLogDialog";
 import { useUpdateState } from "../hooks/use-update-state";
 import {
   IconArchive,
@@ -96,6 +97,7 @@ import {
   IconChevronDown,
   IconCopy,
   IconCircleAlert,
+  IconFileText,
   IconNewSession,
   IconFolder,
   IconMore,
@@ -293,6 +295,7 @@ export function Sidebar({
   const [sortOpen, setSortOpen] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<string | null>(null);
   const [renameFor, setRenameFor] = useState<SessionSummary | null>(null);
+  const [eventLogFor, setEventLogFor] = useState<SessionSummary | null>(null);
   const [editProjectFor, setEditProjectFor] = useState<ProjectEntry | null>(null);
   const [deleteProjectFor, setDeleteProjectFor] = useState<ProjectEntry | null>(null);
   // Which row menu item is armed for its second, confirming click.
@@ -2260,6 +2263,20 @@ export function Sidebar({
               <IconCopy size={14} />
               {t("nav.copySessionLink")}
             </button>
+            {session.source !== "pi-native" && !isRemoteSession(session) ? (
+              <button
+                type="button"
+                role="menuitem"
+                data-action="open-event-log"
+                onClick={() => {
+                  closeMenus(false);
+                  setEventLogFor(session);
+                }}
+              >
+                <IconFileText size={14} />
+                {t("sessionEvents.open")}
+              </button>
+            ) : null}
             {settings?.developerMode === true && !isRemoteSession(session) ? (
               <>
                 <button
@@ -2665,6 +2682,12 @@ export function Sidebar({
           onClose={() => setRenameFor(null)}
           onSave={(title) => renameSession(renameFor.id, title)}
           onError={reportError}
+        />
+      ) : null}
+      {eventLogFor ? (
+        <EventLogDialog
+          session={eventLogFor}
+          onClose={() => setEventLogFor(null)}
         />
       ) : null}
       {editProjectFor ? (

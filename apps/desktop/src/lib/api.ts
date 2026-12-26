@@ -91,6 +91,8 @@ import type {
   ProviderUpdateInput,
   Result,
   SessionDetail,
+  SessionEventsResponse,
+  SessionReplayResponse,
   SessionSearchPage,
   SessionSearchContext,
   SessionSearchContextRequest,
@@ -590,6 +592,33 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     }
     value.memory = memory.value;
   }
+  if (Object.prototype.hasOwnProperty.call(value, "sessionEvents")) {
+    const events = value.sessionEvents as unknown;
+    if (!events || typeof events !== "object" || Array.isArray(events)) {
+      throw Object.assign(new Error("sessionEvents is invalid"), {
+        errorCode: "INVALID_PARAMS",
+      });
+    }
+    const section = events as { enabled?: unknown; retentionDays?: unknown };
+    if (
+      section.enabled !== undefined &&
+      typeof section.enabled !== "boolean"
+    ) {
+      throw Object.assign(new Error("sessionEvents.enabled is invalid"), {
+        errorCode: "INVALID_PARAMS",
+      });
+    }
+    if (
+      section.retentionDays !== undefined &&
+      (!Number.isInteger(section.retentionDays) ||
+        (section.retentionDays as number) < 1 ||
+        (section.retentionDays as number) > 3650)
+    ) {
+      throw Object.assign(new Error("sessionEvents.retentionDays is invalid"), {
+        errorCode: "INVALID_PARAMS",
+      });
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(value, "speech")) {
     (value as AppSettings).speech = validateSpeechSettings(
       (value as { speech?: unknown }).speech,
@@ -780,6 +809,10 @@ export const api = {
     })),
   getSessionTree: (sessionId: string) =>
     invoke<SessionTree>(IPC.invoke.sessionTree, { sessionId }),
+  getSessionEvents: (sessionId: string) =>
+    invoke<SessionEventsResponse>(IPC.invoke.sessionEvents, { sessionId }),
+  replaySession: (sessionId: string) =>
+    invoke<SessionReplayResponse>(IPC.invoke.sessionReplay, { sessionId }),
   openStateTree: (sessionId: string) =>
     invoke<{ sessionId: string }>(IPC.invoke.stateTreeOpen, { sessionId }),
   getSessionCollaboration: (sessionId: string) =>

@@ -12,6 +12,7 @@ import { initLanguageSync } from "./lib/app-language";
 import { installScrollbarReveal } from "./lib/scrollbar-reveal";
 import "./styles/globals.css";
 import "./features/sandbox/sandbox.css";
+import "./features/session-events/event-log.css";
 
 const rendererParams = new URLSearchParams(window.location.search);
 const rendererSurface = rendererParams.get("surface");

@@ -173,6 +173,9 @@ export const IPC = {
     sandboxBrowserNavigate: "pi-desktop/sandbox/browser/navigate",
     sandboxBrowserAction: "pi-desktop/sandbox/browser/action",
     sessionRename: "pi-desktop/session/rename",
+    /** Read-only session event log viewer payload and replay comparison. */
+    sessionEvents: "pi-desktop/session/events",
+    sessionReplay: "pi-desktop/session/replay",
     /** Deterministic first-prompt title for a session that is still untitled. */
     sessionDeriveTitle: "pi-desktop/session/deriveTitle",
     sessionConfigure: "pi-desktop/session/configure",

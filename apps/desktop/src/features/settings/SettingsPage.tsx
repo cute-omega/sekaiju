@@ -64,6 +64,7 @@ import { StorageSettingsSection } from "./StorageSettingsSection";
 import { WebAccessSettingsSection } from "../../components/settings/WebAccessSettingsSection";
 import { ComputerUseSettingsSection } from "../../components/settings/ComputerUseSettingsSection";
 import { MemorySettingsSection } from "../../components/settings/MemorySettingsSection";
+import { SessionEventsSettingsSection } from "../../components/settings/SessionEventsSettingsSection";
 
 type SettingsTab = ReturnType<typeof useAppStore.getState>["settingsTab"];
 
@@ -431,6 +432,11 @@ export function SettingsPage() {
               />
 
               <StorageSettingsSection />
+
+              <SessionEventsSettingsSection
+                settings={settings}
+                saveSettings={saveSettings}
+              />
 
               <SettingsCard title={t("settings.power")}>
                 <SettingsRow

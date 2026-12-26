@@ -14,6 +14,7 @@ import type { LiveVoiceSettings } from "./live-voice.js";
 import type { WebAccessSettings } from "../web-access.js";
 import type { ComputerUseSettings } from "../computer-use.js";
 import type { MemorySettings } from "../memory.js";
+import type { SessionEventsSettings } from "./session-events.js";
 
 export type ThemePreference = "system" | "light" | "dark" | `plugin:${string}`;
 
@@ -133,6 +134,11 @@ export type AppSettings = {
   computerUse?: ComputerUseSettings;
   /** Host-owned long-term memory injection and tool availability. */
   memory?: MemorySettings;
+  /**
+   * Append-only session event log (schema v33). Absent uses enabled=true and a
+   * 30-day retention window; retention trims old events and writes log.trimmed.
+   */
+  sessionEvents?: SessionEventsSettings;
   /**
    * Trust policy for the network endpoints the user enters themselves: how a
    * user-supplied model base URL, MCP server, or market source is judged.
