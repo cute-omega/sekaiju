@@ -40,11 +40,15 @@ def _px(value: float) -> int:
     return int(round(value * SCALE))
 
 
-def _font(path: str, size: float, index: int = 0) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    try:
-        return ImageFont.truetype(path, _px(size), index=index)
-    except OSError:
-        return ImageFont.load_default()
+def _font(
+    paths: tuple[str, ...], size: float, index: int = 0
+) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for path in paths:
+        try:
+            return ImageFont.truetype(path, _px(size), index=index)
+        except OSError:
+            continue
+    return ImageFont.load_default()
 
 
 def _center_text(
@@ -130,12 +134,35 @@ def _wordmark(base: Image.Image) -> None:
     with Image.open(ICON_SOURCE) as source:
         mark = source.convert("RGBA").resize((mark_size, mark_size), Image.LANCZOS)
 
-    title_font = _font("/System/Library/Fonts/HelveticaNeue.ttc", 21, index=10)
-    caption_font = _font("/System/Library/Fonts/HelveticaNeue.ttc", 13, index=0)
-    zh_font = _font("/System/Library/Fonts/Hiragino Sans GB.ttc", 12, index=0)
+    title_font = _font(
+        (
+            "/System/Library/Fonts/HelveticaNeue.ttc",
+            "C:/Windows/Fonts/seguisb.ttf",
+            "C:/Windows/Fonts/segoeui.ttf",
+        ),
+        21,
+        index=10,
+    )
+    caption_font = _font(
+        (
+            "/System/Library/Fonts/HelveticaNeue.ttc",
+            "C:/Windows/Fonts/segoeui.ttf",
+        ),
+        13,
+        index=0,
+    )
+    zh_font = _font(
+        (
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "C:/Windows/Fonts/msyh.ttc",
+            "C:/Windows/Fonts/simhei.ttf",
+        ),
+        12,
+        index=0,
+    )
 
     draw = ImageDraw.Draw(base)
-    title = "PI-Desktop"
+    title = "Sekaiju"
     x0, y0, x1, y1 = draw.textbbox((0, 0), title, font=title_font)
     gap = _px(10)
     cluster_w = mark_size + gap + (x1 - x0)
