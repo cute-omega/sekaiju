@@ -731,6 +731,43 @@ fn event_log_rpc_err(error: impl ToString) -> JsonRpcError {
     )
 }
 
+fn usage_rpc_err(error: impl ToString) -> JsonRpcError {
+    rpc_err(1000, error.to_string(), "INTERNAL")
+}
+
+fn parse_usage_time(value: &Value, fallback: i64) -> i64 {
+    match value {
+        Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|value| value.round() as i64))
+            .unwrap_or(fallback),
+        Value::String(text) => {
+            let trimmed = text.trim();
+            trimmed
+                .parse::<i64>()
+                .ok()
+                .or_else(|| {
+                    chrono::DateTime::parse_from_rfc3339(trimmed)
+                        .ok()
+                        .map(|date| date.timestamp_millis())
+                })
+                .or_else(|| {
+                    chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|date| {
+                            use chrono::TimeZone;
+                            chrono::Local
+                                .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
+                                .earliest()
+                                .map(|date| date.timestamp_millis())
+                        })
+                })
+                .unwrap_or(fallback)
+        }
+        _ => fallback,
+    }
+}
+
 fn plugin_session_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message
@@ -948,6 +985,11 @@ fn normalize_settings_value(mut value: Value) -> Value {
             .map(crate::session_events::normalize_settings_section)
             .unwrap_or_else(crate::session_events::default_settings_value);
         object.insert("sessionEvents".into(), session_events);
+        let usage = object
+            .get("usage")
+            .map(crate::usage::normalize_settings_section)
+            .unwrap_or_else(crate::usage::default_settings_value);
+        object.insert("usage".into(), usage);
     }
     value
 }
@@ -1048,6 +1090,10 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 "INVALID_PARAMS",
             ));
         }
+    }
+    if let Some(usage) = object.get("usage").filter(|v| !v.is_null()) {
+        crate::usage::validate_settings_section(usage)
+            .map_err(|message| rpc_err(1002, message, "INVALID_PARAMS"))?;
     }
     if let Some(session_events) = object.get("sessionEvents").filter(|v| !v.is_null()) {
         let Some(session_events) = session_events.as_object() else {
@@ -2833,6 +2879,10 @@ async fn handle_request(
                         "enabled": true,
                         "retentionDays": 30
                     },
+                    "usage": {
+                        "retentionDays": 90,
+                        "pricing": []
+                    },
                     "onboardingDismissed": false
                 })
             }));
@@ -3970,9 +4020,72 @@ async fn handle_request(
                 .get("usage")
                 .ok_or_else(|| rpc_err(1002, "usage required", "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            let recorded = sessions::record_usage(&st.db, session_id, turn_id, usage)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            let recorded = if usage.is_null() {
+                crate::usage::record_usage_event(&st.db, session_id, turn_id, None)
+                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
+                    .recorded
+            } else {
+                let default_operation_id = format!("turn:{session_id}:{turn_id}");
+                crate::usage::parse_usage_reports(usage, &default_operation_id).map_err(
+                    |message| rpc_err(1002, format!("INVALID_USAGE: {message}"), "INVALID_PARAMS"),
+                )?;
+                let turn_usage = if crate::usage::looks_normalized_usage(usage) {
+                    Some(usage.clone())
+                } else {
+                    crate::usage::canonicalize_for_turn(usage, &default_operation_id)
+                };
+                match turn_usage {
+                    Some(turn_usage) => {
+                        sessions::record_usage(&st.db, session_id, turn_id, &turn_usage)
+                            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
+                    }
+                    None => {
+                        crate::usage::record_usage_event(&st.db, session_id, turn_id, Some(usage))
+                            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
+                            .recorded
+                    }
+                }
+            };
             Ok(json!({ "ok": recorded }))
+        }
+        "usage.sessionSummary" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let summary = crate::usage::session_summary(&st.db, session_id)
+                .map_err(usage_rpc_err)?
+                .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
+            serde_json::to_value(summary).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+        }
+        "usage.range" => {
+            let now = crate::db::now_ms();
+            let to = params
+                .get("to")
+                .map(|value| parse_usage_time(value, now))
+                .unwrap_or(now);
+            let from = params
+                .get("from")
+                .map(|value| parse_usage_time(value, to.saturating_sub(7 * 86_400_000)))
+                .unwrap_or_else(|| to.saturating_sub(7 * 86_400_000));
+            if from > to {
+                return Err(rpc_err(
+                    1002,
+                    "usage range from must not be after to",
+                    "INVALID_PARAMS",
+                ));
+            }
+            let st = state.lock().await;
+            let result = crate::usage::range_summary(&st.db, from, to).map_err(usage_rpc_err)?;
+            serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+        }
+        "usage.today" => {
+            let st = state.lock().await;
+            let result =
+                crate::usage::today_summary(&st.db, crate::db::now_ms()).map_err(usage_rpc_err)?;
+            serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
         }
         "session.endTurn" => {
             let turn_id = params
@@ -11882,6 +11995,9 @@ mod browser_tests;
 
 #[cfg(test)]
 mod event_log_tests;
+
+#[cfg(test)]
+mod usage_tests;
 
 #[cfg(test)]
 mod memory_tests;
