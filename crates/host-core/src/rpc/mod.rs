@@ -2,6 +2,7 @@ mod background_agents_rpc;
 mod config_sync_rpc;
 mod memory;
 mod remote_tools;
+mod sandbox_rpc;
 mod scheduled_rpc;
 mod scheduled_tools;
 mod todos;
@@ -1362,6 +1363,11 @@ fn resolve_persisted_project_workspace(
 ) -> Result<Option<String>, JsonRpcError> {
     match sessions::session_summary(&state.db, session_id) {
         Ok(Some(summary)) => {
+            if let Some(root) = crate::sandboxes::tool_root(&state.db, &state.data_dir, session_id)
+                .map_err(sandbox_rpc::to_rpc)?
+            {
+                return Ok(Some(root.to_string_lossy().into_owned()));
+            }
             if let Some(path) = summary.project_path.as_deref() {
                 if state
                     .db
@@ -1397,6 +1403,13 @@ fn resolve_tool_workspace(
                 Ok(Some(root)) => return Ok(Some(root.to_string_lossy().into_owned())),
                 Ok(None) => {}
                 Err(error) => return Err(worktree_rpc::to_rpc(error)),
+            }
+            // A sandbox-bound session works inside its sandbox root; ordinary
+            // sessions keep the project/scratch fallback below.
+            match crate::sandboxes::tool_root(&state.db, &state.data_dir, session_id) {
+                Ok(Some(root)) => return Ok(Some(root.to_string_lossy().into_owned())),
+                Ok(None) => {}
+                Err(error) => return Err(sandbox_rpc::to_rpc(error)),
             }
             if let Some(project_path) = summary.project_path {
                 return Ok(Some(project_path));
@@ -1815,6 +1828,175 @@ async fn execute_computer_tool(
     .await;
     let duration_ms = started.elapsed().as_millis() as u64;
     let content = crate::computer::failure_content(&p.args, code, message, duration_ms);
+    tools::ToolsExecuteResult {
+        tool_call_id: p.tool_call_id.clone(),
+        ok: false,
+        is_error: Some(true),
+        content,
+        duration_ms,
+        denied: None,
+        error_code: Some(code.to_string()),
+        command_shell_id: None,
+    }
+}
+
+fn browser_outcome_result(
+    p: &ToolsExecuteParams,
+    outcome: crate::browser::BrowserOutcome,
+) -> tools::ToolsExecuteResult {
+    tools::ToolsExecuteResult {
+        tool_call_id: p.tool_call_id.clone(),
+        ok: outcome.ok,
+        is_error: if outcome.ok { None } else { Some(true) },
+        content: outcome.content,
+        duration_ms: outcome.duration_ms,
+        denied: None,
+        error_code: outcome.error_code,
+        command_shell_id: None,
+    }
+}
+
+fn browser_failure_result(
+    p: &ToolsExecuteParams,
+    code: &str,
+    message: &str,
+    duration_ms: u64,
+) -> tools::ToolsExecuteResult {
+    tools::ToolsExecuteResult {
+        tool_call_id: p.tool_call_id.clone(),
+        ok: false,
+        is_error: Some(true),
+        content: crate::browser::failure_content(&p.args, code, message, duration_ms),
+        duration_ms,
+        denied: None,
+        error_code: Some(code.to_string()),
+        command_shell_id: None,
+    }
+}
+
+const BROWSER_EXECUTION_TIMEOUT_MS: u64 = 35_000;
+
+struct DesktopBrowserReplyExecutor {
+    receiver: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<Value>>>,
+}
+
+impl crate::browser::BrowserExecutor for DesktopBrowserReplyExecutor {
+    fn execute<'a>(
+        &'a self,
+        _sandbox_id: &'a str,
+        _request: &'a crate::browser::BrowserRequest,
+    ) -> crate::browser::BrowserExecutorFuture<'a> {
+        Box::pin(async move {
+            let receiver = self.receiver.lock().await.take().ok_or_else(|| {
+                crate::browser::BrowserExecutorError {
+                    code: "TOOL_FAILED".into(),
+                    message: "browser request was already answered".into(),
+                }
+            })?;
+            let reply = receiver
+                .await
+                .map_err(|_| crate::browser::BrowserExecutorError {
+                    code: "TOOL_FAILED".into(),
+                    message: "browser request was cancelled before the desktop replied".into(),
+                })?;
+            let ok = reply.get("ok").and_then(Value::as_bool).unwrap_or(false);
+            if ok {
+                Ok(reply.get("result").cloned().unwrap_or(Value::Null))
+            } else {
+                Err(crate::browser::BrowserExecutorError {
+                    code: reply
+                        .get("errorCode")
+                        .and_then(Value::as_str)
+                        .unwrap_or("TOOL_FAILED")
+                        .to_string(),
+                    message: reply
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("browser action failed")
+                        .to_string(),
+                })
+            }
+        })
+    }
+}
+
+async fn execute_browser_tool(
+    state: &Arc<Mutex<AppState>>,
+    tx: &mpsc::UnboundedSender<String>,
+    p: &ToolsExecuteParams,
+    sandbox_id: String,
+    request: crate::browser::BrowserRequest,
+    cancellation: Option<tokio::sync::watch::Receiver<bool>>,
+) -> tools::ToolsExecuteResult {
+    let started = std::time::Instant::now();
+    let injected = {
+        let st = state.lock().await;
+        st.browser_executor.clone()
+    };
+    if let Some(executor) = injected {
+        let outcome =
+            crate::browser::execute_browser_request(executor.as_ref(), &sandbox_id, &request).await;
+        return browser_outcome_result(p, outcome);
+    }
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (otx, orx) = tokio::sync::oneshot::channel::<Value>();
+    {
+        let mut st = state.lock().await;
+        st.browser_execs.insert(request_id.clone(), otx);
+    }
+    emit_notification(
+        tx,
+        "browser.execute",
+        json!({
+            "requestId": request_id,
+            "sessionId": p.session_id,
+            "turnId": p.turn_id,
+            "toolCallId": p.tool_call_id,
+            "sandboxId": sandbox_id,
+            "request": request,
+        }),
+    )
+    .await;
+    let executor = DesktopBrowserReplyExecutor {
+        receiver: tokio::sync::Mutex::new(Some(orx)),
+    };
+    enum Wake {
+        Done(crate::browser::BrowserOutcome),
+        Cancelled,
+        TimedOut,
+    }
+    let work = crate::browser::execute_browser_request(&executor, &sandbox_id, &request);
+    tokio::pin!(work);
+    let mut cancellation = cancellation;
+    let timeout = tokio::time::sleep(std::time::Duration::from_millis(
+        BROWSER_EXECUTION_TIMEOUT_MS,
+    ));
+    tokio::pin!(timeout);
+    let wake = tokio::select! {
+        outcome = &mut work => Wake::Done(outcome),
+        _ = wait_for_bash_cancellation(&mut cancellation) => Wake::Cancelled,
+        _ = &mut timeout => Wake::TimedOut,
+    };
+    state.lock().await.browser_execs.remove(&request_id);
+    let (code, message) = match wake {
+        Wake::Done(outcome) => return browser_outcome_result(p, outcome),
+        Wake::Cancelled => ("TOOL_ABORTED", "browser action was aborted"),
+        Wake::TimedOut => ("TOOL_TIMEOUT", "browser action timed out"),
+    };
+    let _ = emit_notification(
+        tx,
+        "browser.abort",
+        json!({
+            "requestId": request_id,
+            "sessionId": p.session_id,
+            "toolCallId": p.tool_call_id,
+            "sandboxId": sandbox_id,
+        }),
+    )
+    .await;
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let args = serde_json::to_value(&request).unwrap_or_else(|_| json!({}));
+    let content = crate::browser::failure_content(&args, code, message, duration_ms);
     tools::ToolsExecuteResult {
         tool_call_id: p.tool_call_id.clone(),
         ok: false,
@@ -4315,6 +4497,10 @@ async fn handle_request(
             worktree_rpc::handle(&state, method, params).await
         }
 
+        method if method.starts_with("sandbox.") => {
+            sandbox_rpc::handle(&state, method, params).await
+        }
+
         "tools.list" => {
             let mut definitions = tools::builtin_tool_defs();
             if let Some(items) = definitions.as_array_mut() {
@@ -4422,6 +4608,78 @@ async fn handle_request(
                         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
                 }
             }
+            let browser_request = if p.tool_name == "Browser" {
+                let sandbox = {
+                    let st = state.lock().await;
+                    crate::sandboxes::active_sandbox_for_session(&st.db, &p.session_id)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                };
+                let Some(sandbox) = sandbox else {
+                    let duration_ms = call_started.elapsed().as_millis() as u64;
+                    let result = browser_failure_result(
+                        &p,
+                        "CAPABILITY_UNAVAILABLE",
+                        "Browser is only available in a session bound to an active sandbox",
+                        duration_ms,
+                    );
+                    let st = state.lock().await;
+                    let _ = audit::append(
+                        &st.db,
+                        "tool_execute",
+                        Some(&p.session_id),
+                        json!({
+                            "toolName": p.tool_name,
+                            "toolCallId": p.tool_call_id,
+                            "ok": false,
+                            "durationMs": duration_ms,
+                            "errorCode": "CAPABILITY_UNAVAILABLE",
+                            "browser": crate::browser::audit_fields(
+                                &p.args,
+                                false,
+                                duration_ms,
+                                Some("CAPABILITY_UNAVAILABLE"),
+                            ),
+                        }),
+                    );
+                    return serde_json::to_value(result)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                };
+                match crate::browser::parse_browser_args(&p.args) {
+                    Ok(request) => Some((sandbox.id, request)),
+                    Err(error) => {
+                        let duration_ms = call_started.elapsed().as_millis() as u64;
+                        let result = browser_failure_result(
+                            &p,
+                            "INVALID_ARGUMENT",
+                            &error.message,
+                            duration_ms,
+                        );
+                        let st = state.lock().await;
+                        let _ = audit::append(
+                            &st.db,
+                            "tool_execute",
+                            Some(&p.session_id),
+                            json!({
+                                "toolName": p.tool_name,
+                                "toolCallId": p.tool_call_id,
+                                "ok": false,
+                                "durationMs": duration_ms,
+                                "errorCode": "INVALID_ARGUMENT",
+                                "browser": crate::browser::audit_fields(
+                                    &p.args,
+                                    false,
+                                    duration_ms,
+                                    Some("INVALID_ARGUMENT"),
+                                ),
+                            }),
+                        );
+                        return serde_json::to_value(result)
+                            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                    }
+                }
+            } else {
+                None
+            };
             let computer_request = if p.tool_name == "Computer" {
                 let enabled = {
                     let st = state.lock().await;
@@ -4501,8 +4759,18 @@ async fn handle_request(
             } else {
                 None
             };
+            let browser_safe_actions = if p.tool_name == "Browser" {
+                browser_request
+                    .as_ref()
+                    .filter(|(_, request)| request.is_plan_safe())
+                    .map(|(_, request)| vec![request.action().to_string()])
+            } else {
+                None
+            };
             let effective_plan_safe_actions = if p.tool_name == "Computer" {
                 computer_plan_safe_actions.as_deref()
+            } else if p.tool_name == "Browser" {
+                browser_safe_actions.as_deref()
             } else {
                 p.plan_safe_actions.as_deref()
             };
@@ -4510,8 +4778,10 @@ async fn handle_request(
             // Register before permission evaluation so tools.abort can cancel
             // an approval wait as well as an already-spawned process.
             let cancellation_receiver = if remote_workspace.is_some()
-                || matches!(p.tool_name.as_str(), "Bash" | "GenerateImages" | "Computer")
-            {
+                || matches!(
+                    p.tool_name.as_str(),
+                    "Bash" | "GenerateImages" | "Computer" | "Browser"
+                ) {
                 let mut st = state.lock().await;
                 match st.register_bash_cancellation(&p.session_id, &p.tool_call_id) {
                     Ok(receiver) => Some(receiver),
@@ -4674,6 +4944,11 @@ async fn handle_request(
                                 crate::computer::permission_reason(&p.args),
                                 crate::computer::permission_preview(&p.args),
                             )
+                        } else if p.tool_name == "Browser" {
+                            (
+                                crate::browser::permission_reason(&p.args),
+                                crate::browser::permission_preview(&p.args),
+                            )
                         } else {
                             (base_reason.to_string(), p.args.clone())
                         };
@@ -4805,6 +5080,14 @@ async fn handle_request(
                             Some(error_code),
                         );
                     }
+                    if p.tool_name == "Browser" {
+                        denied_audit["browser"] = crate::browser::audit_fields(
+                            &p.args,
+                            false,
+                            permission_wait_ms,
+                            Some(error_code),
+                        );
+                    }
                     let _ = audit::append(
                         &st.db,
                         if cancelled {
@@ -4830,6 +5113,15 @@ async fn handle_request(
                     if p.tool_name == "Computer" {
                         denied_result["content"]["text"] =
                             json!(crate::computer::audit_text_for_args(
+                                &p.args,
+                                false,
+                                permission_wait_ms,
+                                Some(error_code),
+                            ));
+                    }
+                    if p.tool_name == "Browser" {
+                        denied_result["content"]["text"] =
+                            json!(crate::browser::audit_text_for_args(
                                 &p.args,
                                 false,
                                 permission_wait_ms,
@@ -5047,6 +5339,19 @@ async fn handle_request(
                         cancellation_receiver.clone(),
                     )
                     .await
+                } else if p.tool_name == "Browser" {
+                    let (sandbox_id, request) = browser_request
+                        .clone()
+                        .expect("Browser request was validated above");
+                    execute_browser_tool(
+                        &state,
+                        &tx,
+                        &p,
+                        sandbox_id,
+                        request,
+                        cancellation_receiver.clone(),
+                    )
+                    .await
                 } else if scheduled_tools::recognizes(&p.tool_name) {
                     let st = state.lock().await;
                     scheduled_tools::execute(&st, &p)
@@ -5171,6 +5476,14 @@ async fn handle_request(
                 }
                 if p.tool_name == "Computer" {
                     execute_audit["computer"] = crate::computer::audit_fields(
+                        &p.args,
+                        result.ok,
+                        result.duration_ms,
+                        result.error_code.as_deref(),
+                    );
+                }
+                if p.tool_name == "Browser" {
+                    execute_audit["browser"] = crate::browser::audit_fields(
                         &p.args,
                         result.ok,
                         result.duration_ms,
@@ -5509,6 +5822,23 @@ async fn handle_request(
                     Ok(json!({ "ok": true }))
                 }
                 None => Err(rpc_err(1003, "unknown executionId", "NOT_FOUND")),
+            }
+        }
+        "browser.resolveExecution" => {
+            let request_id = params
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "requestId required", "INVALID_PARAMS"))?;
+            let sender = {
+                let mut st = state.lock().await;
+                st.browser_execs.remove(request_id)
+            };
+            match sender {
+                Some(sender) => {
+                    let _ = sender.send(params.clone());
+                    Ok(json!({ "ok": true }))
+                }
+                None => Err(rpc_err(1003, "unknown requestId", "NOT_FOUND")),
             }
         }
         "computer.resolveExecution" => {
@@ -11287,6 +11617,9 @@ mod state_tree_tests;
 
 #[cfg(test)]
 mod computer_tests;
+
+#[cfg(test)]
+mod browser_tests;
 
 #[cfg(test)]
 mod memory_tests;

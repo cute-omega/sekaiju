@@ -121,8 +121,7 @@ impl PermissionManager {
         match tool_name {
             "Read" | "Glob" | "Grep" | "ScheduledTaskList" | "TodoWrite" => Risk::Low,
             "Write" | "Edit" | "Bash" | "GenerateImages" | "Computer" => Risk::High,
-            "Memory" => Risk::Medium,
-            "BackgroundAgent" => Risk::Medium,
+            "Browser" | "Memory" | "BackgroundAgent" => Risk::Medium,
             name if name.starts_with("plugin_") => match declared {
                 Some("low") => Risk::Low,
                 Some("high") => Risk::High,
@@ -224,8 +223,15 @@ impl PermissionManager {
                         .iter()
                         .all(|action| crate::computer::PLAN_SAFE_ACTIONS.contains(&action.as_str()))
             });
+        let browser_safe = tool_name == "Browser"
+            && plan_safe_actions.is_some_and(|actions| {
+                !actions.is_empty()
+                    && actions
+                        .iter()
+                        .all(|action| crate::browser::AUTO_ALLOW_ACTIONS.contains(&action.as_str()))
+            });
         if crate::sessions::is_contract_mode(mode) && !Self::plan_mode_allows(tool_name) {
-            if computer_plan_safe {
+            if computer_plan_safe || browser_safe {
                 // Fall through to the auto-allow below.
             } else if tool_name.starts_with("plugin_") {
                 if let Some(actions) = plan_safe_actions {
@@ -243,7 +249,7 @@ impl PermissionManager {
             }
         }
 
-        if computer_plan_safe {
+        if computer_plan_safe || browser_safe {
             return Some(PermissionDecision::AllowOnce);
         }
 
@@ -849,6 +855,69 @@ mod tests {
                 plan_safe_actions: Some(&actions),
             });
         assert_eq!(admitted, Some(PermissionDecision::AllowOnce));
+    }
+
+    #[test]
+    fn browser_is_medium_risk_and_only_safe_actions_auto_allow() {
+        assert!(matches!(
+            PermissionManager::tool_risk_with_declared("Browser", None),
+            Risk::Medium
+        ));
+        let pm = PermissionManager::default();
+        let grants = HashMap::new();
+        let safe = ["screenshot".to_string()];
+        let nav = ["navigate".to_string()];
+        let unsafe_action = ["click".to_string()];
+        for mode in ["ask", "accept-edits", "auto", "plan", "goal"] {
+            for permission_mode in ["ask", "accept-edits", "auto"] {
+                for action in [&safe, &nav] {
+                    let decision = pm.evaluate_auto_with_permission_mode_and_risk_and_path(
+                        PermissionEvaluationParams {
+                            session_id: "s",
+                            tool_name: "Browser",
+                            mode,
+                            permission_mode,
+                            session_grants: &grants,
+                            declared_risk: None,
+                            requires_external_path_permission: false,
+                            plan_safe_actions: Some(action),
+                        },
+                    );
+                    assert_eq!(
+                        decision,
+                        Some(PermissionDecision::AllowOnce),
+                        "{action:?} should auto-allow in {mode}/{permission_mode}"
+                    );
+                }
+            }
+        }
+        for permission_mode in ["ask", "accept-edits"] {
+            let decision = pm.evaluate_auto_with_permission_mode_and_risk_and_path(
+                PermissionEvaluationParams {
+                    session_id: "s",
+                    tool_name: "Browser",
+                    mode: "agent",
+                    permission_mode,
+                    session_grants: &grants,
+                    declared_risk: None,
+                    requires_external_path_permission: false,
+                    plan_safe_actions: Some(&unsafe_action),
+                },
+            );
+            assert_eq!(decision, None, "click must prompt in {permission_mode}");
+        }
+        let auto =
+            pm.evaluate_auto_with_permission_mode_and_risk_and_path(PermissionEvaluationParams {
+                session_id: "s",
+                tool_name: "Browser",
+                mode: "agent",
+                permission_mode: "auto",
+                session_grants: &grants,
+                declared_risk: None,
+                requires_external_path_permission: false,
+                plan_safe_actions: Some(&unsafe_action),
+            });
+        assert_eq!(auto, Some(PermissionDecision::AllowOnce));
     }
 
     #[test]

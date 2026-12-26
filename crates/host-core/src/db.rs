@@ -7,7 +7,7 @@ pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 31;
+pub const SCHEMA_VERSION: i64 = 32;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -25,6 +25,7 @@ mod plugin_providers_migration;
 mod project_groups;
 mod queue_kind_migration;
 mod repositories;
+mod sandbox_migration;
 mod schema;
 mod session_collaboration_migration;
 mod session_state_migration;
@@ -54,7 +55,8 @@ pub(crate) use repositories::{
     strip_obsolete_plan_approval_permission_mode, upsert_project_row, MAX_PROJECT_MEMORY_BYTES,
     OBSOLETE_PLAN_APPROVAL_PERMISSION_MODE,
 };
-pub(crate) use schema::{PLAN_APPROVALS_SCHEMA, SCHEMA_LATEST, SESSION_TODO_DDL};
+pub(crate) use sandbox_migration::migrate_v31_to_v32;
+pub(crate) use schema::{PLAN_APPROVALS_SCHEMA, SANDBOXES_DDL, SCHEMA_LATEST, SESSION_TODO_DDL};
 pub(crate) use session_state_migration::{migrate_v24_to_v25, SESSION_STATES_DDL};
 pub(crate) use session_title_source_migration::migrate_v22_to_v23;
 pub(crate) use state_resource_provider_migration::migrate_v26_to_v27;

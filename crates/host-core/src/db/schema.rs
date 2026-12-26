@@ -113,6 +113,32 @@ CREATE INDEX IF NOT EXISTS idx_background_agents_due
 
 pub(crate) const BACKGROUND_AGENTS_DDL: &str = background_agents_ddl!();
 
+/// Shared workspaces ("sandboxes") owned by the host (schema v32). The root
+/// path is always `<data_dir>/sandboxes/<id>/`; the initial directory snapshot
+/// is recorded in the `sandbox` kv namespace so this table stays the minimal
+/// sandbox registry the product spec describes.
+macro_rules! sandboxes_ddl {
+    () => {
+        r#"
+CREATE TABLE IF NOT EXISTS sandboxes (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL CHECK (
+                length(trim(name)) > 0 AND length(name) <= 80
+                AND instr(name, char(0)) = 0
+              ),
+  root_path   TEXT NOT NULL UNIQUE,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  archived_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_sandboxes_updated
+  ON sandboxes(updated_at DESC, id DESC);
+"#
+    };
+}
+
+pub(crate) const SANDBOXES_DDL: &str = sandboxes_ddl!();
+
 /// The schema-v31 turn queue carries host-authored background reports beside
 /// user prompts/steering, with JSON provenance kept only for those reports.
 /// Shared by fresh databases and the v30 -> v31 table rebuild.
@@ -204,6 +230,7 @@ CREATE TABLE sessions (
   id          TEXT PRIMARY KEY,
   title       TEXT NOT NULL DEFAULT '',
   project_id  INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  sandbox_id  TEXT REFERENCES sandboxes(id) ON DELETE SET NULL,
   provider_id TEXT,
   model_id    TEXT,
   mode        TEXT NOT NULL DEFAULT 'agent',
@@ -225,6 +252,7 @@ CREATE TABLE sessions (
 );
 CREATE INDEX idx_sessions_updated_id ON sessions(updated_at DESC, id DESC);
 CREATE INDEX idx_sessions_project ON sessions(project_id) WHERE project_id IS NOT NULL;
+CREATE INDEX idx_sessions_sandbox ON sessions(sandbox_id) WHERE sandbox_id IS NOT NULL;
 CREATE INDEX idx_sessions_deleted ON sessions(deleted_at) WHERE deleted_at IS NOT NULL;
 
 "#,
@@ -419,6 +447,7 @@ CREATE INDEX idx_audit_session ON audit_log(session_id, ts) WHERE session_id IS 
 "#,
     memory_entries_ddl!(),
     background_agents_ddl!(),
+    sandboxes_ddl!(),
     r#"
 "#,
 );

@@ -323,6 +323,11 @@ fn resolve_root(
         Ok(None) => {}
         Err(error) => return Err(error.to_string()),
     }
+    match crate::sandboxes::tool_root(&st.db, &st.data_dir, session_id) {
+        Ok(Some(root)) => return Ok(root),
+        Ok(None) => {}
+        Err(error) => return Err(error.to_string()),
+    }
     if let Some(project_path) = summary.project_path.as_deref() {
         return Ok(PathBuf::from(project_path));
     }

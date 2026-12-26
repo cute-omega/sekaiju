@@ -121,6 +121,10 @@ pub struct SessionSummary {
     #[serde(default)]
     pub message_count: i64,
     pub project_path: Option<String>,
+    /// Shared sandbox workspace bound to this session (schema v32). Absent for
+    /// ordinary project and temporary sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_id: Option<String>,
     pub model_id: Option<String>,
     pub provider_id: Option<String>,
     pub mode: String,
@@ -1307,7 +1311,8 @@ fn session_created_at(db: &Database, session_id: &str) -> Result<String> {
 const SUMMARY_SELECT: &str =
     "SELECT s.id, s.title, s.last_seq, p.path, s.model_id, s.provider_id, s.mode,
             s.thinking_level, s.permission_mode, s.updated_at, s.created_at,
-            EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id) AS scheduled_run
+            EXISTS (SELECT 1 FROM task_runs r WHERE r.session_id = s.id) AS scheduled_run,
+            s.sandbox_id AS sandbox_id
      FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
      WHERE s.deleted_at IS NULL";
 
@@ -1327,6 +1332,7 @@ pub(crate) fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sess
         // Read by name: search and listing build their own column lists, so the
         // alias keeps this mapper independent of any one query's column order.
         scheduled_run: row.get("scheduled_run")?,
+        sandbox_id: row.get("sandbox_id")?,
         worktree: None,
     })
 }
@@ -1473,6 +1479,7 @@ pub fn create_session_with_options(
         title,
         message_count: 0,
         project_path,
+        sandbox_id: None,
         model_id,
         provider_id,
         mode,
@@ -1809,10 +1816,10 @@ pub fn fork_session_through(
         let inserted = tx
             .prepare_cached(
                 "INSERT INTO sessions (
-                    id, title, project_id, provider_id, model_id, mode, thinking_level,
+                    id, title, project_id, sandbox_id, provider_id, model_id, mode, thinking_level,
                     permission_mode, source, pinned, last_seq, created_at, updated_at
                  )
-                 SELECT ?1, ?2, project_id, provider_id, model_id, mode, thinking_level,
+                 SELECT ?1, ?2, project_id, sandbox_id, provider_id, model_id, mode, thinking_level,
                         permission_mode, NULL, 0, ?3, ?4, ?4
                  FROM sessions WHERE id = ?5",
             )?
@@ -1837,6 +1844,7 @@ pub fn fork_session_through(
         title,
         message_count: records.len() as i64,
         project_path: source.summary.project_path,
+        sandbox_id: source.summary.sandbox_id,
         model_id: source.summary.model_id,
         provider_id: source.summary.provider_id,
         mode: source.summary.mode,
@@ -5097,6 +5105,7 @@ mod tests {
             title: "Imported".into(),
             message_count: 1,
             project_path: Some("/tmp/proj".into()),
+            sandbox_id: None,
             model_id: None,
             provider_id: None,
             mode: "agent".into(),
@@ -5150,6 +5159,7 @@ mod tests {
             title: "Imported".into(),
             message_count: 0,
             project_path: Some("/tmp/project/".into()),
+            sandbox_id: None,
             model_id: None,
             provider_id: None,
             mode: "agent".into(),
@@ -6101,6 +6111,7 @@ mod tests {
             title: "Thinking".into(),
             message_count: 0,
             project_path: None,
+            sandbox_id: None,
             model_id: None,
             provider_id: None,
             mode: "agent".into(),

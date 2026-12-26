@@ -3191,6 +3191,36 @@ pub fn builtin_tool_defs() -> Value {
             }
         },
         {
+            "name": "Browser",
+            "description": format!(
+                "Operate the shared browser window of this sandbox session (one persistent profile per app; the user and the agent use the same page). \
+                 Actions: navigate {{url}} (http/https); back; forward; reload; screenshot returns a JPEG image block; \
+                 click {{selector}} or click {{text}}; type {{selector,text}} (at most {} characters); key {{combo}} such as ctrl+a, shift+tab, Enter, or F5; \
+                 read_page {{format:\"text\"|\"links\"|\"dom\"}} returns page content cut to {}KB. \
+                 screenshot, navigate, back, forward, reload, and read_page run without an approval prompt; click, type, and key require approval. \
+                 Available only in a session bound to a sandbox; other sessions return CAPABILITY_UNAVAILABLE. Typed text is masked in transcripts and audit records, and page text is never logged.",
+                crate::browser::MAX_TYPE_CHARS,
+                crate::browser::MAX_READ_PAGE_BYTES / 1024
+            ),
+            "risk": "medium",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["navigate", "back", "forward", "reload", "screenshot", "click", "type", "key", "read_page"]
+                    },
+                    "url": { "type": "string", "description": "http or https URL for navigate" },
+                    "selector": { "type": "string", "description": "CSS selector for click or type" },
+                    "text": { "type": "string", "description": "Visible link/button text for click, or text to enter for type" },
+                    "combo": { "type": "string", "description": "Key chord, e.g. ctrl+a, shift+tab, Enter, F5" },
+                    "format": { "type": "string", "enum": ["text", "links", "dom"], "description": "Page representation returned by read_page" }
+                },
+                "required": ["action"]
+            }
+        },
+        {
             "name": "Bash",
             "description": format!(
                 "Run a non-interactive shell command in the workspace. stdout keeps its first {}KB, stderr its \
