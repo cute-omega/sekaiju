@@ -13,6 +13,7 @@ import type { UpdatePreference } from "./platform.js";
 import type { LiveVoiceSettings } from "./live-voice.js";
 import type { WebAccessSettings } from "../web-access.js";
 import type { ComputerUseSettings } from "../computer-use.js";
+import type { MemorySettings } from "../memory.js";
 
 export type ThemePreference = "system" | "light" | "dark" | `plugin:${string}`;
 
@@ -130,6 +131,8 @@ export type AppSettings = {
    * emergency-stop shortcut enabled. See `computer-use.ts`.
    */
   computerUse?: ComputerUseSettings;
+  /** Host-owned long-term memory injection and tool availability. */
+  memory?: MemorySettings;
   /**
    * Trust policy for the network endpoints the user enters themselves: how a
    * user-supplied model base URL, MCP server, or market source is judged.

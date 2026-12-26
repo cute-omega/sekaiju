@@ -137,6 +137,12 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.contextUsageDisplayRemaining",
       "settings.contextUsageDisplayUsed",
       "settings.largePasteThreshold",
+      "settings.memory.title",
+      "settings.memory.enable",
+      "settings.memory.enableDesc",
+      "settings.memory.globalGroup",
+      "settings.memory.projectGroup",
+      "settings.memory.newTitle",
     ],
   },
   {

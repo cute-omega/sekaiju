@@ -57,6 +57,7 @@ export * from "./web-access.js";
 export * from "./web-access-p2p.js";
 export * from "./web-access-live.js";
 export * from "./computer-use.js";
+export * from "./memory.js";
 export * from "./web-access-relay.js";
 export * from "./attachment-limits.js";
 export * from "./attachment-formats.js";

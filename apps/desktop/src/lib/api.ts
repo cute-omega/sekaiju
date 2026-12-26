@@ -149,6 +149,10 @@ import type {
   SessionTodoSnapshot,
   StorageInfo,
   WebAccessStatus,
+  MemoryEntry,
+  MemoryListInput,
+  MemorySaveInput,
+  MemoryUpdateInput,
 } from "@pi-desktop/shared";
 import {
   defaultCommandShellForPlatform,
@@ -156,6 +160,7 @@ import {
   isCommandShellId,
   normalizeLargePasteThreshold,
   normalizeComputerUseSettings,
+  normalizeMemorySettings,
   normalizeMode,
   normalizeNetworkProxy,
   normalizeNetworkPolicy,
@@ -163,6 +168,7 @@ import {
   resolveFontScale,
   normalizeChatContentMaxWidth,
   validateComputerUseSettings,
+  validateMemorySettings,
   validateNetworkPolicy,
   validateNetworkProxy,
   validateSpeechSettings,
@@ -422,6 +428,9 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
     computerUse: normalizeComputerUseSettings(
       (settings as { computerUse?: unknown }).computerUse,
     ),
+    memory: normalizeMemorySettings(
+      (settings as { memory?: unknown }).memory,
+    ),
   };
 }
 
@@ -448,6 +457,7 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
     networkProxy?: unknown;
     networkPolicy?: unknown;
     webAccess?: unknown;
+    memory?: unknown;
   };
   if (
     Object.prototype.hasOwnProperty.call(value, "defaultCommandShell") &&
@@ -560,6 +570,15 @@ export function validateSettingsWrite(settings: AppSettings): AppSettings {
       });
     }
     value.computerUse = computerUse.value;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "memory")) {
+    const memory = validateMemorySettings(value.memory);
+    if (!memory.ok) {
+      throw Object.assign(new Error(memory.error), {
+        errorCode: "INVALID_PARAMS",
+      });
+    }
+    value.memory = memory.value;
   }
   if (Object.prototype.hasOwnProperty.call(value, "speech")) {
     (value as AppSettings).speech = validateSpeechSettings(
@@ -759,6 +778,17 @@ export const api = {
     invoke<WebAccessStatus>(IPC.invoke.webAccessStatus),
   getComputerUseStatus: () =>
     invoke<ComputerUseBackendStatus>(IPC.invoke.computerUseStatus),
+  listMemory: (input: MemoryListInput = {}) =>
+    invoke<{ entries: MemoryEntry[] }>(IPC.invoke.memoryList, input),
+  saveMemory: (input: MemorySaveInput) =>
+    invoke<{ entry: MemoryEntry; deduplicated?: boolean }>(
+      IPC.invoke.memorySave,
+      input,
+    ),
+  updateMemory: (input: MemoryUpdateInput) =>
+    invoke<{ entry: MemoryEntry }>(IPC.invoke.memoryUpdate, input),
+  deleteMemory: (id: string) =>
+    invoke<{ ok: boolean; id?: string }>(IPC.invoke.memoryDelete, { id }),
   rotateWebAccessToken: () =>
     invoke<WebAccessStatus>(IPC.invoke.webAccessRotateToken),
   copyWebAccessLink: () =>

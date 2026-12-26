@@ -4268,3 +4268,113 @@
 .sklm-page-jump::placeholder {
   color: var(--ds-text-muted);
 }
+
+/* Long-term memory card: two scope groups and an add form. */
+.settings-memory-groups {
+  display: grid;
+  gap: 16px;
+  padding: 12px 16px 4px;
+}
+
+.settings-memory-group,
+.settings-memory-add {
+  display: grid;
+  gap: 8px;
+}
+
+.settings-memory-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.settings-memory-group-title {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.settings-memory-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-memory-entry {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--ds-settings-field-bg);
+}
+
+.settings-memory-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-memory-meta {
+  margin-left: auto;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-compact);
+}
+
+.settings-memory-entry-text {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.settings-memory-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.settings-memory-edit-input {
+  width: 100%;
+}
+
+.settings-memory-empty {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.settings-memory-error {
+  margin: 0;
+  padding: 0 16px;
+  color: var(--ds-error);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.settings-memory-add {
+  margin-top: 8px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.settings-memory-add-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-memory-add-actions {
+  display: flex;
+  justify-content: flex-end;
+}

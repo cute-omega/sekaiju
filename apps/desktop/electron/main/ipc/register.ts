@@ -36,6 +36,7 @@ import type { WebAccessManager } from "../web-access/manager";
 import type { ComputerUseManager } from "../computer-use/manager";
 import { registerWebAccessIpc } from "./web-access-ipc";
 import { registerComputerUseIpc } from "./computer-use-ipc";
+import { registerMemoryIpc } from "./memory-ipc";
 import { createComposerTemplateLoader, registerWorkspaceIpc } from "./workspace-ipc";
 import { registerComposerIpc } from "./composer-ipc";
 import { registerSpeechIpc } from "./speech-ipc";
@@ -315,6 +316,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   if (computerUse) {
     registerComputerUseIpc({ registrar, computerUse });
   }
+  registerMemoryIpc({ registrar, getHost });
   registerConfigSyncIpc({
     registrar,
     getHost,

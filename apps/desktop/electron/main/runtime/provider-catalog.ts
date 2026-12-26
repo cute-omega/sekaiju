@@ -4,8 +4,10 @@ import {
   defaultCommandShellForPlatform,
   isCommandShellId,
   normalizeComputerUseSettings,
+  normalizeMemorySettings,
   normalizeWebAccessSettings,
   validateComputerUseSettings,
+  validateMemorySettings,
   validateNetworkProxy,
   validateSpeechSettings,
   validateWebAccessSettings,
@@ -187,6 +189,9 @@ export function createProviderCatalogRuntime({
       computerUse: normalizeComputerUseSettings(
         (value as T & { computerUse?: unknown }).computerUse,
       ),
+      memory: normalizeMemorySettings(
+        (value as T & { memory?: unknown }).memory,
+      ),
     } as T & { defaultCommandShell: CommandShellId };
   };
 
@@ -204,6 +209,7 @@ export function createProviderCatalogRuntime({
       networkProxy?: unknown;
       webAccess?: unknown;
       computerUse?: unknown;
+      memory?: unknown;
     };
     if (
       Object.prototype.hasOwnProperty.call(value, "defaultCommandShell") &&
@@ -282,6 +288,15 @@ export function createProviderCatalogRuntime({
         });
       }
       value.computerUse = computerUse.value;
+    }
+    if (Object.prototype.hasOwnProperty.call(value, "memory")) {
+      const memory = validateMemorySettings(value.memory);
+      if (!memory.ok) {
+        throw Object.assign(new Error(memory.error), {
+          errorCode: ErrorCodes.INVALID_PARAMS,
+        });
+      }
+      value.memory = memory.value;
     }
     if (Object.prototype.hasOwnProperty.call(value, "speech")) {
       (value as T & { speech?: unknown }).speech = validateSpeechSettings(

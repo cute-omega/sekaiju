@@ -63,6 +63,7 @@ import { ConfigSyncPage } from "../../components/settings/ConfigSyncPage";
 import { StorageSettingsSection } from "./StorageSettingsSection";
 import { WebAccessSettingsSection } from "../../components/settings/WebAccessSettingsSection";
 import { ComputerUseSettingsSection } from "../../components/settings/ComputerUseSettingsSection";
+import { MemorySettingsSection } from "../../components/settings/MemorySettingsSection";
 
 type SettingsTab = ReturnType<typeof useAppStore.getState>["settingsTab"];
 
@@ -545,6 +546,10 @@ export function SettingsPage() {
                 />
               </SettingsCard>
 
+              <MemorySettingsSection
+                settings={settings}
+                saveSettings={saveSettings}
+              />
             </div>
           )}
 
