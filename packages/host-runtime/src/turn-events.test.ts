@@ -51,6 +51,61 @@ for (const delegate of [false, true]) {
 }
 
 
+describe("interrupted tool transcript marker", () => {
+  it("persists a blocked interjection tool step as interrupted", async () => {
+    const written: Array<{ message: UiMessage; turnId: string }> = [];
+    const pipeline = new TurnEventPipeline({
+      getHost: () => ({
+        async call<T>(method: string, params: unknown): Promise<T> {
+          if (method === "session.appendMessage") {
+            written.push(params as { message: UiMessage; turnId: string });
+          }
+          return {} as T;
+        },
+      }),
+      ownership: {
+        activeTurnId: () => "turn-1",
+        isStaleTerminalEvent: () => false,
+        finishTurn: async () => undefined,
+      },
+      emit: () => undefined,
+      log: () => undefined,
+    });
+    pipeline.handle({
+      sessionId: "s", turnId: "turn-1", ts: 1_000,
+      event: { type: "tool_start", toolCallId: "call-2", toolName: "Read", args: { path: "b.txt" } },
+    });
+    pipeline.handle({
+      sessionId: "s", turnId: "turn-1", ts: 1_100,
+      event: { type: "tool_end", toolCallId: "call-2", result: "Interrupted by user interjection", isError: true, interrupted: true },
+    });
+    pipeline.handle({
+      sessionId: "s", turnId: "turn-1", ts: 1_200,
+      event: {
+        type: "message_end",
+        message: {
+          id: "interject-user",
+          role: "user",
+          content: "change direction",
+          createdAt: "2026-10-01T00:00:01.000Z",
+          status: "complete",
+          steering: true,
+          interjection: true,
+        },
+      },
+    });
+    await pipeline.dispose();
+    expect(written.find((entry) => entry.message.toolCallId === "call-2")?.message).toMatchObject({
+      toolStatus: "interrupted",
+      isError: true,
+    });
+    expect(written.find((entry) => entry.message.id === "interject-user")?.message).toMatchObject({
+      steering: true,
+      interjection: true,
+    });
+  });
+});
+
 describe("usage ledger ingress", () => {
   it("unions child reports and parent aggregates, replays idempotently, and isolates late turns", async () => {
     const writes: Array<{ method: string; params: unknown }> = [];

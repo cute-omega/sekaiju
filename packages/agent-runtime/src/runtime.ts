@@ -2001,7 +2001,11 @@ export class DesktopAgentRuntime {
   private acceptingSteering = false;
   private steeringContinuation = false;
   private steeringWaitAbort?: AbortController;
-  private pendingSteering = new Map<AgentMessage, { id: string; toolNames: string[] }>();
+  private pendingSteering = new Map<AgentMessage, { id: string; toolNames: string[]; interject?: boolean }>();
+  /** A steering interjection interrupts the current turn at its tool boundary. */
+  private pendingInterjection = false;
+  /** Tool calls blocked because an interjection interrupted their batch. */
+  private interruptedToolCalls = new Set<string>();
   private pendingOverflow = false;
   private overflowRecoveryAttempted = false;
   private overflowRecoveryInProgress = false;
@@ -2533,8 +2537,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   ): Promise<AfterToolCallResult | undefined> {
     const own = this.resolveOwnToolOutcome(context);
     const fromExtensions = await this.extensionToolResult(context, own);
-    if (!fromExtensions) return own;
-    return { ...(own ?? {}), ...fromExtensions };
+    const merged = fromExtensions ? { ...(own ?? {}), ...fromExtensions } : own;
+    // The current tool call finished normally; stop the rest of the batch so
+    // the queued interjection becomes the next model input.
+    if (this.pendingInterjection) return { ...(merged ?? {}), terminate: true };
+    return merged;
   }
 
   /** `tool_call` hook: an extension may block a call with a reason (spec 16 §6). */
@@ -2629,6 +2636,14 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private async beforeToolCall(
     context: BeforeToolCallContext,
   ): Promise<BeforeToolCallResult | undefined> {
+    if (this.pendingInterjection) {
+      this.interruptedToolCalls.add(context.toolCall.id);
+      return {
+        block: true,
+        terminate: true,
+        reason: "Interrupted by user interjection",
+      };
+    }
     if (this.deferredToolNames.has(context.toolCall.name) && !this.activeDeferredToolNames.has(context.toolCall.name)) {
       return { block: true, reason: `Call ${TOOL_SEARCH_NAME} to activate ${context.toolCall.name} before using it. A tool declaration does not grant execution permission.` };
     }
@@ -8148,6 +8163,11 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               this.setAgentTools(this.activeTools());
             }
             this.pendingSteering.delete(event.message);
+            if (steering.interject) {
+              this.pendingInterjection = false;
+              this.interruptedToolCalls.clear();
+              this.emit({ type: "status", status: this.getStatus() });
+            }
             // User input is now part of the model context: whatever the model
             // says next answers the user, not a completion notice, so the
             // ordinary response contract applies again.
@@ -8536,11 +8556,13 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               )
             : undefined;
           this.requestStartedAt = endedAt;
+          const interrupted = this.interruptedToolCalls.delete(event.toolCallId);
           this.emit({
             type: "tool_end",
             toolCallId: event.toolCallId,
             result: event.result,
             isError: event.isError,
+            ...(interrupted ? { interrupted: true } : {}),
             ...(toolUsage ? { toolUsage } : {}),
           }, undefined, endedAt);
           if (activeTool?.toolName === SUBAGENT_TOOL_NAME && isRecord(event.result)) {
@@ -8893,6 +8915,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.refreshResumablePrompt();
     this.pathInstructionClaims.clear();
     this.pendingUserMessageId = userMessageId;
+    this.pendingInterjection = false;
+    this.interruptedToolCalls.clear();
     this.resetRunRecoveryState();
     this.autonomousExecution = false;
     // Main resolves this provenance from the Host ledger. Never infer it from
@@ -9087,11 +9111,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     return { projectPath: this.projectPath, ...(this.remoteWorkspace ? { remoteWorkspace: this.remoteWorkspace } : {}), supportsVision: this.model.input.includes("image") };
   }
 
-  steer(input: RuntimePrompt, expectedTurnId: string, message: UiMessage): { accepted: boolean; turnId: string } {
+  steer(
+    input: RuntimePrompt,
+    expectedTurnId: string,
+    message: UiMessage,
+    options: { interject?: boolean } = {},
+  ): { accepted: boolean; turnId: string } {
     this.steeringContext(expectedTurnId);
-    const queued: AgentMessage = { role: "user", content: promptContent(input), timestamp: Date.now() };
+    const interject = options.interject === true;
+    const modelInput: RuntimePrompt = interject
+      ? { ...input, text: `用户插话：${input.text}` }
+      : input;
+    const queued: AgentMessage = { role: "user", content: promptContent(modelInput), timestamp: Date.now() };
     const toolNames = this.selectedMcpTools(input);
-    this.pendingSteering.set(queued, { id: message.id, toolNames });
+    this.pendingSteering.set(queued, { id: message.id, toolNames, ...(interject ? { interject: true } : {}) });
+    if (interject) this.pendingInterjection = true;
     this.agent.steer(queued);
     this.steeringWaitAbort?.abort();
     // Main persists this echo through the same outbox as assistant messages.
@@ -9101,6 +9135,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       ...(this.currentAssistant?.status === "streaming"
         ? { precedingAssistant: { ...this.currentAssistant } } : {}),
     });
+    if (interject) this.emit({ type: "status", status: this.getStatus() });
     return { accepted: true, turnId: this.turnId! };
   }
 
@@ -9111,7 +9146,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       this.appendLiveEntry(pending.id, message);
     }
     this.pendingSteering.clear();
-
+    this.pendingInterjection = false;
+    this.interruptedToolCalls.clear();
   }
   private async waitForIdleAndSteering(): Promise<void> {
     await this.agent.waitForIdle();
@@ -9214,6 +9250,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       planningState: this.planningState,
       ...(this.pendingPlanId ? { pendingPlanId: this.pendingPlanId } : {}),
       ...(this.agentActivity ? { activity: this.agentActivity } : {}),
+      ...(this.pendingInterjection ? { interjecting: true } : {}),
     };
   }
 

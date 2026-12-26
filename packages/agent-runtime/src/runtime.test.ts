@@ -11063,6 +11063,114 @@ describe("compaction fallback retention (#827)", () => {
   });
 });
 
+describe("DesktopAgentRuntime turn interjection", () => {
+  it("finishes the current tool, blocks the rest of the batch, and continues with the user interjection", async () => {
+    const onEvent = vi.fn();
+    const hostCalls: Array<{ method: string; params: any }> = [];
+    let releaseFirstTool!: () => void;
+    let firstToolStarted!: () => void;
+    const firstToolGate = new Promise<void>((resolve) => { releaseFirstTool = resolve; });
+    const firstToolRunning = new Promise<void>((resolve) => { firstToolStarted = resolve; });
+    let secondToolExecuted = false;
+    const runtime = createRuntime({
+      onEvent,
+      host: {
+        call: vi.fn(async (method: string, params: any) => {
+          hostCalls.push({ method, params });
+          if (method === "tools.execute" && params?.toolName === "Read") {
+            if (params.toolCallId === "call-1") {
+              firstToolStarted();
+              await firstToolGate;
+              return { ok: true, content: { content: [{ type: "text", text: "first tool done" }], details: {} } };
+            }
+            secondToolExecuted = true;
+            return { ok: true, content: { content: [{ type: "text", text: "second tool should not run" }], details: {} } };
+          }
+          return undefined;
+        }) as never,
+        onNotification: vi.fn(() => () => {}),
+      },
+      pluginTools: [],
+    });
+    const requests: AgentMessage[][] = [];
+    let round = 0;
+    (runtime as any).models = {
+      streamSimple: (_model: unknown, context: { messages: AgentMessage[] }) => {
+        round += 1;
+        requests.push([...context.messages]);
+        const withTools = round === 1;
+        const message = assistantMessage({
+          content: withTools
+            ? [
+                { type: "text", text: "running two tools" },
+                { type: "toolCall", id: "call-1", name: "Read", arguments: { path: "a.txt" } },
+                { type: "toolCall", id: "call-2", name: "Read", arguments: { path: "b.txt" } },
+              ]
+            : [{ type: "text", text: "followed the interjection" }],
+          stopReason: withTools ? "toolUse" : "stop",
+        }) as unknown as AssistantMessage;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          stream.push({ type: "start", partial: message });
+          stream.push({ type: "done", reason: withTools ? "toolUse" : "stop", message });
+          stream.end(message);
+        });
+        return stream;
+      },
+    };
+
+    try {
+      const running = runtime.prompt("long task", "user-1", "turn-1");
+      await firstToolRunning;
+      const steerMessage: UiMessage = {
+        id: "interject-user",
+        role: "user",
+        content: "change direction",
+        status: "complete",
+        createdAt: new Date().toISOString(),
+        steering: true,
+        interjection: true,
+      };
+      expect(runtime.steer({ text: "change direction" }, "turn-1", steerMessage, { interject: true })).toMatchObject({
+        accepted: true,
+        turnId: "turn-1",
+      });
+      expect(runtime.getStatus().interjecting).toBe(true);
+      releaseFirstTool();
+      await running;
+
+      expect(secondToolExecuted).toBe(false);
+      expect(hostCalls.filter((call) => call.method === "tools.execute")).toHaveLength(1);
+      expect(requests).toHaveLength(2);
+      // The model receives the interjection with its prefix, and the blocked
+      // tool row stays in the transcript as an interrupted result.
+      expect(JSON.stringify(requests[1])).toContain("用户插话：change direction");
+      const events = onEvent.mock.calls.map(([envelope]) => (envelope as AgentEventEnvelope).event);
+      const toolEnds = events.filter((event) => event.type === "tool_end") as Array<
+        Extract<AgentEventEnvelope["event"], { type: "tool_end" }>
+      >;
+      expect(toolEnds.find((event) => event.toolCallId === "call-1")).toMatchObject({
+        isError: false,
+      });
+      expect(toolEnds.find((event) => event.toolCallId === "call-1")?.interrupted).toBeFalsy();
+      expect(toolEnds.find((event) => event.toolCallId === "call-2")).toMatchObject({
+        interrupted: true,
+      });
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "message_end",
+        message: expect.objectContaining({
+          id: "interject-user",
+          interjection: true,
+        }),
+      }));
+      expect(JSON.stringify(requests[1])).toContain("Interrupted by user interjection");
+      expect(runtime.getStatus().interjecting).toBeUndefined();
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});
+
 describe("DesktopAgentRuntime loop context ownership (D620)", () => {
   /**
    * Rounds 1 and 2 answer with a tool call and round 3 closes the turn; with
