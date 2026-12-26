@@ -91,6 +91,14 @@
       transportConnecting: "Connecting…",
       transportConnected: "Connected",
       transportDisconnected: "Disconnected",
+      liveTitle: "Live screen",
+      liveStarting: "Connecting to live screen…",
+      liveUnavailable: "Live screen view is unavailable.",
+      liveError: "Live screen view failed: {{error}}",
+      liveWaiting: "Waiting for screen frames…",
+      liveFps: "{{n}} fps",
+      liveLastFrame: "Last frame: {{time}}",
+      liveDropped: "Dropped: {{n}}",
       pairTitle: "Pair this browser",
       pairDesc:
         "Enter the 8-character pairing code shown in PI-Desktop settings.",
@@ -175,6 +183,14 @@
       transportConnecting: "连接中…",
       transportConnected: "已连接",
       transportDisconnected: "已断开",
+      liveTitle: "实时画面",
+      liveStarting: "正在连接实时画面…",
+      liveUnavailable: "实时画面不可用。",
+      liveError: "实时画面失败：{{error}}",
+      liveWaiting: "等待屏幕帧…",
+      liveFps: "{{n}} fps",
+      liveLastFrame: "最后帧：{{time}}",
+      liveDropped: "丢帧：{{n}}",
       pairTitle: "配对浏览器",
       pairDesc: "输入 PI-Desktop 设置中显示的 8 位配对码。",
       pairPlaceholder: "ABCD-2345",
@@ -255,6 +271,378 @@
     } catch {
       return null;
     }
+  }
+
+  function createClientId(prefix) {
+    const cryptoImpl = typeof crypto !== "undefined" ? crypto : null;
+    if (cryptoImpl && typeof cryptoImpl.randomUUID === "function") {
+      return `${prefix}${cryptoImpl.randomUUID()}`;
+    }
+    return `${prefix}${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+
+  function decodeLiveEventFrame(frame) {
+    if (
+      !frame ||
+      typeof frame !== "object" ||
+      frame.type !== "event" ||
+      (frame.event !== "live.frame" && frame.event !== "live.annotate")
+    ) {
+      return null;
+    }
+    const payload = { type: frame.event };
+    for (const [key, value] of Object.entries(frame)) {
+      if (key === "v" || key === "id" || key === "type" || key === "event") {
+        continue;
+      }
+      payload[key] = value;
+    }
+    return payload;
+  }
+
+  function liveAnnotationCanvasPoint(annotation, frame, canvasWidth, canvasHeight) {
+    if (!annotation || !frame) return null;
+    const width = Number(canvasWidth);
+    const height = Number(canvasHeight);
+    const frameWidth = Number(frame.width);
+    const frameHeight = Number(frame.height);
+    const sourceWidth = Number(frame.sourceWidth) > 0 ? Number(frame.sourceWidth) : frameWidth;
+    const sourceHeight = Number(frame.sourceHeight) > 0 ? Number(frame.sourceHeight) : frameHeight;
+    const originX = Number(frame.originX) || 0;
+    const originY = Number(frame.originY) || 0;
+    const x = Number(annotation.x);
+    const y = Number(annotation.y);
+    if (
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      !Number.isFinite(sourceWidth) ||
+      !Number.isFinite(sourceHeight) ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      width <= 0 ||
+      height <= 0 ||
+      sourceWidth <= 0 ||
+      sourceHeight <= 0
+    ) {
+      return null;
+    }
+    return {
+      x: ((x - originX) / sourceWidth) * width,
+      y: ((y - originY) / sourceHeight) * height,
+    };
+  }
+
+  function drawLiveAnnotation(ctx, point, annotation, canvasWidth, canvasHeight) {
+    if (!ctx || !point) return;
+    const kind = typeof annotation.kind === "string" ? annotation.kind : "click";
+    const radius = Math.max(8, Math.min(canvasWidth, canvasHeight) * 0.018);
+    if (typeof ctx.save === "function") ctx.save();
+    ctx.strokeStyle = "rgba(86, 180, 255, 0.95)";
+    ctx.lineWidth = Math.max(2, radius * 0.16);
+    if (typeof ctx.beginPath === "function") ctx.beginPath();
+    if (typeof ctx.arc === "function") {
+      ctx.arc(point.x, point.y, radius * 2.3, 0, Math.PI * 2);
+      if (typeof ctx.stroke === "function") ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      if (typeof ctx.stroke === "function") ctx.stroke();
+    }
+    if (kind === "drag" || kind === "scroll") {
+      const direction = kind === "scroll" ? 1 : 0;
+      if (typeof ctx.beginPath === "function") ctx.beginPath();
+      if (typeof ctx.moveTo === "function") {
+        if (direction === 0) {
+          ctx.moveTo(point.x + radius * 1.5, point.y);
+          ctx.lineTo(point.x + radius * 4, point.y);
+          ctx.moveTo(point.x + radius * 3.1, point.y - radius * 0.8);
+          ctx.lineTo(point.x + radius * 4, point.y);
+          ctx.lineTo(point.x + radius * 3.1, point.y + radius * 0.8);
+        } else {
+          const sign = String(annotation.label || "").startsWith("-") ? 1 : -1;
+          ctx.moveTo(point.x, point.y + sign * radius * 1.5);
+          ctx.lineTo(point.x, point.y + sign * radius * 4);
+          ctx.moveTo(point.x - radius * 0.8, point.y + sign * radius * 3.1);
+          ctx.lineTo(point.x, point.y + sign * radius * 4);
+          ctx.lineTo(point.x + radius * 0.8, point.y + sign * radius * 3.1);
+        }
+      }
+      if (typeof ctx.stroke === "function") ctx.stroke();
+    }
+    if (typeof annotation.label === "string" && annotation.label) {
+      const fontSize = Math.max(12, Math.round(Math.min(canvasWidth, canvasHeight) * 0.025));
+      if ("font" in ctx) ctx.font = `600 ${fontSize}px "Segoe UI", system-ui, sans-serif`;
+      const metrics =
+        typeof ctx.measureText === "function"
+          ? ctx.measureText(annotation.label)
+          : { width: annotation.label.length * fontSize * 0.6 };
+      const boxWidth = Math.ceil(metrics.width || 0) + 14;
+      const boxHeight = fontSize + 10;
+      const boxX = point.x + radius * 1.8;
+      const boxY = point.y - radius * 2 - boxHeight;
+      ctx.fillStyle = "rgba(18, 24, 34, 0.85)";
+      if (typeof ctx.fillRect === "function") {
+        ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+      }
+      if (typeof ctx.fillText === "function") {
+        ctx.fillStyle = "#f2f7ff";
+        ctx.textBaseline = "middle";
+        ctx.fillText(annotation.label, boxX + 7, boxY + boxHeight / 2);
+      }
+    }
+    if (typeof ctx.restore === "function") ctx.restore();
+  }
+
+  function drawLiveFrame(canvas, image, frame, annotations = []) {
+    if (!canvas || !frame) return;
+    const width = Math.round(Number(frame.width));
+    const height = Math.round(Number(frame.height));
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return;
+    }
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+    if (!ctx) return;
+    if (typeof ctx.clearRect === "function") ctx.clearRect(0, 0, width, height);
+    if (image && typeof ctx.drawImage === "function") {
+      try {
+        ctx.drawImage(image, 0, 0, width, height);
+      } catch {
+        // A frame that cannot be drawn yet must not break the panel.
+      }
+    }
+    for (const annotation of annotations || []) {
+      if (!annotation) continue;
+      const point = liveAnnotationCanvasPoint(annotation, frame, width, height);
+      if (point) drawLiveAnnotation(ctx, point, annotation, width, height);
+    }
+  }
+
+  function createLivePanelController(options = {}) {
+    const transportImpl = options.transport;
+    const canvas = options.canvas || null;
+    const ImageImpl =
+      options.ImageImpl || (typeof Image !== "undefined" ? Image : null);
+    const now = options.now || (() => Date.now());
+    const requestedFps = options.fps === undefined ? 2 : options.fps;
+    const requestedQuality = options.quality === undefined ? 50 : options.quality;
+    const requestedMaxWidth = options.maxWidth === undefined ? 960 : options.maxWidth;
+    const requestedDisplay = options.display === undefined ? "all" : options.display;
+    const onStatus =
+      typeof options.onStatus === "function" ? options.onStatus : () => undefined;
+    let open = false;
+    let generation = 0;
+    let streamId = null;
+    let eventUnsubscribe = null;
+    let frame = null;
+    let image = null;
+    let annotation = null;
+    let annotationTimer = null;
+    let lastFrameAt = null;
+    let dropped = 0;
+    let receivedTimes = [];
+    let frameCount = 0;
+    let status = "closed";
+    let error = null;
+
+    function snapshot() {
+      const current = now();
+      receivedTimes = receivedTimes.filter((time) => current - time <= 1000);
+      return {
+        open,
+        status,
+        error,
+        streamId,
+        fps: receivedTimes.length,
+        lastFrameAt,
+        dropped,
+        frameCount,
+      };
+    }
+
+    function emit() {
+      try {
+        onStatus(snapshot());
+      } catch {
+        // UI updates must not break the live stream.
+      }
+    }
+
+    function drawCurrent() {
+      if (!canvas || !frame) return;
+      drawLiveFrame(canvas, image, frame, annotation ? [annotation] : []);
+    }
+
+    function clearAnnotation() {
+      annotation = null;
+      if (annotationTimer) {
+        clearTimeout(annotationTimer);
+        annotationTimer = null;
+      }
+    }
+
+    function handleEvent(event) {
+      if (!open || !event || typeof event !== "object") return;
+      if (event.type === "live.frame") {
+        if (streamId && event.streamId && event.streamId !== streamId) return;
+        const applyFrame = (loadedImage) => {
+          if (!open) return;
+          frame = event;
+          image = loadedImage;
+          lastFrameAt = now();
+          dropped = Math.max(dropped, Number(event.dropped) || 0);
+          frameCount += 1;
+          receivedTimes.push(now());
+          drawCurrent();
+          emit();
+        };
+        if (ImageImpl) {
+          const nextImage = new ImageImpl();
+          nextImage.onload = () => applyFrame(nextImage);
+          nextImage.onerror = () => applyFrame(null);
+          nextImage.src = `data:${event.mime || "image/jpeg"};base64,${event.data || ""}`;
+        } else {
+          applyFrame(null);
+        }
+        return;
+      }
+      if (event.type === "live.annotate") {
+        annotation = {
+          type: "live.annotate",
+          x: event.x,
+          y: event.y,
+          kind: event.kind,
+          ...(typeof event.label === "string" && event.label
+            ? { label: event.label }
+            : {}),
+        };
+        if (annotationTimer) clearTimeout(annotationTimer);
+        annotationTimer = setTimeout(() => {
+          annotationTimer = null;
+          annotation = null;
+          drawCurrent();
+        }, 800);
+        if (annotationTimer && typeof annotationTimer.unref === "function") {
+          annotationTimer.unref();
+        }
+        drawCurrent();
+        emit();
+      }
+    }
+
+    async function openPanel() {
+      if (open) return;
+      if (!transportImpl || typeof transportImpl.request !== "function") {
+        status = "error";
+        error = t("liveUnavailable");
+        emit();
+        return;
+      }
+      open = true;
+      status = "starting";
+      error = null;
+      generation += 1;
+      const currentGeneration = generation;
+      emit();
+      if (typeof transportImpl.onEvent === "function") {
+        eventUnsubscribe = transportImpl.onEvent(handleEvent);
+      }
+      try {
+        const result = await transportImpl.request(
+          "POST",
+          "/api/live/subscribe",
+          {
+            display: requestedDisplay,
+            fps: requestedFps,
+            quality: requestedQuality,
+            maxWidth: requestedMaxWidth,
+          },
+        );
+        if (!open || currentGeneration !== generation) {
+          if (result && typeof result.streamId === "string" && result.streamId) {
+            try {
+              await transportImpl.request("POST", "/api/live/unsubscribe", {
+                streamId: result.streamId,
+              });
+            } catch {
+              // The subscription is being abandoned.
+            }
+          }
+          return;
+        }
+        streamId =
+          result && typeof result.streamId === "string" ? result.streamId : null;
+        if (!streamId) throw new Error(t("liveUnavailable"));
+        status = "live";
+        error = null;
+        emit();
+      } catch (caught) {
+        if (!open || currentGeneration !== generation) return;
+        status = "error";
+        error =
+          caught && typeof caught.message === "string" && caught.message
+            ? caught.message
+            : t("liveUnavailable");
+        open = false;
+        if (eventUnsubscribe) {
+          try {
+            eventUnsubscribe();
+          } catch {
+            // Already removed.
+          }
+          eventUnsubscribe = null;
+        }
+        emit();
+      }
+    }
+
+    function closePanel() {
+      if (!open && !streamId) return Promise.resolve();
+      open = false;
+      generation += 1;
+      status = "closed";
+      error = null;
+      const previousStream = streamId;
+      streamId = null;
+      clearAnnotation();
+      frame = null;
+      image = null;
+      lastFrameAt = null;
+      dropped = 0;
+      receivedTimes = [];
+      frameCount = 0;
+      if (eventUnsubscribe) {
+        try {
+          eventUnsubscribe();
+        } catch {
+          // Already removed.
+        }
+        eventUnsubscribe = null;
+      }
+      emit();
+      if (
+        previousStream &&
+        transportImpl &&
+        typeof transportImpl.request === "function"
+      ) {
+        return transportImpl
+          .request("POST", "/api/live/unsubscribe", {
+            streamId: previousStream,
+          })
+          .catch(() => undefined);
+      }
+      return Promise.resolve();
+    }
+
+    return {
+      open: openPanel,
+      close: closePanel,
+      handleEvent,
+      isOpen: () => open,
+      getStatus: snapshot,
+    };
   }
 
   function relayStorage() {
@@ -374,21 +762,78 @@
       options.urlToken !== undefined
         ? options.urlToken
         : new URLSearchParams(window.location.search).get("t");
+    const clientId = options.clientId || createClientId("direct:");
     const listeners = new Set();
+    const eventListeners = new Set();
+    let closed = false;
+    let eventTimer = null;
+    let eventPolling = false;
     const status = {
       kind: TRANSPORT_KINDS.DIRECT,
       state: "connected",
       reason: null,
     };
+
+    function directHeaders() {
+      const headers = { "X-PI-Web-Client": clientId };
+      if (urlToken) headers.Authorization = `Bearer ${urlToken}`;
+      return headers;
+    }
+
+    function scheduleEventPoll(delay) {
+      if (closed || eventPolling || eventListeners.size === 0 || eventTimer) {
+        return;
+      }
+      eventTimer = setTimeout(() => {
+        eventTimer = null;
+        void pollEvents();
+      }, delay);
+      if (eventTimer && typeof eventTimer.unref === "function") {
+        eventTimer.unref();
+      }
+    }
+
+    async function pollEvents() {
+      if (closed || eventPolling || eventListeners.size === 0) return;
+      eventPolling = true;
+      let delay = 25;
+      try {
+        const response = await fetchImpl("/api/live/events?waitMs=1000", {
+          method: "GET",
+          headers: directHeaders(),
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!closed && response && response.ok) {
+          const data = parseResponseBody(await response.text());
+          if (data && data.event) {
+            delay = 0;
+            for (const listener of [...eventListeners]) {
+              try {
+                listener(data.event);
+              } catch {
+                // Event listeners must not break polling.
+              }
+            }
+          }
+        } else if (!closed && response && response.status === 401) {
+          delay = 1000;
+        }
+      } catch {
+        delay = 500;
+      } finally {
+        eventPolling = false;
+        if (!closed && eventListeners.size > 0) scheduleEventPoll(delay);
+      }
+    }
+
     return {
       kind: TRANSPORT_KINDS.DIRECT,
+      clientId,
       async request(method, path, body) {
-        const headers = {};
+        const headers = directHeaders();
         if (body !== undefined) {
           headers["Content-Type"] = "application/json";
-        }
-        if (urlToken) {
-          headers.Authorization = `Bearer ${urlToken}`;
         }
         let response;
         try {
@@ -426,7 +871,26 @@
           listeners.delete(listener);
         };
       },
-      close() {},
+      onEvent(listener) {
+        eventListeners.add(listener);
+        if (eventListeners.size === 1) scheduleEventPoll(0);
+        return () => {
+          eventListeners.delete(listener);
+          if (eventListeners.size === 0 && eventTimer) {
+            clearTimeout(eventTimer);
+            eventTimer = null;
+          }
+        };
+      },
+      close() {
+        closed = true;
+        if (eventTimer) {
+          clearTimeout(eventTimer);
+          eventTimer = null;
+        }
+        eventListeners.clear();
+        listeners.clear();
+      },
     };
   }
 
@@ -454,6 +918,7 @@
       options.authTimeoutMs === undefined ? 15000 : options.authTimeoutMs;
     const listeners = new Set();
     const signalListeners = new Set();
+    const eventListeners = new Set();
     const pending = new Map();
     const readyWaiters = new Set();
     let nextId = 1;
@@ -593,6 +1058,17 @@
           frame.event === "revoked"
         ) {
           handleTerminal(frame.event);
+        } else {
+          const event = decodeLiveEventFrame(frame);
+          if (event) {
+            for (const listener of [...eventListeners]) {
+              try {
+                listener(event);
+              } catch {
+                // Event listeners must not break the relay socket.
+              }
+            }
+          }
         }
         return;
       }
@@ -796,6 +1272,12 @@
           signalListeners.delete(listener);
         };
       },
+      onEvent(listener) {
+        eventListeners.add(listener);
+        return () => {
+          eventListeners.delete(listener);
+        };
+      },
       getAccessToken() {
         return accessToken;
       },
@@ -839,6 +1321,7 @@
           }
         }
         signalListeners.clear();
+        eventListeners.clear();
         setState("disconnected", null);
       },
       status: snapshot,
@@ -904,6 +1387,7 @@
         clientToken,
       });
     const listeners = new Set();
+    const eventListeners = new Set();
     const routeWaiters = [];
     const pendingP2P = new Map();
     const pendingRemoteCandidates = [];
@@ -926,6 +1410,7 @@
     let p2pTimer = null;
     let signalUnsubscribe = null;
     let relayUnsubscribe = null;
+    let relayEventUnsubscribe = null;
     let offerSent = false;
     let remoteDescriptionSet = false;
     let nextId = 1;
@@ -941,6 +1426,16 @@
           listener({ ...status });
         } catch {
           // Listener errors must not break the transport.
+        }
+      }
+    }
+
+    function emitEvent(event) {
+      for (const listener of [...eventListeners]) {
+        try {
+          listener(event);
+        } catch {
+          // Event listener errors must not break the transport.
         }
       }
     }
@@ -1043,6 +1538,11 @@
       if (text === null) return;
       const frame = parseResponseBody(text);
       if (!frame || frame.v !== RELAY_FRAME_VERSION) return;
+      if (frame.type === "event") {
+        const event = decodeLiveEventFrame(frame);
+        if (event) emitEvent(event);
+        return;
+      }
       if (frame.type !== "res" && frame.type !== "err") return;
       const key = String(frame.id);
       const entry = pendingP2P.get(key);
@@ -1398,6 +1898,15 @@
         }
         relayUnsubscribe = null;
       }
+      if (relayEventUnsubscribe) {
+        try {
+          relayEventUnsubscribe();
+        } catch {
+          // Already removed.
+        }
+        relayEventUnsubscribe = null;
+      }
+      eventListeners.clear();
       try {
         if (relay && typeof relay.close === "function") relay.close();
       } catch {
@@ -1420,9 +1929,19 @@
           listeners.delete(listener);
         };
       },
+      onEvent(listener) {
+        eventListeners.add(listener);
+        return () => {
+          eventListeners.delete(listener);
+        };
+      },
       close,
       status: snapshot,
     };
+
+    if (typeof relay.onEvent === "function") {
+      relayEventUnsubscribe = relay.onEvent((event) => emitEvent(event));
+    }
 
     // One P2P attempt per transport: start the negotiation clock now so a
     // missing relay connection also degrades within the P2P timeout budget.
@@ -1475,6 +1994,11 @@
       pairCode: document.getElementById("pair-code"),
       pairSubmit: document.getElementById("pair-submit"),
       pairError: document.getElementById("pair-error"),
+      livePanel: document.getElementById("live-panel"),
+      livePanelSummary: document.getElementById("live-panel-summary"),
+      livePanelStatus: document.getElementById("live-panel-status"),
+      livePanelStats: document.getElementById("live-panel-stats"),
+      liveCanvas: document.getElementById("live-canvas"),
     };
   }
 
@@ -1492,6 +2016,7 @@
   let conflict = null;
   let transport = null;
   let transportUnsubscribe = null;
+  let liveController = null;
   let pairingBusy = false;
   let relayMode = false;
 
@@ -2367,6 +2892,79 @@
     dom.transportState.dataset.state = formatted.state;
   }
 
+  function updateLivePanelStatus(status) {
+    if (!dom || !dom.livePanel) return;
+    const state = status && status.status ? status.status : "closed";
+    if (state === "starting") {
+      dom.livePanelStatus.textContent = t("liveStarting");
+    } else if (state === "error") {
+      dom.livePanelStatus.textContent = t("liveError", {
+        error: (status && status.error) || t("liveUnavailable"),
+      });
+    } else if (state === "live") {
+      dom.livePanelStatus.textContent =
+        status && status.frameCount > 0 ? "" : t("liveWaiting");
+    } else {
+      dom.livePanelStatus.textContent = "";
+    }
+    if (state === "live" && status) {
+      const lastFrame = status.lastFrameAt
+        ? new Date(status.lastFrameAt).toLocaleTimeString()
+        : "—";
+      dom.livePanelStats.hidden = false;
+      dom.livePanelStats.textContent = [
+        t("liveFps", { n: Number(status.fps || 0).toFixed(1) }),
+        t("liveLastFrame", { time: lastFrame }),
+        t("liveDropped", { n: Number(status.dropped) || 0 }),
+      ].join(" · ");
+    } else {
+      dom.livePanelStats.hidden = true;
+    }
+  }
+
+  function closeLivePanel() {
+    const controller = liveController;
+    liveController = null;
+    if (controller) {
+      try {
+        void controller.close();
+      } catch {
+        // Closing the panel is best-effort.
+      }
+    }
+  }
+
+  function openLivePanel() {
+    if (!dom || !dom.livePanel || !dom.livePanel.open) return;
+    if (!transport || transport.kind !== TRANSPORT_KINDS.DIRECT) return;
+    if (!liveController) {
+      liveController = createLivePanelController({
+        transport,
+        canvas: dom.liveCanvas,
+        onStatus: updateLivePanelStatus,
+      });
+    }
+    void liveController.open();
+  }
+
+  function configureLivePanel(next) {
+    if (!dom || !dom.livePanel) return;
+    closeLivePanel();
+    const direct = Boolean(
+      next &&
+        next.kind === TRANSPORT_KINDS.DIRECT &&
+        typeof next.onEvent === "function",
+    );
+    if (!direct) {
+      dom.livePanel.hidden = true;
+      if (dom.livePanel.open) dom.livePanel.open = false;
+      updateLivePanelStatus({ status: "closed" });
+      return;
+    }
+    dom.livePanel.hidden = false;
+    updateLivePanelStatus({ status: "closed" });
+  }
+
   function showPairError(text) {
     if (!dom) return;
     if (!text) {
@@ -2443,6 +3041,7 @@
       }
     }
     if (!next) {
+      configureLivePanel(null);
       updateTransportIndicator({
         kind: TRANSPORT_KINDS.RELAY,
         state: "disconnected",
@@ -2450,6 +3049,7 @@
       });
       return;
     }
+    configureLivePanel(next);
     transportUnsubscribe = next.subscribe((status) => {
       if (transport !== next) return;
       updateTransportIndicator(status);
@@ -2545,6 +3145,8 @@
     dom.pairCode.placeholder = t("pairPlaceholder");
     dom.pairSubmit.textContent = t("pairButton");
     dom.rePair.textContent = t("pairAgain");
+    if (dom.livePanelSummary) dom.livePanelSummary.textContent = t("liveTitle");
+    if (dom.liveCanvas) dom.liveCanvas.setAttribute("aria-label", t("liveTitle"));
   }
 
   function init() {
@@ -2589,6 +3191,12 @@
     dom.pairForm.addEventListener("submit", (event) => {
       void submitPairing(event);
     });
+    if (dom.livePanel) {
+      dom.livePanel.addEventListener("toggle", () => {
+        if (dom.livePanel.open) openLivePanel();
+        else closeLivePanel();
+      });
+    }
     dom.rePair.addEventListener("click", () => {
       clearStoredRelayCredentials();
       if (transportUnsubscribe) {
@@ -2642,6 +3250,14 @@
     readStoredRelayCredentials,
     storeRelayCredentials,
     clearStoredRelayCredentials,
+    decodeLiveEventFrame,
+  };
+
+  globalThis.PiWebAccessLive = {
+    liveAnnotationCanvasPoint,
+    drawLiveFrame,
+    createLivePanelController,
+    createClientId,
   };
 
   if (

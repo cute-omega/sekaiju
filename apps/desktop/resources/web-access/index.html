@@ -119,13 +119,26 @@
         </button>
       </div>
 
-      <main id="viewport" class="viewport" aria-label="State tree">
-        <div id="stage" class="stage" hidden>
-          <svg id="edges" class="edges" aria-hidden="true"></svg>
-          <div id="nodes" class="nodes"></div>
-        </div>
-        <div id="empty" class="empty" role="status">Loading session states…</div>
-      </main>
+      <div class="workspace">
+        <main id="viewport" class="viewport" aria-label="State tree">
+          <div id="stage" class="stage" hidden>
+            <svg id="edges" class="edges" aria-hidden="true"></svg>
+            <div id="nodes" class="nodes"></div>
+          </div>
+          <div id="empty" class="empty" role="status">Loading session states…</div>
+        </main>
+
+        <details id="live-panel" class="live-panel" hidden>
+          <summary id="live-panel-summary">Live screen</summary>
+          <div class="live-panel-body">
+            <p id="live-panel-status" class="live-status muted" role="status" aria-live="polite"></p>
+            <div class="live-canvas-wrap">
+              <canvas id="live-canvas" class="live-canvas" aria-label="Live screen"></canvas>
+            </div>
+            <p id="live-panel-stats" class="live-stats muted" hidden></p>
+          </div>
+        </details>
+      </div>
     </div>
   </body>
 </html>
