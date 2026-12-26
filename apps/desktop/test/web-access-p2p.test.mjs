@@ -318,6 +318,106 @@ test("werift DataChannel reaches the shared request handler with relay-equivalen
   });
 });
 
+test("P2P manager sends live events only over an open client channel", async () => {
+  let dataChannelCallback = null;
+  const sent = [];
+  let closed = 0;
+  const channel = {
+    label: "pi-web-access-p2p",
+    readyState: "open",
+    onopen: null,
+    onclose: null,
+    onerror: null,
+    onMessage: { subscribe: () => ({}) },
+    send(data) {
+      sent.push(JSON.parse(data));
+    },
+    close() {
+      this.readyState = "closed";
+      closed += 1;
+    },
+  };
+  const manager = new WebAccessP2PManager({
+    handler: {
+      handle: async () => ({
+        status: 200,
+        body: "{}",
+        contentType: "application/json",
+      }),
+      getToken: () => "token",
+      ensureToken: async () => "token",
+    },
+    stunUrls: [],
+    sendSignal: () => {},
+    createPeerConnection: () => ({
+      onDataChannel: {
+        subscribe: (callback) => {
+          dataChannelCallback = callback;
+        },
+      },
+      onIceCandidate: { subscribe: () => ({}) },
+      connectionStateChange: { subscribe: () => ({}) },
+      localDescription: null,
+      async setRemoteDescription() {},
+      async createAnswer() {
+        return { type: "answer", sdp: "v=0" };
+      },
+      async setLocalDescription() {
+        this.localDescription = {
+          type: "answer",
+          sdp: "v=0",
+          toJSON: () => ({ type: "answer", sdp: "v=0" }),
+        };
+      },
+      async addIceCandidate() {},
+      close() {
+        closed += 1;
+      },
+    }),
+  });
+  const offer = {
+    kind: "offer",
+    description: { type: "offer", sdp: "v=0" },
+  };
+  await manager.handleSignal("client-event", offer);
+  dataChannelCallback(channel);
+  assert.equal(manager.hasOpenChannel("client-event"), true);
+  assert.equal(manager.hasOpenChannel("client-other"), false);
+  await manager.sendEvent("client-event", {
+    type: "live.annotate",
+    x: 12,
+    y: 34,
+    kind: "click",
+    label: "left",
+  });
+  assert.deepEqual(sent, [
+    {
+      v: 1,
+      id: 0,
+      type: "event",
+      event: "live.annotate",
+      x: 12,
+      y: 34,
+      kind: "click",
+      label: "left",
+    },
+  ]);
+  await assert.rejects(
+    () =>
+      manager.sendEvent("client-other", {
+        type: "live.annotate",
+        x: 1,
+        y: 2,
+        kind: "click",
+      }),
+    /not open/,
+  );
+  manager.closeClient("client-event");
+  assert.equal(manager.hasOpenChannel("client-event"), false);
+  assert.ok(closed > 0);
+  manager.closeAll();
+});
+
 test("P2P manager limits concurrent peer connections and rejects extra offers", async () => {
   let created = 0;
   let closed = 0;

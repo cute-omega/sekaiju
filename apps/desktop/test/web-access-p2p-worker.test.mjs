@@ -214,3 +214,61 @@ test("signals over 16 KiB are rejected without reaching the peer", async (t) => 
   host.close();
   await host.waitForClose();
 });
+
+test("host live events reach only the targeted paired client without clientId", async (t) => {
+  const relay = await startNodeRelay();
+  t.after(() => relay.close());
+  const { host, client, joined } = await hostAndClient(relay, "room-live-events");
+  host.send({
+    v: 1,
+    id: 0,
+    type: "event",
+    event: "live.frame",
+    clientId: joined.clientId,
+    streamId: "live-1",
+    seq: 1,
+    mime: "image/jpeg",
+    width: 10,
+    height: 20,
+    data: "anBn",
+    ts: 123,
+  });
+  const frame = await client.waitForMessage(
+    (candidate) => candidate.type === "event" && candidate.event === "live.frame",
+  );
+  assert.deepEqual(frame, {
+    v: 1,
+    id: 0,
+    type: "event",
+    event: "live.frame",
+    streamId: "live-1",
+    seq: 1,
+    mime: "image/jpeg",
+    width: 10,
+    height: 20,
+    data: "anBn",
+    ts: 123,
+  });
+  assert.equal("clientId" in frame, false);
+
+  host.send({
+    v: 1,
+    id: 0,
+    type: "event",
+    event: "live.annotate",
+    clientId: "not-a-paired-client",
+    x: 1,
+    y: 2,
+    kind: "click",
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(
+    client.messages.filter(
+      (candidate) => candidate.type === "event" && candidate.event === "live.annotate",
+    ).length,
+    0,
+  );
+  host.close();
+  client.close();
+  await Promise.all([host.waitForClose(), client.waitForClose()]);
+});

@@ -20,6 +20,10 @@ import {
   randomBase64Url,
   type WebAccessRelayFrameId,
 } from "../../../packages/shared/src/web-access-relay.ts";
+import {
+  WEB_ACCESS_LIVE_EVENT_ANNOTATE as LIVE_EVENT_ANNOTATE,
+  WEB_ACCESS_LIVE_EVENT_FRAME as LIVE_EVENT_FRAME,
+} from "../../../packages/shared/src/web-access-live.ts";
 
 export type RelayPeer = {
   id: string;
@@ -606,6 +610,33 @@ export class RelayHub {
           }
         }
         return;
+      }
+      if (
+        (event === LIVE_EVENT_FRAME || event === LIVE_EVENT_ANNOTATE) &&
+        typeof parsed.clientId === "string" &&
+        parsed.clientId
+      ) {
+        const client = room.clients.get(parsed.clientId);
+        if (!client) return;
+        const forwarded: Record<string, unknown> = {
+          v: WEB_ACCESS_RELAY_FRAME_VERSION,
+          id: 0,
+          type: "event",
+          event,
+        };
+        for (const [key, value] of Object.entries(parsed)) {
+          if (
+            key === "v" ||
+            key === "id" ||
+            key === "type" ||
+            key === "event" ||
+            key === "clientId"
+          ) {
+            continue;
+          }
+          forwarded[key] = value;
+        }
+        this.sendFrame(client.peer, forwarded);
       }
       return;
     }

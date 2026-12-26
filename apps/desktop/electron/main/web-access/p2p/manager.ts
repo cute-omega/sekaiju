@@ -5,6 +5,8 @@ import {
   WEB_ACCESS_RELAY_FRAME_VERSION,
   WEB_ACCESS_RELAY_MAX_FRAME_BYTES,
   isP2PDescriptionSignal,
+  liveEventToRelayEventFrame,
+  type WebAccessLiveEvent,
   type WebAccessP2PConnectionCounts,
   type WebAccessP2PSignal,
 } from "@pi-desktop/shared";
@@ -111,6 +113,37 @@ export class WebAccessP2PManager {
       else connecting += 1;
     }
     return { connecting, connected };
+  }
+
+  hasOpenChannel(clientId: string): boolean {
+    const slot = this.slots.get(clientId);
+    return Boolean(
+      slot &&
+        !slot.closed &&
+        slot.channelOpen &&
+        slot.channel &&
+        slot.channel.readyState === "open",
+    );
+  }
+
+  /** Push one live event over the client's open DataChannel. */
+  async sendEvent(clientId: string, event: WebAccessLiveEvent): Promise<void> {
+    const slot = this.slots.get(clientId);
+    if (
+      !slot ||
+      slot.closed ||
+      !slot.channelOpen ||
+      !slot.channel ||
+      slot.channel.readyState !== "open"
+    ) {
+      throw new Error("P2P channel is not open");
+    }
+    try {
+      slot.channel.send(JSON.stringify(liveEventToRelayEventFrame(event)));
+    } catch (error) {
+      this.closeSlot(slot);
+      throw error;
+    }
   }
 
   /** Process one signal in order for its relay-authenticated client id. */

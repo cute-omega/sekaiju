@@ -98,6 +98,7 @@ export async function handleRelayRequestFrame(
     url: frame.path,
     headers,
     body,
+    ...(clientId ? { connectionId: clientId } : {}),
   };
   try {
     const response = await handler.handle(request);

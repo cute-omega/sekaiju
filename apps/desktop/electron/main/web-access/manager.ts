@@ -4,6 +4,9 @@ import {
   DEFAULT_WEB_ACCESS_SETTINGS,
   DEFAULT_WEB_ACCESS_STUN_URLS,
   normalizeWebAccessSettings,
+  type WebAccessLiveAnnotationEvent,
+  type WebAccessLiveDisplay,
+  type WebAccessLiveEvent,
   type WebAccessRelayStatus,
   type WebAccessSettings,
   type WebAccessStatus,
@@ -13,8 +16,16 @@ import {
   WebAccessServer,
   WEB_ACCESS_DEFAULT_HOST,
   WEB_ACCESS_LAN_HOST,
+  isDirectLiveConnectionId,
   type WebAccessCall,
 } from "./server";
+import { DirectLiveEventChannel } from "./live/direct-events";
+import {
+  WebAccessLiveError,
+  WebAccessLiveService,
+  type LiveCaptureResult,
+  type LiveFrameEncoder,
+} from "./live/service";
 import {
   WebAccessRelayCredentialsStore,
 } from "./relay-credentials";
@@ -26,6 +37,12 @@ import {
 import { WebAccessTokenStore } from "./token-store";
 
 export type WebAccessLog = WebAccessRelayLog;
+
+export type WebAccessLiveDependencies = {
+  capture: (display: WebAccessLiveDisplay) => Promise<LiveCaptureResult>;
+  encodeJpeg: LiveFrameEncoder;
+  isAllowed: () => boolean;
+};
 
 export type WebAccessManagerOptions = {
   dataDir: string;
@@ -119,6 +136,8 @@ export class WebAccessManager {
   private readonly tokenStore: WebAccessTokenStore;
   private readonly handler: WebAccessRequestHandler;
   private readonly relayCredentials: WebAccessRelayCredentialsStore;
+  private readonly directLiveEvents = new DirectLiveEventChannel();
+  private live: WebAccessLiveService | null = null;
   private settings: WebAccessSettings = { ...DEFAULT_WEB_ACCESS_SETTINGS };
   private server: WebAccessServer | null = null;
   private startedWith: { host: string; port: number } | null = null;
@@ -147,8 +166,94 @@ export class WebAccessManager {
       staticDir: options.staticDir,
       log: options.log,
       tokenStore: this.tokenStore,
+      live: {
+        subscribe: (connectionId, params) => {
+          if (!this.live) {
+            throw new WebAccessLiveError(
+              "CAPABILITY_UNAVAILABLE",
+              "Live screen view is not available",
+            );
+          }
+          return this.live.subscribe(connectionId, params);
+        },
+        unsubscribe: (connectionId, streamId) => {
+          this.live?.unsubscribe(connectionId, streamId);
+        },
+        poll: (connectionId, waitMs) =>
+          this.pollLiveEvents(connectionId, waitMs),
+      },
     });
     this.relayCredentials = new WebAccessRelayCredentialsStore(options.dataDir);
+  }
+
+  /** Wire the CUA live-view provider; called once computer-use is created. */
+  configureLive(dependencies: WebAccessLiveDependencies): void {
+    this.live?.stopAll();
+    this.directLiveEvents.cancelAll();
+    this.live = new WebAccessLiveService({
+      capture: dependencies.capture,
+      encodeJpeg: dependencies.encodeJpeg,
+      isAllowed: dependencies.isAllowed,
+      sendEvent: (connectionId, event) =>
+        this.sendLiveEvent(connectionId, event),
+      cancelSend: (connectionId, streamId) => {
+        if (isDirectLiveConnectionId(connectionId)) {
+          this.directLiveEvents.cancel(connectionId, streamId);
+        }
+      },
+      log: this.log
+        ? (level, message, data) => this.log?.(level, message, data)
+        : undefined,
+    });
+  }
+
+  /** Stop subscriptions immediately when live view becomes unavailable. */
+  syncLiveAvailability(): void {
+    if (!this.live) return;
+    if (this.live.isAllowed()) return;
+    this.live.stopAll();
+    this.directLiveEvents.cancelAll();
+  }
+
+  /** Push one CUA overlay annotation to live-view subscribers only. */
+  broadcastLiveAnnotation(
+    annotation: Omit<WebAccessLiveAnnotationEvent, "type">,
+  ): void {
+    this.live?.broadcastAnnotation(annotation);
+  }
+
+  private sendLiveEvent(
+    connectionId: string,
+    event: WebAccessLiveEvent,
+  ): Promise<void> | void {
+    if (isDirectLiveConnectionId(connectionId)) {
+      return this.directLiveEvents.send(connectionId, event);
+    }
+    if (this.relayTunnel?.sendEventToClient(connectionId, event)) {
+      return;
+    }
+    throw new Error("relay connection is not available");
+  }
+
+  private pollLiveEvents(
+    connectionId: string,
+    waitMs: number,
+  ): Promise<WebAccessLiveEvent | null> {
+    if (!isDirectLiveConnectionId(connectionId)) {
+      return Promise.resolve(null);
+    }
+    return this.directLiveEvents.poll(connectionId, waitMs);
+  }
+
+  private stopLiveSubscriptions(): void {
+    this.live?.stopAll();
+    this.directLiveEvents.cancelAll();
+  }
+
+  private dropRemoteLiveSubscriptions(): void {
+    this.live?.dropWhere(
+      (connectionId) => !isDirectLiveConnectionId(connectionId),
+    );
   }
 
   applySettings(settings: unknown): Promise<WebAccessStatus> {
@@ -159,6 +264,7 @@ export class WebAccessManager {
       if (!next.enabled) {
         await this.stopServer();
         await this.stopRelayTunnel();
+        this.stopLiveSubscriptions();
         this.error = null;
         this.relayError = null;
         return this.getStatus();
@@ -292,6 +398,7 @@ export class WebAccessManager {
     return this.enqueue(async () => {
       await this.stopServer();
       await this.stopRelayTunnel();
+      this.stopLiveSubscriptions();
       this.error = null;
       this.relayError = null;
     });
@@ -303,6 +410,7 @@ export class WebAccessManager {
   ): Promise<void> {
     if (!relayUrl) {
       await this.stopRelayTunnel();
+      this.dropRemoteLiveSubscriptions();
       this.relayError = null;
       return;
     }
@@ -339,6 +447,8 @@ export class WebAccessManager {
       stunUrls,
       createPeerConnection: this.createPeerConnection,
       p2pMaxConnections: this.p2pMaxConnections,
+      onClientClosed: (clientId) => this.live?.dropConnection(clientId),
+      onClientsLost: () => this.dropRemoteLiveSubscriptions(),
     });
     this.relayTunnel = tunnel;
     this.relayStartedWith = { relayUrl, stunUrlsKey };
@@ -376,6 +486,7 @@ export class WebAccessManager {
     this.relayTunnel = null;
     this.relayStartedWith = null;
     if (!tunnel) return;
+    this.dropRemoteLiveSubscriptions();
     try {
       await tunnel.stop();
     } catch (error) {

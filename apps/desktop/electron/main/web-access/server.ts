@@ -2,7 +2,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DEFAULT_WEB_ACCESS_PORT } from "@pi-desktop/shared";
+import {
+  DEFAULT_WEB_ACCESS_PORT,
+  WEB_ACCESS_LIVE_DEFAULT_WAIT_MS,
+  WEB_ACCESS_LIVE_MAX_WAIT_MS,
+  type WebAccessLiveEvent,
+} from "@pi-desktop/shared";
 import { normalizeStateTreeSessionId } from "../../shared/state-tree-window-policy";
 import { getModuleDirectory } from "../module-path";
 import {
@@ -11,6 +16,7 @@ import {
 } from "./token-store";
 
 export const WEB_ACCESS_COOKIE_NAME = "pi_web_access";
+export const WEB_ACCESS_LIVE_CLIENT_HEADER = "x-pi-web-client";
 export const WEB_ACCESS_DEFAULT_HOST = "127.0.0.1";
 export const WEB_ACCESS_LAN_HOST = "0.0.0.0";
 export const MAX_WEB_ACCESS_BODY_BYTES = 64 * 1024;
@@ -59,6 +65,8 @@ export type WebAccessRequest = {
   body?: string;
   /** Streaming body exceeded the 64 KiB limit before being buffered. */
   bodyTooLarge?: boolean;
+  /** Authenticated transport connection/client id for scoped live events. */
+  connectionId?: string;
 };
 
 export type WebAccessResponse = {
@@ -67,13 +75,36 @@ export type WebAccessResponse = {
   body: string;
 };
 
+export type WebAccessLiveRoute = {
+  subscribe(
+    connectionId: string,
+    params: unknown,
+  ): Promise<{ streamId: string }> | { streamId: string };
+  unsubscribe(
+    connectionId: string,
+    streamId: unknown,
+  ): Promise<void> | void;
+  poll(connectionId: string, waitMs: number): Promise<WebAccessLiveEvent | null>;
+};
+
 export type WebAccessRequestHandlerOptions = {
   dataDir: string;
   call: WebAccessCall;
   staticDir?: string;
   log?: WebAccessLog;
   tokenStore?: WebAccessTokenStore;
+  live?: WebAccessLiveRoute;
 };
+
+/** Direct LAN transports identify their page connection with this prefix. */
+export function directLiveConnectionId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return /^direct:[A-Za-z0-9_-]{8,128}$/.test(value) ? value : null;
+}
+
+export function isDirectLiveConnectionId(connectionId: string): boolean {
+  return connectionId.startsWith("direct:");
+}
 
 export type WebAccessServerOptions = {
   dataDir: string;
@@ -198,6 +229,7 @@ function statusForCode(code: string): number {
     case "UNAUTHORIZED":
       return 401;
     case "PERMISSION_DENIED":
+    case "CAPABILITY_UNAVAILABLE":
       return 403;
     case "NOT_FOUND":
       return 404;
@@ -258,6 +290,7 @@ export class WebAccessRequestHandler {
   private readonly staticDir: string | null;
   private readonly log?: WebAccessLog;
   private readonly tokenStore: WebAccessTokenStore;
+  private readonly live?: WebAccessLiveRoute;
 
   constructor(options: WebAccessRequestHandlerOptions) {
     this.call = options.call;
@@ -265,6 +298,7 @@ export class WebAccessRequestHandler {
     this.log = options.log;
     this.tokenStore =
       options.tokenStore ?? new WebAccessTokenStore(options.dataDir);
+    this.live = options.live;
   }
 
   getToken(): string | null {
@@ -452,12 +486,99 @@ export class WebAccessRequestHandler {
     return { status: 200, headers, body };
   }
 
+  private connectionIdFor(request: WebAccessRequest): string | null {
+    if (request.connectionId) return request.connectionId;
+    return directLiveConnectionId(
+      headerValue(request.headers, WEB_ACCESS_LIVE_CLIENT_HEADER),
+    );
+  }
+
+  private requireLive(
+    pathConnectionId: string | null,
+  ): { live: WebAccessLiveRoute; connectionId: string } {
+    if (!pathConnectionId) {
+      throw new WebAccessHttpError(
+        400,
+        "INVALID_PARAMS",
+        "live routes require an authenticated connection id",
+      );
+    }
+    if (!this.live) {
+      throw new WebAccessHttpError(
+        403,
+        "CAPABILITY_UNAVAILABLE",
+        "Live screen view is not available",
+      );
+    }
+    return { live: this.live, connectionId: pathConnectionId };
+  }
+
+  private async handleLive(
+    request: WebAccessRequest,
+    url: URL,
+    method: string,
+  ): Promise<WebAccessResponse | null> {
+    const pathname = url.pathname;
+    if (pathname === "/api/live/subscribe") {
+      if (method !== "POST") return this.methodNotAllowed("POST");
+      const body = await this.readJsonBody(request);
+      const { live, connectionId } = this.requireLive(
+        this.connectionIdFor(request),
+      );
+      const result = await live.subscribe(connectionId, body);
+      return this.json(200, { streamId: result.streamId });
+    }
+    if (pathname === "/api/live/unsubscribe") {
+      if (method !== "POST") return this.methodNotAllowed("POST");
+      const body = await this.readJsonBody(request);
+      const { live, connectionId } = this.requireLive(
+        this.connectionIdFor(request),
+      );
+      if (typeof body.streamId !== "string" || !body.streamId) {
+        throw new WebAccessHttpError(
+          400,
+          "INVALID_PARAMS",
+          "streamId is required",
+        );
+      }
+      await live.unsubscribe(connectionId, body.streamId);
+      return this.json(200, { ok: true });
+    }
+    if (pathname === "/api/live/events") {
+      if (method !== "GET") return this.methodNotAllowed("GET");
+      const connectionId = this.connectionIdFor(request);
+      if (!connectionId || !isDirectLiveConnectionId(connectionId)) {
+        throw new WebAccessHttpError(
+          400,
+          "INVALID_PARAMS",
+          "live events require a direct connection id",
+        );
+      }
+      if (!this.live) {
+        throw new WebAccessHttpError(
+          403,
+          "CAPABILITY_UNAVAILABLE",
+          "Live screen view is not available",
+        );
+      }
+      const rawWait = Number(url.searchParams.get("waitMs"));
+      const waitMs = Number.isFinite(rawWait) && rawWait > 0
+        ? Math.min(WEB_ACCESS_LIVE_MAX_WAIT_MS, Math.floor(rawWait))
+        : WEB_ACCESS_LIVE_DEFAULT_WAIT_MS;
+      const event = await this.live.poll(connectionId, waitMs);
+      return this.json(200, { event });
+    }
+    return null;
+  }
+
   private async handleApi(
     request: WebAccessRequest,
     url: URL,
     method: string,
   ): Promise<WebAccessResponse> {
     const pathname = url.pathname;
+    const liveResponse = await this.handleLive(request, url, method);
+    if (liveResponse) return liveResponse;
     if (pathname === "/api/sessions") {
       if (method !== "GET") return this.methodNotAllowed("GET");
       const result = await this.call("session.list", {});

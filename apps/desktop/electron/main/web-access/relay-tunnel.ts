@@ -5,7 +5,9 @@ import {
   WEB_ACCESS_RELAY_FRAME_VERSION,
   WEB_ACCESS_RELAY_PAIR_CODE_TTL_MS,
   generatePairingCode,
+  liveEventToRelayEventFrame,
   webAccessRelaySocketUrl,
+  type WebAccessLiveEvent,
   type WebAccessRelayStatus,
 } from "@pi-desktop/shared";
 import type {
@@ -63,6 +65,8 @@ export type WebAccessRelayTunnelOptions = {
   stunUrls?: readonly string[];
   createPeerConnection?: () => RTCPeerConnection;
   p2pMaxConnections?: number;
+  onClientClosed?: (clientId: string) => void;
+  onClientsLost?: () => void;
 };
 
 type RelayConnectionState = "connecting" | "connected" | "disconnected";
@@ -117,6 +121,8 @@ export class WebAccessRelayTunnel {
   private readonly reconnectBaseMs: number;
   private readonly reconnectMaxMs: number;
   private readonly pairingTtlMs: number;
+  private readonly onClientClosed?: (clientId: string) => void;
+  private readonly onClientsLost?: () => void;
   private readonly listeners = new Set<(status: WebAccessRelayStatus) => void>();
   private state: RelayConnectionState = "disconnected";
   private error: string | null = null;
@@ -147,6 +153,8 @@ export class WebAccessRelayTunnel {
       options.reconnectMaxMs ?? DEFAULT_RELAY_RECONNECT_MAX_MS;
     this.pairingTtlMs =
       options.pairingTtlMs ?? WEB_ACCESS_RELAY_PAIR_CODE_TTL_MS;
+    this.onClientClosed = options.onClientClosed;
+    this.onClientsLost = options.onClientsLost;
     this.p2p = new WebAccessP2PManager({
       handler: this.handler,
       stunUrls: this.stunUrls,
@@ -197,6 +205,26 @@ export class WebAccessRelayTunnel {
     this.connect();
   }
 
+  /** Send a live event to one paired client over the relay room. */
+  sendClientEvent(clientId: string, event: WebAccessLiveEvent): boolean {
+    const socket = this.socket;
+    if (!socket || socket.readyState !== 1) return false;
+    this.sendFrame({
+      ...liveEventToRelayEventFrame(event),
+      clientId,
+    });
+    return true;
+  }
+
+  /** Prefer the open P2P DataChannel, otherwise use the relay room. */
+  sendEventToClient(clientId: string, event: WebAccessLiveEvent): boolean {
+    if (this.p2p.hasOpenChannel(clientId)) {
+      void this.p2p.sendEvent(clientId, event).catch(() => undefined);
+      return true;
+    }
+    return this.sendClientEvent(clientId, event);
+  }
+
   regeneratePairingCode(): void {
     this.ensurePairingCode(true);
     if (this.socket?.readyState === 1) this.sendPairingCode();
@@ -206,6 +234,7 @@ export class WebAccessRelayTunnel {
   revokeAllClients(): void {
     this.ensurePairingCode(true);
     this.p2p.closeAll();
+    this.onClientsLost?.();
     if (this.socket?.readyState === 1 && this.pairing) {
       this.sendFrame({
         v: WEB_ACCESS_RELAY_FRAME_VERSION,
@@ -301,6 +330,7 @@ export class WebAccessRelayTunnel {
         typeof frame.clientId === "string"
       ) {
         this.p2p.closeClient(frame.clientId);
+        this.onClientClosed?.(frame.clientId);
       }
     });
     socket.on("error", () => {
@@ -326,6 +356,7 @@ export class WebAccessRelayTunnel {
 
   private handleDisconnect(message: string): void {
     this.p2p.closeAll();
+    this.onClientsLost?.();
     if (this.stopped) {
       this.setState("disconnected", null);
       return;
