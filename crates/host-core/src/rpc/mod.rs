@@ -714,6 +714,23 @@ fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     rpc_err(rpc_code, message.clone(), code)
 }
 
+fn session_events_rpc_err(error: impl ToString) -> JsonRpcError {
+    let message = error.to_string();
+    if message.contains("session not found") {
+        rpc_err(1007, message, "NOT_FOUND")
+    } else {
+        rpc_err(1000, message, "INTERNAL")
+    }
+}
+
+fn event_log_rpc_err(error: impl ToString) -> JsonRpcError {
+    rpc_err(
+        1000,
+        format!("event log write failed: {}", error.to_string()),
+        "EVENT_LOG_DEGRADED",
+    )
+}
+
 fn plugin_session_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message
@@ -926,6 +943,11 @@ fn normalize_settings_value(mut value: Value) -> Value {
                 object.insert("memory".into(), json!({ "enabled": enabled }));
             }
         }
+        let session_events = object
+            .get("sessionEvents")
+            .map(crate::session_events::normalize_settings_section)
+            .unwrap_or_else(crate::session_events::default_settings_value);
+        object.insert("sessionEvents".into(), session_events);
     }
     value
 }
@@ -1025,6 +1047,43 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 "memory.enabled must be a boolean",
                 "INVALID_PARAMS",
             ));
+        }
+    }
+    if let Some(session_events) = object.get("sessionEvents").filter(|v| !v.is_null()) {
+        let Some(session_events) = session_events.as_object() else {
+            return Err(rpc_err(
+                1002,
+                "sessionEvents must be an object",
+                "INVALID_PARAMS",
+            ));
+        };
+        if session_events
+            .get("enabled")
+            .is_some_and(|enabled| !enabled.is_boolean())
+        {
+            return Err(rpc_err(
+                1002,
+                "sessionEvents.enabled must be a boolean",
+                "INVALID_PARAMS",
+            ));
+        }
+        if let Some(retention_days) = session_events.get("retentionDays") {
+            let valid = retention_days.as_i64().is_some_and(|days| {
+                (crate::session_events::MIN_RETENTION_DAYS
+                    ..=crate::session_events::MAX_RETENTION_DAYS)
+                    .contains(&days)
+            });
+            if !valid {
+                return Err(rpc_err(
+                    1002,
+                    format!(
+                        "sessionEvents.retentionDays must be an integer between {} and {}",
+                        crate::session_events::MIN_RETENTION_DAYS,
+                        crate::session_events::MAX_RETENTION_DAYS
+                    ),
+                    "INVALID_PARAMS",
+                ));
+            }
         }
     }
     if let Some(policy) = object.get("networkPolicy").filter(|v| !v.is_null()) {
@@ -2770,6 +2829,10 @@ async fn handle_request(
                         "keepRecentTokens": 20000
                     },
                     "memory": { "enabled": true },
+                    "sessionEvents": {
+                        "enabled": true,
+                        "retentionDays": 30
+                    },
                     "onboardingDismissed": false
                 })
             }));
@@ -3227,6 +3290,61 @@ async fn handle_request(
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_ARGUMENT"))?;
             let st = state.lock().await;
             todos::get_from(&st, session_id)
+        }
+        "session.events" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let view = crate::session_events::events_view(&st.db, session_id)
+                .map_err(session_events_rpc_err)?;
+            serde_json::to_value(view).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+        }
+        "session.replay" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let st = state.lock().await;
+            let replayed = crate::session_events::replay(&st.db, session_id)
+                .map_err(session_events_rpc_err)?;
+            serde_json::to_value(replayed).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+        }
+        "session.recordModelEvent" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            let kind = params
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| rpc_err(1002, "kind required", "INVALID_PARAMS"))?;
+            if !matches!(
+                kind,
+                crate::session_events::KIND_MODEL_REQUEST
+                    | crate::session_events::KIND_MODEL_RESPONSE
+            ) {
+                return Err(rpc_err(
+                    1002,
+                    "kind must be model.request or model.response",
+                    "INVALID_PARAMS",
+                ));
+            }
+            let turn_id = params.get("turnId").and_then(Value::as_str);
+            let payload = params.get("payload").cloned().unwrap_or_else(|| json!({}));
+            let st = state.lock().await;
+            let event = crate::session_events::append(&st.db, session_id, kind, turn_id, payload)
+                .map_err(session_events_rpc_err)?;
+            Ok(json!({
+                "ok": true,
+                "recorded": event.is_some(),
+                "seq": event.as_ref().map(|event| event.seq),
+                "hash": event.as_ref().map(|event| event.hash.clone()),
+            }))
         }
 
         "session.configure" => {
@@ -4579,6 +4697,27 @@ async fn handle_request(
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                     .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?
             };
+            {
+                let args_summary = match p.tool_name.as_str() {
+                    "Browser" => crate::browser::permission_preview(&p.args),
+                    "Computer" => crate::computer::permission_preview(&p.args),
+                    _ => crate::session_events::summarize_value(&p.args, 2048, 256),
+                };
+                let st = state.lock().await;
+                if let Err(error) = crate::session_events::append(
+                    &st.db,
+                    &p.session_id,
+                    crate::session_events::KIND_TOOL_CALL,
+                    p.turn_id.as_deref(),
+                    json!({
+                        "toolName": p.tool_name,
+                        "toolCallId": p.tool_call_id,
+                        "args": args_summary,
+                    }),
+                ) {
+                    return Err(event_log_rpc_err(error));
+                }
+            }
 
             // Computer is disabled by default and validates its action before
             // any approval prompt. Both early failures still leave an audit
@@ -4968,6 +5107,28 @@ async fn handle_request(
                             &req.session_id,
                             &req.tool_call_id,
                         );
+                        if let Err(error) = crate::session_events::append(
+                            &st.db,
+                            &p.session_id,
+                            crate::session_events::KIND_PERMISSION_REQUESTED,
+                            p.turn_id.as_deref(),
+                            json!({
+                                "requestId": &req.request_id,
+                                "toolCallId": &req.tool_call_id,
+                                "toolName": &req.tool_name,
+                                "risk": &req.risk,
+                                "reason": crate::session_events::summarize_text(&req.reason, 500),
+                                "argsPreview": crate::session_events::summarize_value(
+                                    &req.args_preview,
+                                    2048,
+                                    256,
+                                ),
+                            }),
+                        ) {
+                            st.clear_pending_permission(&req.request_id);
+                            let _ = st.permissions.cancel(&req.request_id);
+                            return Err(event_log_rpc_err(error));
+                        }
                         (
                             None,
                             ws,
@@ -5130,6 +5291,22 @@ async fn handle_request(
                     }
                     if let Some(shell_id) = permission_shell_id.as_deref() {
                         denied_result["commandShellId"] = json!(shell_id);
+                    }
+                    if let Err(error) = crate::session_events::append(
+                        &st.db,
+                        &p.session_id,
+                        crate::session_events::KIND_TOOL_RESULT,
+                        p.turn_id.as_deref(),
+                        json!({
+                            "toolName": &p.tool_name,
+                            "toolCallId": &p.tool_call_id,
+                            "ok": false,
+                            "denied": !cancelled,
+                            "errorCode": error_code,
+                            "durationMs": 0,
+                        }),
+                    ) {
+                        return Err(event_log_rpc_err(error));
                     }
                     return Ok(denied_result);
                 }
@@ -5490,6 +5667,47 @@ async fn handle_request(
                         result.error_code.as_deref(),
                     );
                 }
+                let result_summary =
+                    crate::session_events::summarize_value(&result.content, 1024, 256);
+                if let Err(error) = crate::session_events::append(
+                    &st.db,
+                    &p.session_id,
+                    crate::session_events::KIND_TOOL_RESULT,
+                    p.turn_id.as_deref(),
+                    json!({
+                        "toolName": &p.tool_name,
+                        "toolCallId": &p.tool_call_id,
+                        "ok": result.ok,
+                        "errorCode": result.error_code,
+                        "durationMs": result.duration_ms,
+                        "content": result_summary,
+                    }),
+                ) {
+                    return Err(event_log_rpc_err(error));
+                }
+                if !result.ok {
+                    let message = result
+                        .content
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .or_else(|| result.content.get("text").and_then(Value::as_str))
+                        .unwrap_or("tool execution failed");
+                    let message = crate::session_events::summarize_text(message, 500);
+                    if let Err(error) = crate::session_events::append(
+                        &st.db,
+                        &p.session_id,
+                        crate::session_events::KIND_ERROR,
+                        p.turn_id.as_deref(),
+                        json!({
+                            "code": result.error_code,
+                            "message": message,
+                            "toolName": &p.tool_name,
+                            "toolCallId": &p.tool_call_id,
+                        }),
+                    ) {
+                        return Err(event_log_rpc_err(error));
+                    }
+                }
                 let _ = audit::append(&st.db, "tool_execute", Some(&p.session_id), execute_audit);
 
                 serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
@@ -5636,7 +5854,48 @@ async fn handle_request(
                 "allow-session" => PermissionDecision::AllowSession,
                 _ => PermissionDecision::Deny,
             };
+            let decision_label = match decision {
+                PermissionDecision::AllowOnce => "allow-once",
+                PermissionDecision::AllowSession => "allow-session",
+                PermissionDecision::Deny => "deny",
+            };
             let mut st = state.lock().await;
+            let pending = st
+                .permissions
+                .pending_requests(None)
+                .into_iter()
+                .find(|pending| pending.request.request_id == request_id)
+                .map(|pending| pending.request);
+            if let Some(request) = pending {
+                let running_turn: Option<String> = st
+                    .db
+                    .conn()
+                    .prepare_cached(
+                        "SELECT id FROM turns
+                         WHERE session_id = ?1 AND status = 'running'
+                         LIMIT 1",
+                    )
+                    .ok()
+                    .and_then(|mut stmt| {
+                        stmt.query_row([request.session_id.as_str()], |row| row.get(0))
+                            .ok()
+                    });
+                if let Err(error) = crate::session_events::append(
+                    &st.db,
+                    &request.session_id,
+                    crate::session_events::KIND_PERMISSION_RESOLVED,
+                    running_turn.as_deref(),
+                    json!({
+                        "requestId": request_id,
+                        "toolCallId": &request.tool_call_id,
+                        "toolName": &request.tool_name,
+                        "decision": decision_label,
+                    }),
+                ) {
+                    let _ = st.resolve_permission(request_id, PermissionDecision::Deny);
+                    return Err(event_log_rpc_err(error));
+                }
+            }
             st.resolve_permission(request_id, decision)
                 .map_err(|code| {
                     let c = if code == "NOT_FOUND" { 1007 } else { 1000 };
@@ -11620,6 +11879,9 @@ mod computer_tests;
 
 #[cfg(test)]
 mod browser_tests;
+
+#[cfg(test)]
+mod event_log_tests;
 
 #[cfg(test)]
 mod memory_tests;
