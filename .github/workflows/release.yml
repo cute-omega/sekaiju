@@ -87,7 +87,9 @@ jobs:
     needs: verify
     env:
       # Tag pushes always sign. workflow_dispatch signs unless explicitly disabled.
-      MACOS_SIGN_RELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.sign_macos == true }}
+      # Repo variable MACOS_SIGN_RELEASE=false turns tag builds into the unsigned
+      # lane too (used while the release repo has no Apple signing secrets).
+      MACOS_SIGN_RELEASE: ${{ (github.event_name != 'workflow_dispatch' || inputs.sign_macos == true) && vars.MACOS_SIGN_RELEASE != 'false' }}
     strategy:
       fail-fast: false
       matrix:
