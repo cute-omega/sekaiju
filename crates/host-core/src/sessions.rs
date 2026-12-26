@@ -4102,6 +4102,21 @@ pub fn end_turn_settling(
         }
     }
     tx.commit()?;
+    // A completed/error turn that never produced a usage report still gets an
+    // explicit NULL-token provider marker. A late outbox report replaces it.
+    if let Some(session_id) = session_id.as_deref() {
+        if matches!(status, "completed" | "error") {
+            if let Err(error) = crate::usage::record_unavailable_if_missing(db, session_id, turn_id)
+            {
+                tracing::warn!(
+                    %session_id,
+                    %turn_id,
+                    %error,
+                    "usage unavailable marker failed"
+                );
+            }
+        }
+    }
     // Settle the in-flight checkpoint (D299, D327). A caller that knows the
     // reply can never finish (sidecar gone) asks for recovery. A completed or
     // error turn drops the checkpoint only once its final row is indexed —

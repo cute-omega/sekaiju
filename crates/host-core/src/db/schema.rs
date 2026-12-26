@@ -165,6 +165,39 @@ CREATE INDEX IF NOT EXISTS idx_session_events_ts
 
 pub(crate) const SESSION_EVENTS_DDL: &str = session_events_ddl!();
 
+/// Per-operation token/cost ledger (schema v34). Token counts stay NULL when
+/// the provider did not report usage; no estimate is fabricated in their
+/// place. `id` is deterministic (`op:<session>:<turn>:<operation>` or
+/// `unavailable:<session>:<turn>`) so an outbox replay stays idempotent.
+macro_rules! usage_events_ddl {
+    () => {
+        r#"
+CREATE TABLE IF NOT EXISTS usage_events (
+  id                TEXT PRIMARY KEY,
+  session_id        TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  turn_id           TEXT,
+  provider_id       TEXT,
+  model_id          TEXT,
+  prompt_tokens     INTEGER CHECK (prompt_tokens IS NULL OR prompt_tokens >= 0),
+  completion_tokens INTEGER CHECK (completion_tokens IS NULL OR completion_tokens >= 0),
+  cached_tokens     INTEGER CHECK (cached_tokens IS NULL OR cached_tokens >= 0),
+  reasoning_tokens  INTEGER CHECK (reasoning_tokens IS NULL OR reasoning_tokens >= 0),
+  cost_estimate     REAL CHECK (cost_estimate IS NULL OR cost_estimate >= 0),
+  currency          TEXT,
+  ts                INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_usage_events_session
+  ON usage_events(session_id, ts);
+CREATE INDEX IF NOT EXISTS idx_usage_events_ts
+  ON usage_events(ts);
+CREATE INDEX IF NOT EXISTS idx_usage_events_turn
+  ON usage_events(turn_id) WHERE turn_id IS NOT NULL;
+"#
+    };
+}
+
+pub(crate) const USAGE_EVENTS_DDL: &str = usage_events_ddl!();
+
 /// The schema-v31 turn queue carries host-authored background reports beside
 /// user prompts/steering, with JSON provenance kept only for those reports.
 /// Shared by fresh databases and the v30 -> v31 table rebuild.
@@ -475,6 +508,7 @@ CREATE INDEX idx_audit_session ON audit_log(session_id, ts) WHERE session_id IS 
     background_agents_ddl!(),
     sandboxes_ddl!(),
     session_events_ddl!(),
+    usage_events_ddl!(),
     r#"
 "#,
 );

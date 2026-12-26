@@ -7,7 +7,7 @@ pub(crate) use serde_json::Value;
 pub(crate) use std::path::{Path, PathBuf};
 
 /// Current SQLite schema version.
-pub const SCHEMA_VERSION: i64 = 33;
+pub const SCHEMA_VERSION: i64 = 34;
 
 /// Absolute approval deadline for a newly submitted Plan or Goal proposal.
 pub const PLAN_APPROVAL_TIMEOUT_MS: i64 = 30 * 60 * 1000;
@@ -32,6 +32,7 @@ mod session_events_migration;
 mod session_state_migration;
 mod session_title_source_migration;
 mod state_resource_provider_migration;
+mod usage_events_migration;
 mod worktree_migration;
 pub(crate) use background_agents_migration::migrate_v30_to_v31;
 pub(crate) use env_overlay_migration::migrate_v27_to_v28;
@@ -59,11 +60,13 @@ pub(crate) use repositories::{
 pub(crate) use sandbox_migration::migrate_v31_to_v32;
 pub(crate) use schema::{
     PLAN_APPROVALS_SCHEMA, SANDBOXES_DDL, SCHEMA_LATEST, SESSION_EVENTS_DDL, SESSION_TODO_DDL,
+    USAGE_EVENTS_DDL,
 };
 pub(crate) use session_events_migration::migrate_v32_to_v33;
 pub(crate) use session_state_migration::{migrate_v24_to_v25, SESSION_STATES_DDL};
 pub(crate) use session_title_source_migration::migrate_v22_to_v23;
 pub(crate) use state_resource_provider_migration::migrate_v26_to_v27;
+pub(crate) use usage_events_migration::migrate_v33_to_v34;
 pub(crate) use worktree_migration::{migrate_v23_to_v24, WORKTREE_DDL};
 
 pub fn now_ms() -> i64 {

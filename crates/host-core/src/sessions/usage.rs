@@ -181,15 +181,15 @@ pub(super) fn merge_usage(existing: Option<&Value>, incoming: &Value) -> Value {
 /// the newer turn's. Deleted sessions/turns are not recreated.
 pub fn record_usage(db: &Database, session_id: &str, turn_id: &str, usage: &Value) -> Result<bool> {
     validate(usage)?;
-    let existing: Option<Option<String>> = db
+    let existing: Option<(Option<String>, Option<String>, Option<String>)> = db
         .conn()
         .query_row(
-            "SELECT usage_json FROM turns WHERE id = ?1 AND session_id = ?2",
+            "SELECT usage_json, provider_id, model_id FROM turns WHERE id = ?1 AND session_id = ?2",
             params![turn_id, session_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some(existing) = existing else {
+    let Some((existing, _provider_id, _model_id)) = existing else {
         return Ok(false);
     };
     let parsed = existing
@@ -201,6 +201,9 @@ pub fn record_usage(db: &Database, session_id: &str, turn_id: &str, usage: &Valu
         "UPDATE turns SET usage_json = ?1, input_tokens = ?2, output_tokens = ?3 WHERE id = ?4 AND session_id = ?5",
         params![merged.to_string(), count(&merged, "inputTokens"), count(&merged, "outputTokens"), turn_id, session_id],
     )?;
+    // Mirror every physical operation into the usage ledger. The deterministic
+    // operation id makes outbox replays upsert rather than double-count.
+    crate::usage::record_usage_event(db, session_id, turn_id, Some(usage))?;
     Ok(true)
 }
 
