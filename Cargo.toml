@@ -6,3 +6,6 @@ resolver = "2"
 edition = "2021"
 license = "LGPL-3.0-or-later"
 version = "0.20.1"
+
+[profile.release]
+strip = "symbols"
