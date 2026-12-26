@@ -145,7 +145,7 @@ test("published metadata retains exact Pi transcript transport bindings through 
 });
 
 test("the bundled models.dev OpenAI record supplies the selected model limits", async () => {
-  const catalogPath = fileURLToPath(new URL("../resources/models.dev/api.json", import.meta.url));
+  const catalogPath = fileURLToPath(new URL("../resources/models.dev/api.json.gz", import.meta.url));
   const catalog = new ModelsDevCatalog({ catalogPath });
   assert.equal(await catalog.ensureLoaded(), true);
   const model = catalog.findModel({ vendorKey: "openai", modelId: "gpt-6.1-sol" });
@@ -1412,7 +1412,7 @@ test("the application loads the bundled release snapshot without network access"
 
 test("the bundled snapshot maps the latest 0.87.1 model ids to usable metadata", async () => {
   const catalog = new ModelsDevCatalog({
-    catalogPath: fileURLToPath(new URL("../resources/models.dev/api.json", import.meta.url)),
+    catalogPath: fileURLToPath(new URL("../resources/models.dev/api.json.gz", import.meta.url)),
   });
   assert.equal(await catalog.ensureLoaded(), true);
 

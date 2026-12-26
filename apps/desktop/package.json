@@ -104,7 +104,8 @@
       "!**/node_modules/**/*.{test,spec}.{js,cjs,mjs}",
       "!**/node_modules/node-addon-api/tools/**",
       "!**/node_modules/node-addon-api/*.{c,gyp,gypi,h,js,json}",
-      "!**/node_modules/node-addon-api/README.md"
+      "!**/node_modules/node-addon-api/README.md",
+      "!**/node_modules/mediabunny/**"
     ],
     "electronLanguages": [
       "en-US",
@@ -184,6 +185,9 @@
           "from": "build/tray-icon-mac.png",
           "to": "tray-icon-mac.png"
         }
+      ],
+      "files": [
+        "!**/node_modules/@picovoice/pvrecorder-node/lib/{windows,linux,raspberry-pi}/**"
       ]
     },
     "dmg": {
@@ -246,6 +250,10 @@
           "from": "build/icon.ico",
           "to": "app-icon.ico"
         }
+      ],
+      "files": [
+        "!**/node_modules/@transcribe-cpp/**/ggml-vulkan.dll",
+        "!**/node_modules/@picovoice/pvrecorder-node/lib/{linux,mac,raspberry-pi}/**"
       ]
     },
     "nsis": {
@@ -291,6 +299,9 @@
           "from": "../../target/release/pi-desktop-host-core",
           "to": "bin/pi-desktop-host-core"
         }
+      ],
+      "files": [
+        "!**/node_modules/@picovoice/pvrecorder-node/lib/{windows,mac}/**"
       ]
     },
     "asarUnpack": [

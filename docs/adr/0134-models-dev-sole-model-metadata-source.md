@@ -24,10 +24,10 @@ cost tiers. Those fields need one stable owner and a local offline snapshot.
 
 `https://models.dev/api.json` is the only model metadata/configuration source.
 
-1. Electron main reads the bundled public document from
-   `resources/models.dev/api.json` in development and
-   `<resources>/models.dev/api.json` in packaged builds. The file is part of the
-   repository/release artifact, not the user data directory.
+1. Electron main reads the bundled gzip-compressed public document from
+   `resources/models.dev/api.json.gz` in development and
+   `<resources>/models.dev/api.json.gz` in packaged builds. The file is part
+   of the repository/release artifact, not the user data directory.
 2. `scripts/release.mjs <version> --tag` fetches
    `https://models.dev/api.json`, validates it, atomically replaces the checked-in
    resource, and includes that file in the release commit before tagging.
@@ -104,7 +104,7 @@ Settings refresh remains an explicit remote action.
 ## References
 
 - `scripts/release.mjs` (release-time catalog refresh)
-- `apps/desktop/resources/models.dev/api.json` (bundled snapshot)
+- `apps/desktop/resources/models.dev/api.json.gz` (bundled snapshot)
 - `apps/desktop/electron/main/models-dev-catalog.ts` (catalog parsing and refresh)
 - `apps/desktop/electron/main/index.ts` (main-process loading and IPC)
 - `apps/desktop/src/components/settings/ModelConfigPage.tsx` (settings refresh action)

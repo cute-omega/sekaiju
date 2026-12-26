@@ -91,7 +91,7 @@ Windows 可执行文件和原生窗口图标中使用 `build/icon.ico`。渲染�
 
 | 位置 | 要求 |
 |---|---|
-| `apps/desktop/resources/models.dev/api.json` | 打标签前从 https://models.dev/api.json 刷新；发布工作流按该快照原样打包 |
+| `apps/desktop/resources/models.dev/api.json.gz` | 打标签前从 https://models.dev/api.json 刷新并按 gzip 存储；发布工作流按该快照原样打包 |
 | `packages/shared/src/changelog-en.ts` | 英文条目按最新优先排列（事实来源，ADR 0009） |
 | `packages/shared/src/changelog-zh-CN.ts`、`changelog-zh-TW.ts`、`changelog-tr.ts`、`changelog-de.ts`、`changelog-es.ts`、`changelog-fr.ts`、`changelog-ko.ts`、`changelog-pt-BR.ts` | 版本集合与亮点条数与英文一致；新增的已发货语言还需在 `packages/shared/src/changelog.ts` 注册 |
 | `packages/shared/src/changelog.test.ts` | 该版本加入最新优先清单的首位 |
@@ -102,7 +102,7 @@ Windows 可执行文件和原生窗口图标中使用 `build/icon.ico`。渲染�
 
 阻塞步骤：
 
-1. 打标签**之前**刷新 `apps/desktop/resources/models.dev/api.json`。
+1. 打标签**之前**刷新 `apps/desktop/resources/models.dev/api.json.gz`（按 gzip 压缩存储）。
    `scripts/release.mjs` 默认对每次升版本都会刷新，包括预发布。无变化的刷新
    （已经是最新）仍然算通过：被打标签的树里的快照才是产物会带上的内容。
    不要把单行压缩 JSON 的 diff 当成“文件不存在”。
@@ -143,7 +143,7 @@ Windows 可执行文件和原生窗口图标中使用 `build/icon.ico`。渲染�
 
 打标签前清单：
 
-- [ ] `apps/desktop/resources/models.dev/api.json` 已刷新，或已确认打标签的树中为最新
+- [ ] `apps/desktop/resources/models.dev/api.json.gz` 已刷新，或已确认打标签的树中为最新
 - [ ] `packages/shared/src/changelog-en.ts` 及每个已发货语言目录含有正在发布或
       预览的稳定版本条目
 - [ ] `packages/shared/src/changelog-de.ts` 及其他语言目录与英文版本集合、

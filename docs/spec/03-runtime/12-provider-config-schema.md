@@ -499,9 +499,9 @@ type ModelCatalogCacheRecord = {
 
 ## 5. Bundled models.dev snapshot
 
-The raw public catalog is checked into the release resource at
-`apps/desktop/resources/models.dev/api.json` and packaged at
-`resources/models.dev/api.json`. `scripts/release.mjs` fetches and validates
+The raw public catalog is checked into the release resource gzip-compressed at
+`apps/desktop/resources/models.dev/api.json.gz` and packaged at
+`resources/models.dev/api.json.gz`. `scripts/release.mjs` fetches and validates
 `https://models.dev/api.json`, then atomically replaces the checked-in file
 before creating a release tag. Electron main reads this bundled snapshot at
 startup without network I/O. Settings → Model configuration can refetch the

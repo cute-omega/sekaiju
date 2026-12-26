@@ -32,6 +32,7 @@ test("packaging keeps native voice modules as runtime dependencies", () => {
     "@picovoice/pvrecorder-node",
     "electron-updater",
     "transcribe-cpp",
+    "werift",
   ]);
 
   for (const dependency of [
@@ -176,6 +177,10 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
     ),
   );
   assert.ok(
+    packageJson.build.files.includes("!**/node_modules/mediabunny/**"),
+    "mediabunny is not loaded by the ESM werift entry and must not ship",
+  );
+  assert.ok(
     !packageJson.build.files.includes("!**/node_modules/node-addon-api/**"),
     "node-addon-api license must not be removed with its build-only files",
   );
@@ -212,6 +217,14 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
     {
       from: "resources/models.dev",
       to: "models.dev",
+    },
+    {
+      from: "resources/web-access",
+      to: "web-access",
+    },
+    {
+      from: "resources/cua",
+      to: "cua",
     },
   ]);
   assert.doesNotMatch(JSON.stringify(packageJson.build), /node-pty/);
@@ -261,6 +274,19 @@ test("macOS DMG remains a two-icon install and artifacts omit first-launch guida
   ]);
   assert.equal(dmgBackgroundRetina.readUInt32BE(16), 1440);
   assert.equal(dmgBackgroundRetina.readUInt32BE(20), 880);
+});
+
+test("packaging keeps only voice native payloads needed by each platform", () => {
+  assert.deepEqual(packageJson.build.win.files, [
+    "!**/node_modules/@transcribe-cpp/**/ggml-vulkan.dll",
+    "!**/node_modules/@picovoice/pvrecorder-node/lib/{linux,mac,raspberry-pi}/**",
+  ]);
+  assert.deepEqual(packageJson.build.mac.files, [
+    "!**/node_modules/@picovoice/pvrecorder-node/lib/{windows,linux,raspberry-pi}/**",
+  ]);
+  assert.deepEqual(packageJson.build.linux.files, [
+    "!**/node_modules/@picovoice/pvrecorder-node/lib/{windows,mac}/**",
+  ]);
 });
 
 test("packaging keeps voice native payloads unpacked and excludes removed PTY payloads", () => {

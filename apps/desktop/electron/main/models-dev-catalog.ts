@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import {
   createModels,
   InMemoryModelsStore,
@@ -57,6 +59,7 @@ const MODEL_MODALITIES: readonly ModelModality[] = [
   "video",
   "pdf",
 ];
+const gunzipAsync = promisify(gunzip);
 
 type JsonRecord = Record<string, unknown>;
 
@@ -129,7 +132,7 @@ export type ModelsDevCatalogStatus = {
 };
 
 export type ModelsDevCatalogOptions = {
-  /** Checked-in/release-packaged api.json; never a user-data path. */
+  /** Checked-in/release-packaged api.json.gz; never a user-data path. */
   catalogPath: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -1461,7 +1464,14 @@ export class ModelsDevCatalog {
     this.localLoadAttempted = true;
     this.localLoadPromise = (async () => {
       try {
-        const raw = JSON.parse(await readFile(this.catalogPath, "utf8")) as unknown;
+        const file = await readFile(this.catalogPath);
+        // The bundled release snapshot is gzip-compressed; plain JSON remains
+        // accepted for checked-in fixtures and local development overrides.
+        const text =
+          file.length >= 2 && file[0] === 0x1f && file[1] === 0x8b
+            ? (await gunzipAsync(file)).toString("utf8")
+            : file.toString("utf8");
+        const raw = JSON.parse(text) as unknown;
         const parsed = parseModelsDevCatalog(raw);
         if (parsed.length === 0) throw new Error("models.dev snapshot contained no providers");
         this.providers = new Map(parsed.map((provider) => [provider.providerKey, provider]));

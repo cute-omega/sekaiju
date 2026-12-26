@@ -173,8 +173,13 @@ jobs:
         run: |
           node --input-type=module - <<'NODE'
           import { readFile } from 'node:fs/promises';
-          const path = 'apps/desktop/resources/models.dev/api.json';
-          const catalog = JSON.parse(await readFile(path, 'utf8'));
+          import { gunzipSync } from 'node:zlib';
+          const path = 'apps/desktop/resources/models.dev/api.json.gz';
+          const bytes = await readFile(path);
+          const text = bytes[0] === 0x1f && bytes[1] === 0x8b
+            ? gunzipSync(bytes).toString('utf8')
+            : bytes.toString('utf8');
+          const catalog = JSON.parse(text);
           const valid = catalog && !Array.isArray(catalog) && typeof catalog === 'object' &&
             Object.values(catalog).some((provider) => provider && typeof provider === 'object' && provider.models);
           if (!valid) throw new Error(`${path} contains no provider model records`);

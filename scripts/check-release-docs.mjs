@@ -11,7 +11,7 @@
  *   1. Workspace version surfaces agree: every workspace package.json,
  *      [workspace.package] in Cargo.toml, the host-core Cargo.lock entry, and
  *      APP_VERSION in packages/shared/src/protocol.ts.
- *   2. apps/desktop/resources/models.dev/api.json parses as a provider catalog.
+ *   2. apps/desktop/resources/models.dev/api.json.gz parses as a provider catalog.
  *   3. packages/shared/src/changelog*.ts has an entry for the version under
  *      every shipped locale, newest-first, with matching highlight counts.
  *   4. packages/shared/src/changelog.test.ts pins the version as newest.
@@ -28,6 +28,7 @@ import {
   writeFileSync,
   rmSync,
 } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
@@ -82,10 +83,14 @@ for (const [relPath, pattern, label] of [
   }
 }
 
-// 2. Bundled model catalog used by packaged builds.
-const modelsCatalogPath = "apps/desktop/resources/models.dev/api.json";
+// 2. Bundled model catalog used by packaged builds (gzip-compressed snapshot).
+const modelsCatalogPath = "apps/desktop/resources/models.dev/api.json.gz";
 try {
-  const catalog = JSON.parse(read(modelsCatalogPath));
+  const bytes = readFileSync(path.join(root, modelsCatalogPath));
+  const text = bytes[0] === 0x1f && bytes[1] === 0x8b
+    ? gunzipSync(bytes).toString("utf8")
+    : bytes.toString("utf8");
+  const catalog = JSON.parse(text);
   if (!isModelsDevProviderCatalog(catalog)) {
     fail(modelsCatalogPath, "contains no provider model records");
   }

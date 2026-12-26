@@ -35,7 +35,7 @@ test("refresh removes revoked service rows and preserves configured chat binding
   }), { headers: { "content-type": "application/json" } });
   t.after(() => { globalThis.fetch = originalFetch; });
   const catalog = new ModelsDevCatalog({
-    catalogPath: fileURLToPath(new URL("../resources/models.dev/api.json", import.meta.url)),
+    catalogPath: fileURLToPath(new URL("../resources/models.dev/api.json.gz", import.meta.url)),
   });
   assert.equal(await catalog.ensureLoaded(), true);
   const runtime = createProviderCatalogRuntime({ getHost: () => null, modelsDevCatalog: catalog });

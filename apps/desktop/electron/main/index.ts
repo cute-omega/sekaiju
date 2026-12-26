@@ -299,8 +299,8 @@ const updater = new AppUpdaterController({
  */
 const modelsDevCatalog = new ModelsDevCatalog({
   catalogPath: app.isPackaged
-    ? join(process.resourcesPath, "models.dev", "api.json")
-    : join(app.getAppPath(), "resources", "models.dev", "api.json"),
+    ? join(process.resourcesPath, "models.dev", "api.json.gz")
+    : join(app.getAppPath(), "resources", "models.dev", "api.json.gz"),
 });
 
 const vendorOAuth = new VendorOAuth({

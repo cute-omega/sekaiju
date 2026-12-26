@@ -108,7 +108,7 @@ Surfaces in scope:
 
 | Surface | Requirement |
 |---|---|
-| `apps/desktop/resources/models.dev/api.json` | Refreshed from https://models.dev/api.json before tagging; the release workflow packages this snapshot unchanged |
+| `apps/desktop/resources/models.dev/api.json.gz` | Refreshed from https://models.dev/api.json before tagging and stored gzip-compressed; the release workflow packages this snapshot unchanged |
 | `packages/shared/src/changelog-en.ts` | Newest-first English entries (source of truth, ADR 0009) |
 | `packages/shared/src/changelog-zh-CN.ts`, `changelog-zh-TW.ts`, `changelog-tr.ts`, `changelog-de.ts`, `changelog-es.ts`, `changelog-fr.ts`, `changelog-ko.ts`, `changelog-pt-BR.ts` | Same version set and highlight counts as English; a newly shipped locale is also registered in `packages/shared/src/changelog.ts` |
 | `packages/shared/src/changelog.test.ts` | Version added at the top of the newest-first list |
@@ -119,14 +119,14 @@ Surfaces in scope:
 
 Blocking steps:
 
-1. Refresh `apps/desktop/resources/models.dev/api.json` **before** tagging:
+1. Refresh `apps/desktop/resources/models.dev/api.json.gz` **before** tagging:
 
    ```bash
-   curl -fsSL https://models.dev/api.json -o apps/desktop/resources/models.dev/api.json
+   curl -fsSL https://models.dev/api.json | gzip -9n > apps/desktop/resources/models.dev/api.json.gz
    ```
 
    The version-bump script does not fetch this catalog. The release preflight
-   checks that the snapshot is a valid provider catalog, and the tagged tree
+   checks that the gzip snapshot is a valid provider catalog, and the tagged tree
    determines what artifacts ship. A no-op refresh (already current) still
    counts. Do not treat a minified one-line JSON diff as absent.
 2. Edit `packages/shared/src/changelog-en.ts` **before**
@@ -171,7 +171,7 @@ Blocking steps:
 
 Pre-tag checklist:
 
-- [ ] `apps/desktop/resources/models.dev/api.json` is refreshed or confirmed
+- [ ] `apps/desktop/resources/models.dev/api.json.gz` is refreshed or confirmed
       current in the tagged tree
 - [ ] `packages/shared/src/changelog-en.ts` and every shipped locale catalog
       carry entries for the stable version being shipped or previewed
