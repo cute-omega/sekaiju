@@ -293,4 +293,6 @@ export const ErrorCodes = {
   PLAN_WORKSPACE_REQUIRED: "PLAN_WORKSPACE_REQUIRED",
   PLAN_ALREADY_ACTIVE: "PLAN_ALREADY_ACTIVE",
   PLAN_INTERNAL: "PLAN_INTERNAL",
+  /** A session event-log write failed; the replayable log is degraded and may miss events. Retriable: the next write can succeed. */
+  EVENT_LOG_DEGRADED: "EVENT_LOG_DEGRADED",
 } as const;

@@ -51,6 +51,7 @@ type AppError = {
 | `HOST_OVERLOADED` | 是的 | 绑定主机 RPC/tool 容量已满；背压后重试 |
 | `AGENT_UNAVAILABLE` | 是的 | pi sidecar 不是 running/reachable |
 | `APP_DEGRADED` | 是的 | 应用程序以有限的功能运行 |
+| `EVENT_LOG_DEGRADED` | 是的 | 会话事件日志写入失败；可重放事件日志降级 |
 | `INTERNAL` | 也许 | 意外的内部故障 |
 | `INVALID_ARGUMENT` | 不 | 请求 schema/args 无效，包括错误 file/directory 类型的本机工具路径 |
 | `INVALID_PARAMS` | 不 | host-core RPC 参数校验失败（数字码 `1002`）；sidecar 和渲染器原样透传 |

@@ -49,6 +49,7 @@ registered; reserved codes in §3.7 remain intentionally absent from
 | `HOST_OVERLOADED` | yes | bounded host RPC/tool capacity is full; retry after backpressure |
 | `AGENT_UNAVAILABLE` | yes | pi sidecar not running/reachable |
 | `APP_DEGRADED` | yes | app running with limited capabilities |
+| `EVENT_LOG_DEGRADED` | yes | session event log write failed; the replayable event log is degraded |
 | `INTERNAL` | maybe | unexpected internal failure |
 | `INVALID_ARGUMENT` | no | request schema/args invalid, including a native-tool path of the wrong file/directory kind |
 | `INVALID_PARAMS` | no | host-core RPC parameter validation failed (numeric `1002`); the sidecar and renderer surface it unchanged |
