@@ -220,7 +220,10 @@ async fn sandbox_rpc_binds_workspace_root_and_keeps_project_sessions_separate() 
     )
     .await
     .unwrap();
-    assert_eq!(location["path"], root);
+    assert_eq!(
+        std::fs::canonicalize(location["path"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(&root).unwrap()
+    );
 }
 
 #[tokio::test]
