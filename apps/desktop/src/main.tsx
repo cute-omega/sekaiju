@@ -14,6 +14,7 @@ import "./styles/globals.css";
 import "./features/sandbox/sandbox.css";
 import "./features/session-events/event-log.css";
 import "./features/session-usage/usage.css";
+import "./features/session-share/share.css";
 
 const rendererParams = new URLSearchParams(window.location.search);
 const rendererSurface = rendererParams.get("surface");

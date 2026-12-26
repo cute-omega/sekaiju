@@ -550,6 +550,45 @@ export function registerSessionIpc({
     if (!host) throw new Error("host unavailable");
     return host.call("usage.today", {});
   });
+  handle(
+    IPC.invoke.shareCreate,
+    async (input: { sessionId: string; scope: string; ttlSeconds?: number | null }) => {
+      if (!host) throw new Error("host unavailable");
+      return host.call("share.create", {
+        sessionId: String(input?.sessionId || ""),
+        scope: String(input?.scope || ""),
+        ...(typeof input?.ttlSeconds === "number"
+          ? { ttlSeconds: input.ttlSeconds }
+          : {}),
+      });
+    },
+  );
+  handle(IPC.invoke.shareList, async (input: { sessionId: string }) => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("share.list", {
+      sessionId: String(input?.sessionId || ""),
+    });
+  });
+  handle(IPC.invoke.shareRevoke, async (input: { id: string }) => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("share.revoke", { id: String(input?.id || "") });
+  });
+  handle(
+    IPC.invoke.sessionExport,
+    async (input: { sessionId: string; format: string }) => {
+      if (!host) throw new Error("host unavailable");
+      return host.call("session.export", {
+        sessionId: String(input?.sessionId || ""),
+        format: String(input?.format || ""),
+      });
+    },
+  );
+  handle(IPC.invoke.stateTreeExport, async (input: { sessionId: string }) => {
+    if (!host) throw new Error("host unavailable");
+    return host.call("stateTree.export", {
+      sessionId: String(input?.sessionId || ""),
+    });
+  });
   handle(IPC.invoke.sessionGetScratchPath, async (input: { sessionId: string }) => {
     rejectNativeMutation(input?.sessionId, "scratch access");
     if (!host) throw new Error("host unavailable");

@@ -56,6 +56,7 @@
 - [26-shared-sandbox.md](/zh-CN/spec/03-runtime/26-shared-sandbox)
 - [27-session-event-log.md](/zh-CN/spec/03-runtime/27-session-event-log)
 - [28-usage-ledger.md](/zh-CN/spec/03-runtime/28-usage-ledger)
+- [29-share-links.md](/zh-CN/spec/03-runtime/29-share-links)
 - [svg-attachment-input.md](/zh-CN/spec/03-runtime/svg-attachment-input)
 
 ## 4. 用户体验

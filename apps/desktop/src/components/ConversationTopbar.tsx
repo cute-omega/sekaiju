@@ -19,6 +19,7 @@ import {
   IconBranch,
   IconChevronLeft,
   IconSidebar,
+  IconLink,
   IconNewSession,
   IconSearch,
   IconWorkflow,
@@ -27,6 +28,7 @@ import { TooltipButton } from "./ui";
 import { SessionTreeDialog } from "./SessionTreeDialog";
 import { BackgroundAgentsDialog } from "./BackgroundAgentsDialog";
 import { UsageDialog } from "../features/session-usage/UsageDialog";
+import { ShareDialog } from "../features/session-share/ShareDialog";
 
 function projectName(path?: string | null, name?: string | null) {
   if (name) return name;
@@ -58,6 +60,7 @@ export function ConversationTopbar({
   const [sessionTreeOpen, setSessionTreeOpen] = useState(false);
   const [backgroundAgentsOpen, setBackgroundAgentsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const sessions = useAppStore((s) => s.sessions);
   const messages = useAppStore((s) => s.messages);
@@ -216,6 +219,18 @@ export function ConversationTopbar({
             <TooltipButton
               type="button"
               className="ct-icon-btn"
+              data-action="open-share"
+              tooltip={t("share.open")}
+              ariaLabel={t("share.open")}
+              onClick={() => setShareOpen(true)}
+            >
+              <IconLink size={15} />
+            </TooltipButton>
+          ) : null}
+          {activeSessionId && !isRemoteSession(activeSession) ? (
+            <TooltipButton
+              type="button"
+              className="ct-icon-btn"
               tooltip={t("stateTree.openWindow")}
               ariaLabel={t("stateTree.openWindow")}
               onClick={() => void api.openStateTree(activeSessionId).catch(() => undefined)}
@@ -256,6 +271,13 @@ export function ConversationTopbar({
             <SessionTreeDialog
               sessionId={activeSessionId}
               onClose={() => setSessionTreeOpen(false)}
+            />
+          ) : null}
+          {shareOpen && activeSessionId && !isRemoteSession(activeSession) ? (
+            <ShareDialog
+              sessionId={activeSessionId}
+              sessionTitle={activeSession?.title}
+              onClose={() => setShareOpen(false)}
             />
           ) : null}
           {usageOpen && activeSessionId && !isRemoteSession(activeSession) ? (

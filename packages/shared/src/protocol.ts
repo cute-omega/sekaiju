@@ -180,6 +180,12 @@ export const IPC = {
     usageSessionSummary: "pi-desktop/usage/sessionSummary",
     usageRange: "pi-desktop/usage/range",
     usageToday: "pi-desktop/usage/today",
+    /** Read-only share links (create/list/revoke) and session exports. */
+    shareCreate: "pi-desktop/share/create",
+    shareList: "pi-desktop/share/list",
+    shareRevoke: "pi-desktop/share/revoke",
+    sessionExport: "pi-desktop/session/export",
+    stateTreeExport: "pi-desktop/stateTree/export",
     /** Deterministic first-prompt title for a session that is still untitled. */
     sessionDeriveTitle: "pi-desktop/session/deriveTitle",
     sessionConfigure: "pi-desktop/session/configure",

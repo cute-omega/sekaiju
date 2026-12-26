@@ -53,6 +53,7 @@
 - [26-shared-sandbox.md](03-runtime/26-shared-sandbox.md)
 - [27-session-event-log.md](03-runtime/27-session-event-log.md)
 - [28-usage-ledger.md](03-runtime/28-usage-ledger.md)
+- [29-share-links.md](03-runtime/29-share-links.md)
 - [svg-attachment-input.md](03-runtime/svg-attachment-input.md)
 
 ## 4. UX

@@ -95,6 +95,12 @@ import type {
   SessionReplayResponse,
   UsageRangeResult,
   UsageSessionSummary,
+  ExportFile,
+  ShareCreateResult,
+  ShareListResult,
+  ShareRecord,
+  ShareScope,
+  SessionExportFormat,
   SessionSearchPage,
   SessionSearchContext,
   SessionSearchContextRequest,
@@ -893,6 +899,21 @@ export const api = {
     invoke<UsageRangeResult>(IPC.invoke.usageRange, input),
   getUsageToday: () =>
     invoke<UsageRangeResult>(IPC.invoke.usageToday, {}),
+  createShare: (input: {
+    sessionId: string;
+    scope: ShareScope;
+    ttlSeconds?: number | null;
+  }) => invoke<ShareCreateResult>(IPC.invoke.shareCreate, input),
+  listShares: (sessionId: string) =>
+    invoke<ShareListResult>(IPC.invoke.shareList, { sessionId }),
+  revokeShare: (id: string) =>
+    invoke<{ ok: boolean; share: ShareRecord }>(IPC.invoke.shareRevoke, {
+      id,
+    }),
+  exportSession: (sessionId: string, format: SessionExportFormat) =>
+    invoke<ExportFile>(IPC.invoke.sessionExport, { sessionId, format }),
+  exportStateTree: (sessionId: string) =>
+    invoke<ExportFile>(IPC.invoke.stateTreeExport, { sessionId }),
   openStateTree: (sessionId: string) =>
     invoke<{ sessionId: string }>(IPC.invoke.stateTreeOpen, { sessionId }),
   getSessionCollaboration: (sessionId: string) =>

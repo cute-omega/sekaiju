@@ -1,0 +1,119 @@
+/* Share links and export dialog (stage 16). */
+
+.share-dialog {
+  width: min(760px, calc(100vw - 48px));
+}
+
+.share-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: var(--radius-md);
+  background: var(--ds-tile);
+  padding: 12px 14px;
+}
+
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-label {
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.share-select {
+  border-radius: var(--radius-md);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  padding: 4px 8px;
+}
+
+.share-hint,
+.share-empty,
+.share-views,
+.share-item-meta {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.share-heading {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm-plus);
+  font-weight: var(--font-weight-semibold);
+}
+
+.share-created {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--ds-success) 12%, transparent);
+  padding: 8px 10px;
+}
+
+.share-created-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+}
+
+.share-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  padding: 4px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: var(--radius-md);
+  background: var(--ds-surface);
+  padding: 8px 10px;
+}
+
+.share-item-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.share-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
