@@ -33,6 +33,7 @@ export function WebAccessSettingsSection({
   >(null);
   const [portDraft, setPortDraft] = useState(String(saved.port));
   const [relayDraft, setRelayDraft] = useState(saved.relayUrl ?? "");
+  const [stunDraft, setStunDraft] = useState((saved.stunUrls ?? []).join(", "));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const mounted = useRef(false);
@@ -51,6 +52,10 @@ export function WebAccessSettingsSection({
   useEffect(() => {
     setRelayDraft(saved.relayUrl ?? "");
   }, [saved.relayUrl]);
+
+  useEffect(() => {
+    setStunDraft((saved.stunUrls ?? []).join(", "));
+  }, [saved.stunUrls]);
 
   const refreshStatus = useCallback(
     async (silent = false) => {
@@ -128,6 +133,32 @@ export function WebAccessSettingsSection({
     if ((validation.value.relayUrl ?? "") === (saved.relayUrl ?? "")) {
       setError(null);
       setRelayDraft(saved.relayUrl ?? "");
+      return;
+    }
+    void persist(validation.value);
+  };
+
+  const commitStunUrls = () => {
+    if (busy) return;
+    const urls = stunDraft
+      .split(/[\s,]+/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const validation = validateWebAccessSettings({
+      ...saved,
+      stunUrls: urls,
+    });
+    if (!validation.ok) {
+      setError(t("settings.webAccess.stunUrlsInvalid"));
+      setStunDraft((saved.stunUrls ?? []).join(", "));
+      return;
+    }
+    if (
+      JSON.stringify(validation.value.stunUrls ?? []) ===
+      JSON.stringify(saved.stunUrls ?? [])
+    ) {
+      setError(null);
+      setStunDraft((saved.stunUrls ?? []).join(", "));
       return;
     }
     void persist(validation.value);
@@ -323,6 +354,30 @@ export function WebAccessSettingsSection({
         />
       </SettingsRow>
       <SettingsRow
+        title={t("settings.webAccess.stunUrls")}
+        description={t("settings.webAccess.stunUrlsDesc")}
+      >
+        <Input
+          className="settings-web-access-stun-urls"
+          type="text"
+          aria-label={t("settings.webAccess.stunUrls")}
+          placeholder={t("settings.webAccess.stunUrlsPlaceholder")}
+          value={stunDraft}
+          disabled={busy !== null}
+          onChange={(event) => setStunDraft(event.target.value)}
+          onBlur={commitStunUrls}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitStunUrls();
+            } else if (event.key === "Escape") {
+              setStunDraft((saved.stunUrls ?? []).join(", "));
+              setError(null);
+            }
+          }}
+        />
+      </SettingsRow>
+      <SettingsRow
         title={t("settings.webAccess.relayStatus")}
         description={t("settings.webAccess.relayUrlDesc")}
         detail={
@@ -336,6 +391,12 @@ export function WebAccessSettingsSection({
               }
             >
               {relayText}
+            </span>
+            <span className="settings-web-access-p2p">
+              {t("settings.webAccess.p2pCounts", {
+                connecting: relay?.p2p?.connecting ?? 0,
+                connected: relay?.p2p?.connected ?? 0,
+              })}
             </span>
           </div>
         }

@@ -853,6 +853,11 @@ export const fr = {
       saveError: "Impossible d’enregistrer les paramètres d’accès web.",
       tokenHint:
         "Le jeton d’accès est stocké dans web-access.json dans le dossier de données de PI-Desktop et n’est jamais écrit dans les journaux.",
+      stunUrls: "Serveurs STUN",
+      stunUrlsDesc: "Serveurs ICE WebRTC utilisés pour le P2P, séparés par des virgules ou des retours à la ligne. Laisser vide pour n’utiliser que les candidats hôtes. TURN n’est pas pris en charge.",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "Saisissez des URL STUN (stun: ou stuns:) séparées par des virgules ou des retours à la ligne, ou laissez vide pour n’utiliser que les candidats hôtes.",
+      p2pCounts: "P2P : {{connecting}} en connexion · {{connected}} connectés",
       relayUrl: "URL du relais",
       relayUrlDesc:
         "Adresse du relais Cloudflare Worker (https://…). Laissez vide pour désactiver l’accès par relais.",

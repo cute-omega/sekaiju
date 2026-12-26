@@ -856,6 +856,11 @@ export const zhTW = {
       saveError: "無法儲存網頁存取設定。",
       tokenHint:
         "存取權杖儲存在 PI-Desktop 資料目錄的 web-access.json 中，且絕不會寫入日誌。",
+      stunUrls: "STUN 伺服器",
+      stunUrlsDesc: "用於 P2P 的 WebRTC ICE 伺服器，以逗號或換行分隔。留空則只使用主機候選位址；不支援 TURN。",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "請輸入以逗號或換行分隔的 STUN 位址（stun: 或 stuns:），留空則僅使用主機候選位址。",
+      p2pCounts: "P2P：{{connecting}} 連線中 · {{connected}} 已連線",
       relayUrl: "中繼位址",
       relayUrlDesc:
         "Cloudflare Worker 中繼位址（https://…）。留空即關閉跨網中繼存取。",

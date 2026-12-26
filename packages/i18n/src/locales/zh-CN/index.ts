@@ -856,6 +856,11 @@ export const zhCN = {
       saveError: "无法保存网页访问设置。",
       tokenHint:
         "访问令牌保存在 PI-Desktop 数据目录的 web-access.json 中，且绝不会写入日志。",
+      stunUrls: "STUN 服务器",
+      stunUrlsDesc: "用于 P2P 的 WebRTC ICE 服务器，以逗号或换行分隔。留空则只使用主机候选地址；不支持 TURN。",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "请输入以逗号或换行分隔的 STUN 地址（stun: 或 stuns:），留空则仅使用主机候选地址。",
+      p2pCounts: "P2P：{{connecting}} 连接中 · {{connected}} 已连接",
       relayUrl: "中继地址",
       relayUrlDesc:
         "Cloudflare Worker 中继地址（https://…）。留空即关闭跨网中继访问。",

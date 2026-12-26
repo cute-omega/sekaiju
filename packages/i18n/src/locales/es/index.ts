@@ -853,6 +853,11 @@ export const es = {
       saveError: "No se pudo guardar la configuración de acceso web.",
       tokenHint:
         "El token de acceso se guarda en web-access.json en la carpeta de datos de PI-Desktop y nunca se escribe en los registros.",
+      stunUrls: "Servidores STUN",
+      stunUrlsDesc: "Servidores ICE de WebRTC para P2P, separados por comas o saltos de línea. Déjalo vacío para usar solo candidatos de host. TURN no es compatible.",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "Introduce URL de STUN (stun: o stuns:) separadas por comas o saltos de línea, o déjalo vacío para usar solo candidatos de host.",
+      p2pCounts: "P2P: {{connecting}} conectando · {{connected}} conectados",
       relayUrl: "URL del relé",
       relayUrlDesc:
         "Dirección del relé de Cloudflare Worker (https://…). Déjala vacía para desactivar el acceso por relé.",

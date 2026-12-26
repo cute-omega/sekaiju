@@ -96,6 +96,7 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.webAccess.status",
       "settings.webAccess.rotate",
       "settings.webAccess.relayUrl",
+      "settings.webAccess.stunUrls",
       "settings.webAccess.relayStatus",
       "settings.webAccess.pairingCode",
       "settings.webAccess.regeneratePairingCode",

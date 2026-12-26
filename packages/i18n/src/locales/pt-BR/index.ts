@@ -852,6 +852,11 @@ export const ptBR = {
       saveError: "Não foi possível salvar as configurações de acesso web.",
       tokenHint:
         "O token de acesso é armazenado em web-access.json na pasta de dados do PI-Desktop e nunca é gravado nos logs.",
+      stunUrls: "Servidores STUN",
+      stunUrlsDesc: "Servidores ICE WebRTC usados para P2P, separados por vírgulas ou quebras de linha. Deixe vazio para usar apenas candidatos de host. TURN não é compatível.",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "Informe URL de STUN (stun: ou stuns:) separadas por vírgulas ou quebras de linha, ou deixe vazio para usar apenas candidatos de host.",
+      p2pCounts: "P2P: {{connecting}} conectando · {{connected}} conectados",
       relayUrl: "URL do relay",
       relayUrlDesc:
         "Endereço do relay Cloudflare Worker (https://…). Deixe vazio para desativar o acesso por relay.",

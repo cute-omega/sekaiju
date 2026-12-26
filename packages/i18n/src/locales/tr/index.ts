@@ -862,6 +862,11 @@ export const tr = {
       saveError: "Web erişimi ayarları kaydedilemedi.",
       tokenHint:
         "Erişim belirteci PI-Desktop veri klasöründeki web-access.json dosyasında saklanır ve günlüklere asla yazılmaz.",
+      stunUrls: "STUN sunucuları",
+      stunUrlsDesc: "P2P için kullanılan WebRTC ICE sunucuları; virgül veya satır sonlarıyla ayırın. Yalnızca ana makine adaylarını kullanmak için boş bırakın. TURN desteklenmez.",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "Virgül veya satır sonlarıyla ayrılmış STUN URL'leri (stun: veya stuns:) girin ya da yalnızca ana makine adayları için boş bırakın.",
+      p2pCounts: "P2P: {{connecting}} bağlanıyor · {{connected}} bağlı",
       relayUrl: "Relay URL'si",
       relayUrlDesc:
         "Cloudflare Worker relay adresi (https://…). Ağlar arası relay erişimini kapatmak için boş bırakın.",

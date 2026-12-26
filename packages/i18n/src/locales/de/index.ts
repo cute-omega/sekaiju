@@ -853,6 +853,11 @@ export const de = {
       saveError: "Webzugriffs-Einstellungen konnten nicht gespeichert werden.",
       tokenHint:
         "Das Zugriffstoken liegt in web-access.json im PI-Desktop-Datenordner und wird nie in Protokolle geschrieben.",
+      stunUrls: "STUN-Server",
+      stunUrlsDesc: "WebRTC-ICE-Server für P2P, durch Kommas oder Zeilenumbrüche getrennt. Leer lassen, um nur Host-Kandidaten zu verwenden. TURN wird nicht unterstützt.",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "Geben Sie STUN-URLs (stun: oder stuns:) durch Kommas oder Zeilenumbrüche getrennt ein, oder lassen Sie das Feld für reine Host-Kandidaten leer.",
+      p2pCounts: "P2P: {{connecting}} verbindend · {{connected}} verbunden",
       relayUrl: "Relay-URL",
       relayUrlDesc:
         "Cloudflare-Worker-Relay-Adresse (https://…). Leer lassen, um den Relay-Zugriff zu deaktivieren.",

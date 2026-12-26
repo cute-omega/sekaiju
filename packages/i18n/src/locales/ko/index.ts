@@ -862,6 +862,11 @@ export const ko = {
       saveError: "웹 액세스 설정을 저장할 수 없습니다.",
       tokenHint:
         "액세스 토큰은 PI-Desktop 데이터 폴더의 web-access.json에 저장되며 로그에 기록되지 않습니다.",
+      stunUrls: "STUN 서버",
+      stunUrlsDesc: "P2P에 사용할 WebRTC ICE 서버이며 쉼표나 줄바꿈으로 구분합니다. 비워 두면 호스트 후보만 사용합니다. TURN은 지원하지 않습니다.",
+      stunUrlsPlaceholder: "stun:stun.cloudflare.com:3478, stun:stun.l.google.com:19302",
+      stunUrlsInvalid: "쉼표나 줄바꿈으로 구분된 STUN URL(stun: 또는 stuns:)을 입력하거나, 호스트 후보만 사용하려면 비워 두세요.",
+      p2pCounts: "P2P: 연결 중 {{connecting}} · 연결됨 {{connected}}",
       relayUrl: "릴레이 URL",
       relayUrlDesc:
         "Cloudflare Worker 릴레이 주소(https://…). 비워 두면 크로스 네트워크 릴레이 접근을 끕니다.",
