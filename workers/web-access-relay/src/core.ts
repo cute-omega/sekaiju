@@ -12,6 +12,7 @@ import {
   WEB_ACCESS_RELAY_MAX_CLIENTS,
   WEB_ACCESS_RELAY_MAX_FRAME_BYTES,
   WEB_ACCESS_RELAY_MAX_FRAMES_PER_SECOND,
+  WEB_ACCESS_RELAY_MAX_SIGNAL_BYTES,
   WEB_ACCESS_RELAY_PAIR_CODE_TTL_MS,
   WEB_ACCESS_RELAY_PAIR_RATE_LIMIT,
   WEB_ACCESS_RELAY_PAIR_RATE_WINDOW_MS,
@@ -347,9 +348,21 @@ export class RelayHub {
         if (client.peer.id !== peerId) continue;
         room.clients.delete(clientId);
         this.clearPendingForClient(room, clientId);
+        this.notifyClientLeft(room, clientId);
         return;
       }
     }
+  }
+
+  private notifyClientLeft(room: RoomState, clientId: string): void {
+    if (!room.host) return;
+    this.sendFrame(room.host.peer, {
+      v: WEB_ACCESS_RELAY_FRAME_VERSION,
+      id: 0,
+      type: "event",
+      event: "client_left",
+      clientId,
+    });
   }
 
   pair(rawCode: unknown, clientKey: unknown): RelayPairResult {
@@ -506,6 +519,7 @@ export class RelayHub {
     peerId: string,
     clientId: unknown,
     token: unknown,
+    stunUrls?: unknown,
   ): RelayAttachResult {
     const room = this.roomForHostPeer(peerId);
     if (!room) return failure(403, "UNAUTHORIZED", "not host");
@@ -520,6 +534,13 @@ export class RelayHub {
       type: "event",
       event: "grant",
       token,
+      ...(Array.isArray(stunUrls)
+        ? {
+            stunUrls: stunUrls
+              .filter((url): url is string => typeof url === "string")
+              .slice(0, 8),
+          }
+        : {}),
     });
     return { ok: true, clientId };
   }
@@ -574,11 +595,34 @@ export class RelayHub {
               type: "event",
               event: "grant",
               token: parsed.token,
+              ...(Array.isArray(parsed.stunUrls)
+                ? {
+                    stunUrls: parsed.stunUrls
+                      .filter((url): url is string => typeof url === "string")
+                      .slice(0, 8),
+                  }
+                : {}),
             });
           }
         }
         return;
       }
+      return;
+    }
+    if (type === "signal") {
+      // Host→client signaling is rejected if oversized, malformed, or aimed
+      // at a client that is no longer paired/active in this room.
+      if (byteLength(raw) > WEB_ACCESS_RELAY_MAX_SIGNAL_BYTES) return;
+      if (!isRecord(parsed.signal)) return;
+      if (typeof parsed.clientId !== "string" || !parsed.clientId) return;
+      const client = room.clients.get(parsed.clientId);
+      if (!client) return;
+      this.sendFrame(client.peer, {
+        v: WEB_ACCESS_RELAY_FRAME_VERSION,
+        id: isFrameId(parsed.id) ? parsed.id : 0,
+        type: "signal",
+        signal: parsed.signal,
+      });
       return;
     }
     if (type === "res" || type === "err") {
@@ -610,6 +654,29 @@ export class RelayHub {
       parsed = JSON.parse(raw);
     } catch {
       this.detachClient(room, client, 1008, "invalid frame");
+      return;
+    }
+    if (
+      isRecord(parsed) &&
+      parsed.v === WEB_ACCESS_RELAY_FRAME_VERSION &&
+      parsed.type === "signal"
+    ) {
+      if (byteLength(raw) > WEB_ACCESS_RELAY_MAX_SIGNAL_BYTES) {
+        this.detachClient(room, client, 1009, "signal too large");
+        return;
+      }
+      if (!isRecord(parsed.signal)) {
+        this.detachClient(room, client, 1008, "invalid signal");
+        return;
+      }
+      if (!room.host) return;
+      this.sendFrame(room.host.peer, {
+        v: WEB_ACCESS_RELAY_FRAME_VERSION,
+        id: isFrameId(parsed.id) ? parsed.id : 0,
+        type: "signal",
+        signal: parsed.signal,
+        clientId: client.clientId,
+      });
       return;
     }
     if (
@@ -774,6 +841,7 @@ export class RelayHub {
       event: "revoked",
     });
     this.safeClose(client.peer, 1008, "revoked");
+    this.notifyClientLeft(room, clientId);
     this.persist();
   }
 
@@ -824,6 +892,7 @@ export class RelayHub {
     if (!current || current.peer.id !== client.peer.id) return;
     room.clients.delete(client.clientId);
     this.clearPendingForClient(room, client.clientId);
+    this.notifyClientLeft(room, client.clientId);
     this.safeClose(client.peer, code, reason);
   }
 

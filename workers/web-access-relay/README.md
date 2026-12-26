@@ -132,7 +132,35 @@ All frames are JSON with `v: 1`:
 ```
 
 Event names: `pairing_code` and `revoke_client`/`revoke_clients` (host to
-relay), `client_joined` (relay to host), `grant` (host to a joined client
-carrying the LAN access token), `host_disconnected` and `revoked` (relay to
-clients). Browser request/response ids auto-increment; the relay adds an
-internal `clientId` while forwarding to the host and strips it on responses.
+relay), `client_joined` and `client_left` (relay to host), `grant` (host to a
+joined client carrying the LAN access token and configured STUN list),
+`host_disconnected` and `revoked` (relay to clients). Browser request/response
+ids auto-increment; the relay adds an internal `clientId` while forwarding to
+the host and strips it on responses.
+
+### P2P signaling (Stage 8c)
+
+The same relay room also carries opaque WebRTC signaling frames:
+
+```json
+{ "v": 1, "id": 0, "type": "signal", "signal": { "kind": "offer", "description": { "type": "offer", "sdp": "v=0…" } } }
+{ "v": 1, "id": 0, "type": "signal", "clientId": "…", "signal": { "kind": "answer", "description": { "type": "answer", "sdp": "v=0…" } } }
+```
+
+- Only the host and an actively paired client can exchange `signal` frames.
+  Client→host frames get the authenticated `clientId` attached by the room
+  core; host→client frames must name an active paired `clientId` or are
+  dropped.
+- Each signal frame is limited to 16 KiB (a client over the limit is
+  disconnected with `1009`), counts toward the existing per-client frame rate
+  limit, and is never logged.
+- After a client is revoked or disconnects, its signals are rejected (and its
+  relay token can no longer open a socket).
+- Signals are only for negotiating the direct WebRTC DataChannel. Once open,
+  request/response frames travel directly between browser and Electron main
+  over the DTLS-encrypted channel using the same `{v: 1, id, type: "req" |
+  "res" | "err"}` shapes and the same host bearer token; the relay stays open
+  for signaling and as the fallback data path when P2P fails or drops.
+- The host allows at most 8 concurrent P2P connections and one per paired
+  client id. `stunUrls` is configurable (empty means host candidates only);
+  there is no TURN, so symmetric NAT paths degrade to relay.
