@@ -239,8 +239,18 @@ test("relay transport sends versioned frames with auto-increment ids after recei
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(socket.sent.length, 0);
 
-  socket.message({ v: 1, id: 0, type: "event", event: "grant", token: "access-token" });
+  socket.message({
+    v: 1,
+    id: 0,
+    type: "event",
+    event: "grant",
+    token: "access-token",
+    stunUrls: ["stun:stun.example.test:3478"],
+  });
   await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(plain(transport.getStunUrls()), [
+    "stun:stun.example.test:3478",
+  ]);
   assert.equal(socket.sent.length, 1);
   assert.deepEqual(plain(socket.sent[0]), {
     v: 1,

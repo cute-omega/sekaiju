@@ -207,6 +207,11 @@
     // Reserved for Stage 8c WebRTC P2P; the UI label and status enum exist now.
     P2P: "p2p",
   });
+  const P2P_CHANNEL_LABEL = "pi-web-access-p2p";
+  const DEFAULT_STUN_URLS = [
+    "stun:stun.cloudflare.com:3478",
+    "stun:stun.l.google.com:19302",
+  ];
   const RELAY_STORAGE_KEY = "pi-web-access-relay";
   const RELAY_FRAME_VERSION = 1;
 
@@ -448,6 +453,7 @@
     const authTimeoutMs =
       options.authTimeoutMs === undefined ? 15000 : options.authTimeoutMs;
     const listeners = new Set();
+    const signalListeners = new Set();
     const pending = new Map();
     const readyWaiters = new Set();
     let nextId = 1;
@@ -456,6 +462,7 @@
     let stopped = false;
     let terminal = false;
     let accessToken = null;
+    let grantedStunUrls = null;
     let attempt = 0;
     let retryTimer = null;
     let state = "connecting";
@@ -558,6 +565,16 @@
       if (text === null) return;
       const frame = parseResponseBody(text);
       if (!frame || frame.v !== RELAY_FRAME_VERSION) return;
+      if (frame.type === "signal") {
+        for (const listener of [...signalListeners]) {
+          try {
+            listener(frame.signal);
+          } catch {
+            // Signal listeners must not break the relay socket.
+          }
+        }
+        return;
+      }
       if (frame.type === "event") {
         if (
           frame.event === "grant" &&
@@ -565,6 +582,11 @@
           frame.token
         ) {
           accessToken = frame.token;
+          if (Array.isArray(frame.stunUrls)) {
+            grantedStunUrls = frame.stunUrls.filter(
+              (url) => typeof url === "string",
+            );
+          }
           resolveReady();
         } else if (
           frame.event === "host_disconnected" ||
@@ -743,6 +765,54 @@
           listeners.delete(listener);
         };
       },
+      sendSignal(signal) {
+        if (stopped) {
+          return Promise.reject(
+            transportError(t("requestFailed"), "RELAY_DISCONNECTED", 503),
+          );
+        }
+        if (terminal) {
+          return Promise.reject(
+            transportError(t("requestFailed"), "RELAY_TERMINAL", 503),
+          );
+        }
+        return waitUntilAuthorized().then(() => {
+          if (!socket || socket.readyState !== 1) {
+            throw transportError(t("requestFailed"), "RELAY_DISCONNECTED", 503);
+          }
+          socket.send(
+            JSON.stringify({
+              v: RELAY_FRAME_VERSION,
+              id: 0,
+              type: "signal",
+              signal,
+            }),
+          );
+        });
+      },
+      onSignal(listener) {
+        signalListeners.add(listener);
+        return () => {
+          signalListeners.delete(listener);
+        };
+      },
+      getAccessToken() {
+        return accessToken;
+      },
+      getStunUrls() {
+        return Array.isArray(grantedStunUrls) ? [...grantedStunUrls] : null;
+      },
+      waitForAccessToken() {
+        if (accessToken && open && socket && socket.readyState === 1) {
+          return Promise.resolve(accessToken);
+        }
+        return waitUntilAuthorized().then(() => {
+          if (!accessToken) {
+            throw transportError(t("requestFailed"), "RELAY_DISCONNECTED", 503);
+          }
+          return accessToken;
+        });
+      },
       close() {
         stopped = true;
         terminal = false;
@@ -768,12 +838,601 @@
             // Already closed.
           }
         }
+        signalListeners.clear();
         setState("disconnected", null);
       },
       status: snapshot,
     };
 
     connect();
+    return transport;
+  }
+
+  function serializeP2PDescription(description) {
+    if (!description) return null;
+    const value =
+      typeof description.toJSON === "function"
+        ? description.toJSON()
+        : description;
+    if (
+      !value ||
+      (value.type !== "offer" && value.type !== "answer") ||
+      typeof value.sdp !== "string"
+    ) {
+      return null;
+    }
+    return { type: value.type, sdp: value.sdp };
+  }
+
+  function serializeP2PCandidate(candidate) {
+    if (!candidate) return null;
+    const value =
+      typeof candidate.toJSON === "function" ? candidate.toJSON() : candidate;
+    if (!value || typeof value.candidate !== "string") return null;
+    return {
+      candidate: value.candidate,
+      sdpMid: value.sdpMid === undefined ? null : value.sdpMid,
+      sdpMLineIndex:
+        value.sdpMLineIndex === undefined ? null : value.sdpMLineIndex,
+      ...(value.usernameFragment !== undefined
+        ? { usernameFragment: value.usernameFragment }
+        : {}),
+    };
+  }
+
+  function createP2PTransport(options = {}) {
+    const credentials = options.credentials || {};
+    const room =
+      typeof options.room === "string" ? options.room : credentials.room;
+    const clientToken =
+      typeof options.clientToken === "string"
+        ? options.clientToken
+        : credentials.clientToken;
+    const RTCPeerConnectionImpl =
+      options.RTCPeerConnectionImpl ||
+      (typeof RTCPeerConnection !== "undefined" ? RTCPeerConnection : null);
+    const configuredStunUrls = Array.isArray(options.stunUrls)
+      ? options.stunUrls
+      : null;
+    const p2pTimeoutMs =
+      options.p2pTimeoutMs === undefined ? 6000 : options.p2pTimeoutMs;
+    const relay =
+      options.relayTransport ||
+      createRelayTransport({
+        ...options,
+        room,
+        clientToken,
+      });
+    const listeners = new Set();
+    const routeWaiters = [];
+    const pendingP2P = new Map();
+    const pendingRemoteCandidates = [];
+    const bufferedOutgoingCandidates = [];
+    let outgoingChain = Promise.resolve();
+    let incomingChain = Promise.resolve();
+    let relayStatus = { state: "connecting", reason: null };
+    let status = {
+      kind: TRANSPORT_KINDS.P2P,
+      state: "connecting",
+      reason: null,
+    };
+    let closed = false;
+    let fallback = false;
+    let terminalError = null;
+    let negotiationStarted = false;
+    let p2pState = "connecting";
+    let pc = null;
+    let dc = null;
+    let p2pTimer = null;
+    let signalUnsubscribe = null;
+    let relayUnsubscribe = null;
+    let offerSent = false;
+    let remoteDescriptionSet = false;
+    let nextId = 1;
+
+    function snapshot() {
+      return { ...status };
+    }
+
+    function emit(next) {
+      status = next;
+      for (const listener of [...listeners]) {
+        try {
+          listener({ ...status });
+        } catch {
+          // Listener errors must not break the transport.
+        }
+      }
+    }
+
+    function clearP2PTimer() {
+      if (p2pTimer) {
+        clearTimeout(p2pTimer);
+        p2pTimer = null;
+      }
+    }
+
+    function resolveRouteWaiters() {
+      for (const resolve of routeWaiters.splice(0)) resolve();
+    }
+
+    function waitForRoute() {
+      if (closed || fallback || p2pState === "open") {
+        return Promise.resolve();
+      }
+      return new Promise((resolve) => {
+        routeWaiters.push(resolve);
+      });
+    }
+
+    function rejectPendingP2P(code, message, errorStatus) {
+      for (const entry of [...pendingP2P.values()]) {
+        entry.reject(transportError(message, code, errorStatus));
+      }
+      pendingP2P.clear();
+    }
+
+    function cleanupP2P(rejectCode, rejectMessage, rejectStatus) {
+      clearP2PTimer();
+      if (signalUnsubscribe) {
+        try {
+          signalUnsubscribe();
+        } catch {
+          // Already removed.
+        }
+        signalUnsubscribe = null;
+      }
+      const channel = dc;
+      dc = null;
+      if (channel) {
+        channel.onopen = null;
+        channel.onclose = null;
+        channel.onmessage = null;
+        channel.onerror = null;
+        try {
+          channel.close();
+        } catch {
+          // Already closed.
+        }
+      }
+      const connection = pc;
+      pc = null;
+      if (connection) {
+        connection.onicecandidate = null;
+        connection.onconnectionstatechange = null;
+        try {
+          connection.close();
+        } catch {
+          // Already closed.
+        }
+      }
+      pendingRemoteCandidates.length = 0;
+      bufferedOutgoingCandidates.length = 0;
+      if (rejectCode) {
+        rejectPendingP2P(rejectCode, rejectMessage, rejectStatus);
+      }
+    }
+
+    function fallbackToRelay(reason, code, message) {
+      if (closed || fallback) return;
+      fallback = true;
+      p2pState = "failed";
+      cleanupP2P(
+        code || "P2P_DISCONNECTED",
+        message || t("requestFailed"),
+        503,
+      );
+      resolveRouteWaiters();
+      emit({
+        kind: TRANSPORT_KINDS.RELAY,
+        state: relayStatus.state,
+        reason: relayStatus.reason,
+      });
+    }
+
+    function handleDataChannelMessage(event) {
+      const raw =
+        event && typeof event === "object" && "data" in event
+          ? event.data
+          : event;
+      let text = null;
+      if (typeof raw === "string") text = raw;
+      else if (raw instanceof ArrayBuffer) {
+        text = new TextDecoder().decode(new Uint8Array(raw));
+      }
+      if (text === null) return;
+      const frame = parseResponseBody(text);
+      if (!frame || frame.v !== RELAY_FRAME_VERSION) return;
+      if (frame.type !== "res" && frame.type !== "err") return;
+      const key = String(frame.id);
+      const entry = pendingP2P.get(key);
+      if (!entry) return;
+      pendingP2P.delete(key);
+      if (frame.type === "res") {
+        entry.resolve(frame.body === undefined ? null : frame.body);
+        return;
+      }
+      const error = new Error(
+        typeof frame.error === "string" && frame.error
+          ? frame.error
+          : t("requestFailed"),
+      );
+      error.code = typeof frame.code === "string" ? frame.code : "INTERNAL";
+      error.status = typeof frame.status === "number" ? frame.status : 500;
+      if (frame.conflict !== undefined) error.conflict = frame.conflict;
+      entry.reject(error);
+    }
+
+    function handleIncomingSignal(signal) {
+      incomingChain = incomingChain
+        .then(async () => {
+          if (closed || fallback || !pc || !signal || typeof signal !== "object") {
+            return;
+          }
+          if (signal.kind === "reject") {
+            fallbackToRelay(
+              typeof signal.code === "string" ? signal.code : "p2p_rejected",
+            );
+            return;
+          }
+          if (signal.kind === "candidate") {
+            const candidate = signal.candidate;
+            if (candidate === null || candidate === undefined) return;
+            if (!remoteDescriptionSet) {
+              pendingRemoteCandidates.push(candidate);
+              return;
+            }
+            try {
+              await pc.addIceCandidate(candidate);
+            } catch {
+              // An unusable remote candidate must not break negotiation.
+            }
+            return;
+          }
+          if (signal.kind === "answer") {
+            if (
+              !signal.description ||
+              typeof signal.description.sdp !== "string" ||
+              remoteDescriptionSet
+            ) {
+              return;
+            }
+            try {
+              await pc.setRemoteDescription({
+                type: "answer",
+                sdp: signal.description.sdp,
+              });
+              if (closed || fallback || !pc) return;
+              remoteDescriptionSet = true;
+              const queued = pendingRemoteCandidates.splice(0);
+              for (const candidate of queued) {
+                try {
+                  await pc.addIceCandidate(candidate);
+                } catch {
+                  // Ignore stale candidate failures.
+                }
+              }
+            } catch {
+              fallbackToRelay("p2p_negotiation_failed");
+            }
+          }
+        })
+        .catch(() => {
+          if (!closed && !fallback) fallbackToRelay("p2p_negotiation_failed");
+        });
+    }
+
+    function queueOutgoingSignal(signal) {
+      if (closed || fallback) return;
+      if (!offerSent && signal.kind !== "offer") {
+        bufferedOutgoingCandidates.push(signal);
+        return;
+      }
+      outgoingChain = outgoingChain.then(async () => {
+        if (closed || fallback) return;
+        try {
+          await relay.sendSignal(signal);
+        } catch {
+          if (!closed && !fallback) fallbackToRelay("p2p_signal_failed");
+        }
+      });
+    }
+
+    function startP2PNegotiation() {
+      if (
+        negotiationStarted ||
+        closed ||
+        fallback ||
+        p2pState !== "connecting"
+      ) {
+        return;
+      }
+      negotiationStarted = true;
+      void (async () => {
+        try {
+          if (typeof relay.waitForAccessToken === "function") {
+            await relay.waitForAccessToken();
+          }
+          if (closed || fallback) return;
+          if (!setupP2P()) return;
+          const offer = await pc.createOffer();
+          if (closed || fallback || !pc) return;
+          await pc.setLocalDescription(offer);
+          if (closed || fallback || !pc) return;
+          const description = serializeP2PDescription(
+            pc.localDescription || offer,
+          );
+          if (!description || description.type !== "offer") {
+            fallbackToRelay("p2p_offer_failed");
+            return;
+          }
+          await relay.sendSignal({ kind: "offer", description });
+          if (closed || fallback) return;
+          offerSent = true;
+          for (const signal of bufferedOutgoingCandidates.splice(0)) {
+            queueOutgoingSignal(signal);
+          }
+        } catch {
+          if (!closed && !fallback) fallbackToRelay("p2p_signal_failed");
+        }
+      })();
+    }
+
+    function setupP2P() {
+      if (pc) return true;
+      if (!RTCPeerConnectionImpl || typeof relay.sendSignal !== "function" || typeof relay.onSignal !== "function") {
+        fallbackToRelay("p2p_unsupported");
+        return false;
+      }
+      const grantedStunUrls =
+        typeof relay.getStunUrls === "function" ? relay.getStunUrls() : null;
+      const stunUrls =
+        configuredStunUrls ||
+        (Array.isArray(grantedStunUrls) ? grantedStunUrls : DEFAULT_STUN_URLS);
+      try {
+        pc = new RTCPeerConnectionImpl({
+          iceServers: stunUrls.map((urls) => ({ urls })),
+        });
+        dc = pc.createDataChannel(P2P_CHANNEL_LABEL, { ordered: true });
+      } catch {
+        cleanupP2P();
+        fallbackToRelay("p2p_unsupported");
+        return false;
+      }
+      const channel = dc;
+      const connection = pc;
+      channel.onopen = () => {
+        if (closed || fallback || dc !== channel) return;
+        p2pState = "open";
+        clearP2PTimer();
+        emit({
+          kind: TRANSPORT_KINDS.P2P,
+          state: "connected",
+          reason: null,
+        });
+        resolveRouteWaiters();
+      };
+      channel.onclose = () => {
+        if (closed || fallback || dc !== channel) return;
+        fallbackToRelay(
+          p2pState === "open" ? "p2p_closed" : "p2p_failed",
+        );
+      };
+      channel.onerror = () => {
+        if (closed || fallback || dc !== channel) return;
+        fallbackToRelay("p2p_failed");
+      };
+      channel.onmessage = handleDataChannelMessage;
+      connection.onicecandidate = (event) => {
+        if (closed || fallback || pc !== connection) return;
+        const candidate = serializeP2PCandidate(event && event.candidate);
+        queueOutgoingSignal({ kind: "candidate", candidate });
+      };
+      connection.onconnectionstatechange = () => {
+        if (closed || fallback || pc !== connection) return;
+        const state = connection.connectionState;
+        if (
+          state === "failed" ||
+          state === "closed" ||
+          state === "disconnected"
+        ) {
+          fallbackToRelay(
+            p2pState === "open" ? "p2p_disconnected" : "p2p_failed",
+          );
+        }
+      };
+      signalUnsubscribe = relay.onSignal(handleIncomingSignal);
+      return true;
+    }
+
+    function handleRelayStatus(next) {
+      if (closed) return;
+      relayStatus = {
+        state: next && next.state ? next.state : "connecting",
+        reason: (next && next.reason) || null,
+      };
+      if (
+        relayStatus.reason === "host_disconnected" ||
+        relayStatus.reason === "revoked"
+      ) {
+        const terminalReason = relayStatus.reason;
+        const code =
+          terminalReason === "revoked"
+            ? "RELAY_REVOKED"
+            : "RELAY_HOST_DISCONNECTED";
+        const message = t(
+          terminalReason === "revoked" ? "clientsRevoked" : "hostDisconnected",
+        );
+        terminalError = { code, message };
+        fallback = true;
+        p2pState = "failed";
+        cleanupP2P(code, message, 503);
+        resolveRouteWaiters();
+        emit({
+          kind: TRANSPORT_KINDS.RELAY,
+          state: "disconnected",
+          reason: terminalReason,
+        });
+        return;
+      }
+      if (fallback) {
+        emit({
+          kind: TRANSPORT_KINDS.RELAY,
+          state: relayStatus.state,
+          reason: relayStatus.reason,
+        });
+        return;
+      }
+      if (p2pState === "connecting" && relayStatus.state === "connected") {
+        startP2PNegotiation();
+        return;
+      }
+      if (p2pState === "connecting" && relayStatus.state === "disconnected") {
+        fallbackToRelay("relay_disconnected");
+      }
+    }
+
+    function p2pRequest(method, path, body) {
+      return (async () => {
+        if (
+          closed ||
+          fallback ||
+          p2pState !== "open" ||
+          !dc ||
+          dc.readyState !== "open"
+        ) {
+          if (!closed && !fallback) fallbackToRelay("p2p_not_open");
+          return relay.request(method, path, body);
+        }
+        let token = null;
+        try {
+          token =
+            typeof relay.getAccessToken === "function"
+              ? relay.getAccessToken()
+              : null;
+          if (!token && typeof relay.waitForAccessToken === "function") {
+            token = await relay.waitForAccessToken();
+          }
+        } catch {
+          if (!closed && !fallback) fallbackToRelay("p2p_token_unavailable");
+          return relay.request(method, path, body);
+        }
+        if (
+          closed ||
+          fallback ||
+          p2pState !== "open" ||
+          !dc ||
+          dc.readyState !== "open"
+        ) {
+          if (!closed && !fallback) fallbackToRelay("p2p_not_open");
+          return relay.request(method, path, body);
+        }
+        if (!token) {
+          fallbackToRelay("p2p_token_unavailable");
+          return relay.request(method, path, body);
+        }
+        const channel = dc;
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+          pendingP2P.set(String(id), { resolve, reject });
+          const headers = {};
+          if (body !== undefined) headers["Content-Type"] = "application/json";
+          headers.Authorization = `Bearer ${token}`;
+          const frame = {
+            v: RELAY_FRAME_VERSION,
+            id,
+            type: "req",
+            method: method || "GET",
+            path,
+          };
+          if (Object.keys(headers).length > 0) frame.headers = headers;
+          if (body !== undefined) frame.body = body;
+          try {
+            channel.send(JSON.stringify(frame));
+          } catch {
+            pendingP2P.delete(String(id));
+            fallbackToRelay("p2p_send_failed");
+            resolve(relay.request(method, path, body));
+          }
+        });
+      })();
+    }
+
+    async function request(method, path, body) {
+      if (closed) {
+        throw transportError(t("requestFailed"), "P2P_CLOSED", 503);
+      }
+      if (terminalError) {
+        throw transportError(terminalError.message, terminalError.code, 503);
+      }
+      if (fallback || p2pState === "failed") {
+        return relay.request(method, path, body);
+      }
+      if (p2pState === "open") {
+        return p2pRequest(method, path, body);
+      }
+      await waitForRoute();
+      if (closed) {
+        throw transportError(t("requestFailed"), "P2P_CLOSED", 503);
+      }
+      if (terminalError) {
+        throw transportError(terminalError.message, terminalError.code, 503);
+      }
+      if (fallback || p2pState !== "open") {
+        return relay.request(method, path, body);
+      }
+      return p2pRequest(method, path, body);
+    }
+
+    function close() {
+      if (closed) return;
+      closed = true;
+      p2pState = "failed";
+      cleanupP2P("P2P_CLOSED", t("requestFailed"), 503);
+      resolveRouteWaiters();
+      if (relayUnsubscribe) {
+        try {
+          relayUnsubscribe();
+        } catch {
+          // Already removed.
+        }
+        relayUnsubscribe = null;
+      }
+      try {
+        if (relay && typeof relay.close === "function") relay.close();
+      } catch {
+        // Already closed.
+      }
+      emit({
+        kind: TRANSPORT_KINDS.RELAY,
+        state: "disconnected",
+        reason: null,
+      });
+    }
+
+    const transport = {
+      kind: TRANSPORT_KINDS.P2P,
+      request,
+      subscribe(listener) {
+        listeners.add(listener);
+        listener(snapshot());
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      close,
+      status: snapshot,
+    };
+
+    // One P2P attempt per transport: start the negotiation clock now so a
+    // missing relay connection also degrades within the P2P timeout budget.
+    p2pTimer = setTimeout(() => {
+      if (!closed && !fallback && p2pState === "connecting") {
+        fallbackToRelay("p2p_timeout");
+      }
+    }, p2pTimeoutMs);
+    if (p2pTimer && typeof p2pTimer.unref === "function") p2pTimer.unref();
+    relayUnsubscribe = relay.subscribe(handleRelayStatus);
     return transport;
   }
 
@@ -1796,7 +2455,6 @@
       updateTransportIndicator(status);
       if (
         relayMode &&
-        status.kind === TRANSPORT_KINDS.RELAY &&
         (status.reason === "host_disconnected" || status.reason === "revoked")
       ) {
         relayModeTerminal(next, status.reason);
@@ -1807,7 +2465,7 @@
   async function connectRelayTransport(credentials) {
     hidePairingPanel();
     dom.rePair.hidden = false;
-    const next = createRelayTransport({
+    const next = createP2PTransport({
       room: credentials.room,
       clientToken: credentials.clientToken,
     });
@@ -1975,6 +2633,7 @@
     TRANSPORT_KINDS,
     createDirectTransport,
     createRelayTransport,
+    createP2PTransport,
     transportKindLabel,
     transportStateLabel,
     formatTransportStatus,
