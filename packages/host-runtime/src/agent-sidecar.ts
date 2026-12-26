@@ -62,6 +62,7 @@ const HOST_PROXY_ALLOWED = new Set([
   "plans.pending",
   "plans.abort",
   "project.instructions.resolve",
+  "memory.prompt",
   "provider.resolveAuth",
   "provider.resolveSubagentModel",
   "app.health",

@@ -224,6 +224,14 @@ async function runtimeFor(
       errorCode: "AGENT_BUSY",
     });
   }
+  const longTermMemoryPrompt = await hostProxy
+    .call<{ prompt?: unknown }>("memory.prompt", { sessionId })
+    .then((result) =>
+      typeof result?.prompt === "string" && result.prompt.trim()
+        ? result.prompt.trim()
+        : undefined,
+    )
+    .catch(() => undefined);
   const reusable = existing?.matches({
     mode,
     provider,
@@ -253,6 +261,7 @@ async function runtimeFor(
     reusable.setPluginSkills(pluginSkills);
     reusable.setCompactionSettings(params.compactionSettings);
     reusable.setInfiniteProviderRetry(params.infiniteProviderRetry === true);
+    reusable.setLongTermMemoryPrompt(longTermMemoryPrompt);
     reusable.setMode(mode);
     return reusable;
   }
@@ -317,6 +326,7 @@ async function runtimeFor(
     customSystemPrompt: params.customSystemPrompt,
     projectInstructions: params.projectInstructions,
     projectMemory: params.projectMemory,
+    longTermMemoryPrompt,
     scratchDir:
       typeof params.scratchDir === "string" && params.scratchDir
         ? params.scratchDir

@@ -175,6 +175,7 @@ function createRuntime(
     customSystemPrompt: import("./custom-system-prompt.js").CustomSystemPrompt;
     projectInstructions: import("./project-instructions.js").ProjectInstructions;
     projectMemory: string;
+    longTermMemoryPrompt: string;
     pluginTools: PluginToolDef[];
     subagents: SubagentDefinition[];
     subagentProviders: Record<string, RuntimeProviderConfig>;
@@ -211,6 +212,7 @@ function createRuntime(
     subagentModelKeys: overrides.subagentModelKeys,
     projectInstructions: overrides.projectInstructions,
     projectMemory: overrides.projectMemory,
+    longTermMemoryPrompt: overrides.longTermMemoryPrompt,
     pluginSkills: overrides.pluginSkills,
     onEvent: overrides.onEvent ?? vi.fn(),
   });
@@ -456,6 +458,21 @@ describe("DesktopAgentRuntime configuration matching", () => {
     const runtime = createRuntime({ projectMemory: "Use the staging database." });
     expect(runtimeMatches(runtime, { projectMemory: "Use the staging database." })).toBe(true);
     expect(runtimeMatches(runtime, { projectMemory: "Use the production database." })).toBe(false);
+    await runtime.dispose();
+  });
+
+  it("injects and refreshes the host-rendered long-term memory section", async () => {
+    const first = "# 记忆\n\n- [fact] Use staging (id:mem_1)";
+    const runtime = createRuntime({ longTermMemoryPrompt: first });
+    expect((runtime as any).agent.state.systemPrompt).toContain(first);
+
+    const second = "# 记忆\n\n- [preference] Prefer compact replies (id:mem_2)";
+    runtime.setLongTermMemoryPrompt(second);
+    expect((runtime as any).agent.state.systemPrompt).toContain(second);
+    expect((runtime as any).agent.state.systemPrompt).not.toContain(first);
+
+    runtime.setLongTermMemoryPrompt(undefined);
+    expect((runtime as any).agent.state.systemPrompt).not.toContain("# 记忆");
     await runtime.dispose();
   });
 

@@ -997,6 +997,8 @@ export type AgentRuntimeOptions = {
   projectInstructions?: ProjectInstructions;
   /** Durable project context loaded from host-owned project memory. */
   projectMemory?: string;
+  /** Per-turn host-rendered long-term memory section (# 记忆). */
+  longTermMemoryPrompt?: string;
   /** Persisted transcript to seed the agent with (session isolation: each
    * session's agent carries only its own history). */
   history?: UiMessage[];
@@ -1885,6 +1887,7 @@ export class DesktopAgentRuntime {
   private baseProjectInstructions?: ProjectInstructions;
   private projectInstructions?: ProjectInstructions;
   private projectMemory?: string;
+  private longTermMemoryPrompt?: string;
   /** Per-prompt claims prevent repeated path-resolution RPCs for one directory. */
   private pathInstructionClaims = new Map<
     string,
@@ -2075,6 +2078,7 @@ export class DesktopAgentRuntime {
     this.baseProjectInstructions = opts.projectInstructions;
     this.projectInstructions = opts.projectInstructions;
     this.projectMemory = opts.projectMemory?.trim() || undefined;
+    this.longTermMemoryPrompt = opts.longTermMemoryPrompt?.trim() || undefined;
     this.compactionEnabled = compactionEnabled(opts.compactionSettings);
     this.compactionStrategy = resolveCompactionStrategy(opts.compactionStrategy);
 
@@ -2458,6 +2462,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
   private composeSystemPrompt(): string {
     const projectPrompt = projectInstructionsPrompt(this.projectInstructions);
     const memoryPrompt = projectMemoryPrompt(this.projectMemory);
+    const longTermMemoryPrompt = this.longTermMemoryPrompt;
     const optionalToolsPrompt = this.optionalToolsPrompt();
     const resumablePrompt =
       this.subagents.length > 0
@@ -2476,12 +2481,23 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         ...(optionalToolsPrompt ? [optionalToolsPrompt] : []),
         ...(projectPrompt ? [projectPrompt] : []),
         ...(memoryPrompt ? [memoryPrompt] : []),
+        ...(longTermMemoryPrompt ? [longTermMemoryPrompt] : []),
         ...(resumablePrompt ? [resumablePrompt] : []),
       ].join("\n\n")),
     };
     const composed = Object.values(this.composedSections).filter(Boolean).join("\n\n");
     this.composedSystemPrompt = composed;
     return composed;
+  }
+
+  /** Refresh the host-rendered long-term memory section at the next turn. */
+  setLongTermMemoryPrompt(prompt: string | undefined): void {
+    if (this.disposed) throw new Error("runtime disposed");
+    if (this.getStatus().isRunning) throw new Error("cannot update memory during an active turn");
+    const next = prompt?.trim() || undefined;
+    if ((this.longTermMemoryPrompt ?? "") === (next ?? "")) return;
+    this.longTermMemoryPrompt = next;
+    this.setAgentSystemPrompt(this.composeSystemPrompt());
   }
 
   /**
