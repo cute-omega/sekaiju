@@ -11,6 +11,12 @@ export type VoiceOrigin = {
   operationId: string;
 };
 
+/** Host-authored provenance for a resident background agent report. */
+export type BackgroundReportSource = {
+  agentId: string;
+  title: string;
+};
+
 export type MessageUsageCost = {
   input: number;
   output: number;
@@ -102,6 +108,8 @@ export type UiMessage = {
   };
   /** Authenticated agent-to-agent provenance; never inferred from message text. */
   sessionMessage?: SessionMessageOrigin;
+  /** Host-authored background-agent report provenance (kind background_report). */
+  backgroundSource?: BackgroundReportSource;
   /** Present only on the durable user row created by a Live Voice operation. */
   voiceOrigin?: VoiceOrigin;
   /** Files or images associated with a user turn, kept separate from text. */

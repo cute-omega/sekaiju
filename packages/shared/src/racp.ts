@@ -49,9 +49,9 @@ export const RACP_SESSION_MODES = ["agent", "plan", "goal"] as const;
 export type RacpSessionMode = (typeof RACP_SESSION_MODES)[number];
 export const RacpSessionModeSchema = Type.Union([Type.Literal("agent"), Type.Literal("plan"), Type.Literal("goal")]);
 
-export const RACP_QUEUE_KINDS = ["prompt", "steer"] as const;
+export const RACP_QUEUE_KINDS = ["prompt", "steer", "background_report"] as const;
 export type RacpQueueKind = (typeof RACP_QUEUE_KINDS)[number];
-export const RacpQueueKindSchema = Type.Union([Type.Literal("prompt"), Type.Literal("steer")]);
+export const RacpQueueKindSchema = Type.Union([Type.Literal("prompt"), Type.Literal("steer"), Type.Literal("background_report")]);
 
 export const RACP_SESSION_STATUSES = [
   "idle",

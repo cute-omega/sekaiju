@@ -800,6 +800,27 @@ describe("AgentHost turns", () => {
     expect(runtime.prompts[0]?.sessionMessageId).toBe("restored-message");
   });
 
+  it("adopts a host-pushed background report with source provenance", async () => {
+    const { host, runtime } = build();
+    host.adoptQueuedTurn({
+      id: "turn_report",
+      sessionId: "s1",
+      principalSubject: "background-agent",
+      content: "report body",
+      source: { agentId: "bga_1", title: "Watcher" },
+      effectivePermissionMode: "ask",
+      kind: "background_report",
+      inputHash: "hash-report",
+      createdAt: 1,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(runtime.prompts).toHaveLength(1);
+    expect(runtime.prompts[0]).toMatchObject({
+      content: "report body",
+      source: { agentId: "bga_1", title: "Watcher" },
+    });
+  });
+
   it("reconciles a restored Live queue entry without releasing its held state", async () => {
     const store = new MemoryQueueStore();
     const voiceOrigin = { callId: "call-restored", operationId: "operation-restored" };

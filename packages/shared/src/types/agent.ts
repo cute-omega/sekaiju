@@ -3,7 +3,7 @@ import type { AppError } from "../errors.js";
 import type { PlanExecution, PlanningStateEvent } from "./plans.js";
 import type { ContextCompactionFallback, ContextCompactionMark, ContextCompactionReason } from "./sessions.js";
 import type { AgentStatus } from "./sessions.js";
-import type { MessageUsage, ToolTokenUsage, UiMessage, VoiceOrigin } from "./messages.js";
+import type { BackgroundReportSource, MessageUsage, ToolTokenUsage, UiMessage, VoiceOrigin } from "./messages.js";
 import type { PermissionDecision, Risk } from "./permissions.js";
 import type { ThinkingLevel } from "./models.js";
 import type { RacpPermissionMode } from "../racp.js";
@@ -41,6 +41,8 @@ export type AgentPromptRequest = {
   messageId?: string;
   /** Main-trusted source metadata for a Live Voice work admission. */
   voiceOrigin?: VoiceOrigin;
+  /** Host-authored background report provenance when draining the queue. */
+  backgroundSource?: BackgroundReportSource;
   /**
    * Renderer snapshot of the chat session visible when the prompt was sent.
    * Electron installs it before asynchronous turn setup for notification
@@ -116,7 +118,10 @@ export type AgentStopResponse = {
 };
 
 /** How a queued entry is delivered when it reaches the head of its session. */
-export type QueueEntryKind = "prompt" | "steer";
+export type QueueEntryKind = "prompt" | "steer" | "background_report";
+
+/** Provenance carried by a `background_report` queue entry. */
+export type QueueEntrySource = BackgroundReportSource;
 
 /** One entry of the Host-owned turn queue as the renderer mirrors it (D386). */
 export type QueuedTurnSummary = {
@@ -130,6 +135,8 @@ export type QueuedTurnSummary = {
   position: number;
   /** Delivery mode; absent means `prompt`. */
   kind?: QueueEntryKind;
+  /** Present only for host-authored `background_report` entries. */
+  source?: QueueEntrySource;
   /** Set only for promoted entries; entries arrive in delivery order. */
   priority?: number;
   createdAt: string;

@@ -235,6 +235,10 @@
           {
             "type": "string",
             "const": "steer"
+          },
+          {
+            "type": "string",
+            "const": "background_report"
           }
         ]
       },
@@ -758,6 +762,10 @@
               {
                 "type": "string",
                 "const": "steer"
+              },
+              {
+                "type": "string",
+                "const": "background_report"
               }
             ]
           },
@@ -894,6 +902,10 @@
                 {
                   "type": "string",
                   "const": "steer"
+                },
+                {
+                  "type": "string",
+                  "const": "background_report"
                 }
               ]
             },

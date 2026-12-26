@@ -94,6 +94,23 @@ describe("host ports", () => {
       effectivePermissionMode: "ask",
       createdAt: 0,
     });
+    expect(
+      fromHostQueueEntry({
+        id: "report",
+        sessionId: "s",
+        principal: "background-agent",
+        inputHash: "h",
+        content: "report body",
+        permissionMode: "ask",
+        position: 2,
+        kind: "background_report",
+        source: { agentId: "bga_1", title: "Watcher" },
+        createdAt: "2026-09-18T00:00:00.000Z",
+      }),
+    ).toMatchObject({
+      kind: "background_report",
+      source: { agentId: "bga_1", title: "Watcher" },
+    });
   });
 
   it("fails closed when the host is gone", async () => {

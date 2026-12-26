@@ -334,6 +334,7 @@ export class RuntimeService implements RuntimePort {
       role: "user",
       content,
       ...(sessionMessage ? { sessionMessage: sessionMessage.origin } : {}),
+      ...(request.source ? { backgroundSource: request.source } : {}),
       createdAt: new Date(this.now()).toISOString(),
       status: "complete",
       ...(command ? { command } : {}),

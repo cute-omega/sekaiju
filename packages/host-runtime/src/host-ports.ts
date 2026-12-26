@@ -121,6 +121,7 @@ export type HostQueueEntry = {
   permissionMode: string;
   position: number;
   kind?: string;
+  source?: unknown;
   priority?: number;
   createdAt: string;
 };
@@ -138,7 +139,8 @@ export function fromHostQueueEntry(entry: HostQueueEntry): QueuedTurnRecord {
     ...(entry.voiceOrigin ? { voiceOrigin: entry.voiceOrigin } : {}),
     ...(Array.isArray(entry.attachments) ? { attachments: entry.attachments as QueuedTurnRecord["attachments"] } : {}),
     effectivePermissionMode: permissionMode,
-    kind: entry.kind === "steer" ? "steer" : "prompt",
+    kind: entry.kind === "steer" ? "steer" : entry.kind === "background_report" ? "background_report" : "prompt",
+    ...(entry.source && typeof entry.source === "object" ? { source: entry.source as QueuedTurnRecord["source"] } : {}),
     ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
     inputHash: entry.inputHash,
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
@@ -169,6 +171,7 @@ export function createHostQueueStore(getHost: () => HostRpc | null): QueueStore 
         ...(record.attachments ? { attachments: record.attachments } : {}),
         permissionMode: record.effectivePermissionMode,
         kind: record.kind ?? "prompt",
+        ...(record.source ? { source: record.source } : {}),
       });
     },
     async remove(id) {

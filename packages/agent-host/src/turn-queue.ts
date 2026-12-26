@@ -108,6 +108,15 @@ export class TurnQueue {
     return undefined;
   }
 
+  /** Add a record already persisted by the Host (for example a background report). */
+  adopt(record: QueuedTurnRecord): boolean {
+    const queue = this.bySession.get(record.sessionId) ?? [];
+    if (queue.some((candidate) => candidate.id === record.id)) return false;
+    queue.push({ ...record, kind: record.kind ?? "prompt" });
+    this.bySession.set(record.sessionId, queue);
+    return true;
+  }
+
   async push(record: QueuedTurnRecord): Promise<number> {
     const queue = this.bySession.get(record.sessionId) ?? [];
     if (queue.length >= this.maxPerSession) {

@@ -7,6 +7,7 @@ import type {
   RacpPlanningState,
   RacpRole,
   QueueEntryKind,
+  BackgroundReportSource,
 } from "@pi-desktop/shared";
 
 /** Who is calling. The local desktop uses an `owner` principal with `pairedDevice`. */
@@ -41,6 +42,7 @@ export type TurnStartRequest = {
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
+  source?: BackgroundReportSource;
   effectivePermissionMode: RacpPermissionMode;
   /** Delivery mode; absent restores as `prompt`. */
   kind?: QueueEntryKind;
@@ -91,6 +93,8 @@ export type QueuedTurnRecord = {
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
+  /** Host-authored provenance for a queued background report. */
+  source?: BackgroundReportSource;
   effectivePermissionMode: RacpPermissionMode;
   /** Delivery mode; absent restores as `prompt`. */
   kind?: QueueEntryKind;

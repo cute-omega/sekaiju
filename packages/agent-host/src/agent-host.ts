@@ -4,6 +4,7 @@ import type {
   AgentPromptAttachment,
   AgentStatus,
   AskToolRequest,
+  BackgroundReportSource,
   PlanningStateEvent,
   RacpApprovalRequest,
   RacpApprovalResponse,
@@ -88,6 +89,8 @@ export type QueueEntryView = {
   userMessageId?: string;
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
+  /** Present only for host-authored `background_report` entries. */
+  source?: BackgroundReportSource;
   /** Set only for promoted entries; entries are already in delivery order. */
   priority?: number;
 };
@@ -107,6 +110,8 @@ export type StartTurnParams = {
     /** Client-chosen id for the durable user row (D288). */
     userMessageId?: string;
     voiceOrigin?: VoiceOrigin;
+    /** Host-authored provenance for a queued background report. */
+    source?: BackgroundReportSource;
   };
   context: RacpRequestContext;
 };
@@ -542,6 +547,7 @@ export class AgentHost {
         ...(params.input.attachments ? { attachments: params.input.attachments } : {}),
         effectivePermissionMode,
         kind: params.kind ?? "prompt",
+        ...(params.input.source ? { source: params.input.source } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
         inputHash,
         createdAt: this.clock.now(),
@@ -911,8 +917,16 @@ export class AgentHost {
       ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
       ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
       ...(record.attachments ? { attachments: record.attachments } : {}),
+      ...(record.source ? { source: record.source } : {}),
       ...(record.priority !== undefined ? { priority: record.priority } : {}),
     }));
+  }
+
+  /** Adopt a queue record already written by the Host (host-pushed report). */
+  adoptQueuedTurn(record: QueuedTurnRecord): void {
+    if (!this.queue.adopt(record)) return;
+    this.notifyQueue(record.sessionId);
+    void this.drain(record.sessionId);
   }
 
   /**
@@ -1028,6 +1042,7 @@ export class AgentHost {
             ...(record.userMessageId ? { userMessageId: record.userMessageId } : {}),
             ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
             ...(record.attachments ? { attachments: record.attachments } : {}),
+            ...(record.source ? { source: record.source } : {}),
             effectivePermissionMode: record.effectivePermissionMode,
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
             principal: { subject: record.principalSubject, roles: ["controller"] },
