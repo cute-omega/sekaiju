@@ -49,6 +49,7 @@
 - [22-config-sync.md](03-runtime/22-config-sync.md)
 - [23-session-state-tree.md — 归元千树](03-runtime/23-session-state-tree.md)
 - [24-long-term-memory.md](03-runtime/24-long-term-memory.md)
+- [25-background-agents.md](03-runtime/25-background-agents.md)
 - [svg-attachment-input.md](03-runtime/svg-attachment-input.md)
 
 ## 4. UX

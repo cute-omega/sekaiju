@@ -597,7 +597,8 @@ CREATE TABLE turn_queue (
   position         INTEGER NOT NULL,
   priority         INTEGER,
   kind             TEXT NOT NULL DEFAULT 'prompt'
-                   CHECK (kind IN ('prompt', 'steer')),
+                   CHECK (kind IN ('prompt', 'steer', 'background_report')),
+  source_json      TEXT,
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
@@ -615,9 +616,12 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
 - `priority`（架构 v18，ADR 0265）在被“立即发送”提升之前为 `NULL`；提升写入会话内的
   `MAX(priority) + 1`，因此已优先条目按点击顺序最先投递，其余条目保持 `position` 顺序。
   `queueReorder` 交换两个相邻的未优先条目的 `position`，并拒绝已优先条目。
-- `kind`（架构 v29）选择投递模式：`prompt`（默认）在下一回合启动，`steer` 标记用户插话，
-  在当前工具调用结束后注入活动回合。`session.queueSteer` 写入 `kind='steer'` 并把条目
-  追加到会话优先区块；既有行迁移为 `prompt`，恢复的队列仍挂起到 controller 接入。
+- `kind`（架构 v29，v31 扩展）选择投递模式：`prompt`（默认）在下一回合启动，
+  `steer` 标记用户插话，在当前工具调用结束后注入活动回合。`session.queueSteer`
+  写入 `kind='steer'` 并把条目追加到会话优先区块；既有行迁移为 `prompt`，恢复的队列
+  仍挂起到 controller 接入。架构 v31 增加带 `source_json = {"agentId","title"}` 的
+  `background_report`；其他 kind 拒绝 source，v30 → v31 迁移重建此表一次以允许新
+  kind 并保留全部既有行。
 - `attachments_json` 保存 prompt 的附件引用；字节和其他 prompt 附件一样留在会话 scratch
   或项目根下。
 - 重启后模块列出全部条目，把每个会话的队列挂起到 controller 接入，并在活动回合终止事件
@@ -1104,6 +1108,55 @@ CREATE INDEX idx_memory_session
 - 审计行 `memory_save`、`memory_replace`、`memory_forget` 只存储
   `{ id, scope, kind, length }`；条目正文绝不进入 `audit_log`。
 - 注入、工具和 RPC 语义见[长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)。
+
+### 4.16 background_agents — 常驻后台智能体（架构 v31）
+
+host-core 拥有绑定到单个会话的常驻后台智能体。新数据库使用相同 DDL 创建表；
+v30 → v31 迁移先备份数据库，再创建该表、按新 CHECK 和 `source_json` 重建
+`turn_queue`、复制全部队列行、重建队列索引，并设置 `user_version = 31`。
+
+```sql
+CREATE TABLE background_agents (
+  id           TEXT PRIMARY KEY,
+  session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  title        TEXT NOT NULL CHECK (
+                 length(title) > 0 AND length(title) <= 80
+                 AND instr(title, char(0)) = 0
+               ),
+  instructions TEXT NOT NULL CHECK (
+                 length(instructions) > 0 AND length(instructions) <= 4000
+                 AND instr(instructions, char(0)) = 0
+               ),
+  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('manual', 'interval', 'cron')),
+  trigger_spec TEXT,
+  status       TEXT NOT NULL DEFAULT 'idle'
+               CHECK (status IN ('idle', 'running', 'paused', 'finished')),
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL,
+  last_run_at  INTEGER,
+  next_run_at  INTEGER,
+  last_error   TEXT,
+  last_report  TEXT,
+  run_count    INTEGER NOT NULL DEFAULT 0 CHECK (run_count >= 0),
+  active_run   INTEGER NOT NULL DEFAULT 0 CHECK (active_run IN (0, 1))
+);
+CREATE INDEX idx_background_agents_session
+  ON background_agents(session_id, created_at, id);
+CREATE INDEX idx_background_agents_due
+  ON background_agents(status, next_run_at)
+  WHERE status = 'idle' AND next_run_at IS NOT NULL;
+```
+
+- trigger CHECK 要求 `manual` 的 spec 为 NULL，`interval`/`cron` 的 spec 非空。
+  每个智能体拥有确定性内部会话 `bg-<id>`，使用 `mode='agent'`、
+  `permission_mode='ask'`；它从 `session.list` 隐藏，但可通过 `session.get` 读取。
+- `active_run`（0/1）是独立于 `paused`/`finished` 的运行中守卫；运行次数记入
+  `run_count`，完成运行会更新 `last_report`（最多 2000 字符）和 `last_error`。
+- 报告以 `kind='background_report'` 和
+  `source_json = {agentId, title}` 入队到所属会话的 `turn_queue`；投递后的 user
+  消息持久化 `meta.backgroundSource` 供 transcript 徽标使用。
+- 触发、生命周期、恢复、权限路由与 UI 语义见
+  [常驻后台智能体](/zh-CN/spec/03-runtime/25-background-agents)。
 
 ### 从 v1 中删除
 

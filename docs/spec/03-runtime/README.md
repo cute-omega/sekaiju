@@ -28,3 +28,4 @@
 - [Portable configuration sync](22-config-sync.md)
 - [归元千树 — Session state tree (design capture and gap analysis)](23-session-state-tree.md)
 - [Long-term memory](24-long-term-memory.md)
+- [Resident background agents](25-background-agents.md)

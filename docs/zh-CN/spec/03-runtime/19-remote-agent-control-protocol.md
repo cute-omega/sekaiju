@@ -59,7 +59,7 @@ type Session = { id: string; title: string; mode: "agent" | "plan" | "goal"; pla
 ```
 
 ```ts
-type Turn = { id: string; sessionId: string; status: "queued" | "running" | "completed" | "interrupted" | "canceled"; admission: "reject_if_busy" | "queue"; queuePosition?: number; kind?: "prompt" | "steer"; effectivePermissionMode: string }
+type Turn = { id: string; sessionId: string; status: "queued" | "running" | "completed" | "interrupted" | "canceled"; admission: "reject_if_busy" | "queue"; queuePosition?: number; kind?: "prompt" | "steer" | "background_report"; effectivePermissionMode: string }
 ```
 
 ```ts

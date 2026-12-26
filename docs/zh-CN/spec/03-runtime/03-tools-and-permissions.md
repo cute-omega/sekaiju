@@ -45,6 +45,7 @@
 | `asktool` | 低 | 询问一个或多个用户问题并将提交的答案作为工具输出返回 |
 | `TodoWrite` | 低 | 替换当前 Agent 会话清单；由主机校验并持久化完整有序快照 |
 | `Memory` | 中 | 保存、替换、删除和列出宿主拥有的长期记忆条目 |
+| `BackgroundAgent` | 中 | 管理绑定到当前会话的常驻后台智能体 |
 
 > 名称可以在实现过程中进行微调，但语义保持一致。
 
@@ -689,3 +690,18 @@ transcript 写入系统提示 `计算机使用已被急停`。
 同 scope 内规范化重复文本更新已有条目而不新增。`replace` 和 `forget` 对调用
 项目或会话之外的条目返回 `TOOL_DENIED`。工具描述禁止保存密钥、token、密码或
 凭据。存储、审计与提示词注入规则见[长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)。
+
+## 15. 后台智能体
+
+`BackgroundAgent` 是中等风险内置工具，没有 `planSafeActions`：Agent 模式沿用正常
+权限流程，Plan/Goal 拒绝。工具描述写明后台智能体会周期性醒来并向调用会话回报。
+动作包括 `create { title, instructions, trigger { kind, spec? } }`、
+`update { id, title?, instructions?, trigger? }`、`pause { id }`、`resume { id }`、
+`stop { id }`、`run_now { id }` 和 `list {}`。所属会话来自可信传输参数；未知参数会被
+拒绝，其他会话的智能体也会被拒绝。指令必填且最多 4000 字符；标题 1..80 字符；每个
+会话最多八个智能体。触发方式为 `manual`、`interval`（spec 为 >= 60 的整数秒）或
+`cron`（五字段表达式或复用 `scheduled::timing` 的 JSON 计划）。每次运行在隐藏内部
+会话 `bg-<agentId>` 中以 `ask` 权限模式执行，因此需要审批的工具绝不自动放行，权限
+请求通过现有通知路由到所属会话。最终 assistant 文本（前 2000 字符）以带
+`{ agentId, title }` 来源的 `background_report` 消息入队到主会话。生命周期、调度、
+报告投递与 UI 规则见[常驻后台智能体](/zh-CN/spec/03-runtime/25-background-agents)。

@@ -479,8 +479,8 @@ Host 拥有每会话的 prompt 队列，renderer 只做镜像。运行中发送�
 扇出。
 
 ```ts
-type AgentQueuePushRequest = { sessionId: string; content: string; attachments?: AgentPromptAttachment[]; idempotencyKey?: string; kind?: "prompt" | "steer" };
-type QueuedTurnSummary = { id: string; sessionId: string; content: string; attachments?: AgentPromptAttachment[]; position: number; kind?: "prompt" | "steer"; priority?: number; createdAt: string };
+type AgentQueuePushRequest = { sessionId: string; content: string; attachments?: AgentPromptAttachment[]; idempotencyKey?: string; kind?: "prompt" | "steer" | "background_report" };
+type QueuedTurnSummary = { id: string; sessionId: string; content: string; attachments?: AgentPromptAttachment[]; position: number; kind?: "prompt" | "steer" | "background_report"; source?: { agentId: string; title: string }; priority?: number; createdAt: string };
 // push -> QueuedTurnSummary；list -> { entries }；remove / prioritize / steer -> { ok: true }；reorder -> { moved: boolean }；queueChanged -> { sessionId, entries }
 ```
 

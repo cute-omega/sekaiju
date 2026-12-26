@@ -573,7 +573,7 @@ type AgentQueuePushRequest = {
   content: string;
   attachments?: AgentPromptAttachment[];
   idempotencyKey?: string;
-  kind?: "prompt" | "steer";
+  kind?: "prompt" | "steer" | "background_report";
 };
 
 type QueuedTurnSummary = {
@@ -582,7 +582,8 @@ type QueuedTurnSummary = {
   content: string;
   attachments?: AgentPromptAttachment[];
   position: number;   // 1-based queue position
-  kind?: "prompt" | "steer";
+  kind?: "prompt" | "steer" | "background_report";
+  source?: { agentId: string; title: string }; // background_report only
   priority?: number;  // set only for a promoted entry; the click order
   createdAt: string;
 };

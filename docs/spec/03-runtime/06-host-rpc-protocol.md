@@ -566,11 +566,13 @@ to later refresh and inference; the vendor picker does not collect them.
   caller-supplied replacement text.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueSteer` / `session.queueReorder` — the
-  Host-owned turn queue (D386 / ADR 0213 / ADR 0265, schema v29); push is
+  Host-owned turn queue (D386 / ADR 0213 / ADR 0265, schema v31); push is
   idempotent per principal and key, bounded at eight entries per session
   (`QUEUE_FULL` maps to `AGENT_BUSY`). Push accepts optional `kind`
-  (`prompt` default, `steer`; an unknown value is `INVALID_PARAMS`) and entries
-  carry `kind`. `queuePrioritize` appends an entry to the end of its session's
+  (`prompt` default, `steer`, or host-authored `background_report`; an unknown
+  value is `INVALID_PARAMS`) and entries carry `kind`. `background_report`
+  requires `source = { agentId, title }` and other kinds reject `source`;
+  `session.queueList` projects `source` on those entries. `queuePrioritize` appends an entry to the end of its session's
   priority block (`priority = MAX + 1`) and refuses an already promoted entry
   with `CONFLICT`. `queueSteer` marks an unpromoted entry `kind='steer'` and
   appends it to the same priority block so the Agent Host delivers it as an
@@ -817,6 +819,38 @@ Additive `worktree.*` methods; no protocol version bump. Failures use code
   render of visible entries for one turn or null when disabled/empty.
 All five methods share the storage, validation, dedupe, limit, and audit
 rules of the `Memory` tool ([24-long-term-memory.md](24-long-term-memory.md)).
+
+### Background agents (schema v31)
+- `backgroundAgent.list { sessionId? }` → `{ agents }`; `get { id }` →
+  `{ agent }`. Agents are ordered by `created_at` then id.
+- `backgroundAgent.create { sessionId, title, instructions, trigger }` →
+  `{ agent }`; at most eight per session (`LIMIT_EXCEEDED`). `trigger` is
+  `{ kind: "manual"|"interval"|"cron", spec? }`; interval spec is whole seconds
+  >= 60, cron spec is a five-field expression or `{ cadence, schedule }` JSON
+  reusing `scheduled::timing`.
+- `backgroundAgent.update { id, title?, instructions?, trigger? }`,
+  `pause { id }`, `resume { id }`, `stop { id }`, `runNow { id }`, and
+  `delete { id }` → `{ agent }` / `{ ok }`. These mutators accept an optional
+  `now` timestamp for deterministic tests. A running agent cannot be deleted.
+- `backgroundAgent.due { now?, limit? }` → `{ ids }` returns idle rows whose
+  `next_run_at` is due. `beginRun { id, now? }` atomically sets `running` +
+  `active_run`, increments `run_count`, lazily creates internal session
+  `bg-<agentId>`, and returns `{ agent, sessionId, prompt, runAt }`.
+- `backgroundAgent.finishRun { id? | sessionId?, status, errorCode?,
+  reportText?, now? }` and `failRun { id, errorCode?, error?, now? }` finalize
+  an active run exactly once: truncate the report to 2000 characters, update
+  `last_report`/`last_error`/`next_run_at`, and enqueue a `background_report`
+  into the owning session's `turn_queue`. `session.endTurn` applies the same
+  fallback when a turn on a `bg-` session ends without an explicit finish and
+  emits `backgroundAgents.reportQueued { sessionId, agentId, entryId }` when a
+  report was queued.
+- `backgroundAgent.lookupInternal { sessionId }` → `{ agent, sessionId }` maps
+  a `bg-` internal session to its owning conversation so permission requests
+  and desktop notifications display on that conversation.
+- `session.list` omits `bg-` internal sessions by default; `session.get` keeps
+  them addressable. `backgroundAgents.wake` asks the desktop runner to poll
+  immediately after `run_now` or a tool action. See
+  [25-background-agents.md](25-background-agents.md).
 
 ### Shells
 - `commandShells.list`

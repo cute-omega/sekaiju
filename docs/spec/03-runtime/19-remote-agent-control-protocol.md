@@ -256,7 +256,7 @@ type Turn = {
     | "canceled"
   admission: "reject_if_busy" | "queue"
   queuePosition?: number
-  kind?: "prompt" | "steer"
+  kind?: "prompt" | "steer" | "background_report"
   effectivePermissionMode: "ask" | "accept-edits" | "auto"
   idempotencyKey?: string
   startedAt?: string

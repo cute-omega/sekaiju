@@ -42,6 +42,7 @@ Let the agent get things done, but stay under control by default.
 | `asktool` | low | Ask one or more user questions and return the submitted answers as tool output |
 | `TodoWrite` | low | Replace the current Agent session checklist; host validates and persists the full ordered snapshot |
 | `Memory` | medium | Save, replace, forget, and list host-owned long-term memory entries |
+| `BackgroundAgent` | medium | Manage resident background agents bound to this conversation |
 
 > Names may be fine-tuned during implementation, but semantics stay consistent.
 
@@ -818,3 +819,24 @@ forget reject entries outside the calling project/session with `TOOL_DENIED`.
 The tool description forbids saving secrets, tokens, passwords, or
 credentials. See [long-term memory](24-long-term-memory.md) for storage,
 audit, and prompt injection rules.
+
+## 15. Background agents
+
+`BackgroundAgent` is a medium-risk built-in tool without `planSafeActions`:
+Agent mode uses the normal permission flow and Plan/Goal deny it. Its
+description states that a background agent wakes periodically and reports back
+into the calling conversation. Actions are `create { title, instructions,
+trigger { kind, spec? } }`, `update { id, title?, instructions?, trigger? }`,
+`pause { id }`, `resume { id }`, `stop { id }`, `run_now { id }`, and `list {}`.
+The owner session comes from trusted transport arguments; unknown arguments are
+rejected and foreign agents are refused. Instructions are required and at most
+4000 characters; titles are 1..80 characters; at most eight agents exist per
+conversation. Triggers are `manual`, `interval` (spec whole seconds >= 60), or
+`cron` (five-field expression or JSON schedule using `scheduled::timing`).
+Each run uses the hidden internal session `bg-<agentId>` in `ask` permission
+mode, so tools that require approval are never auto-approved and requests show
+through the normal permission notification routed to the owning conversation.
+The final assistant text (first 2000 characters) is queued into the main
+conversation as a `background_report` message with source `{ agentId, title }`.
+See [resident background agents](25-background-agents.md) for lifecycle,
+scheduling, report delivery, and UI rules.

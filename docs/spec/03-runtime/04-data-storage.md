@@ -793,7 +793,8 @@ CREATE TABLE turn_queue (
   priority         INTEGER,
   voice_origin_json TEXT,
   kind             TEXT NOT NULL DEFAULT 'prompt'
-                   CHECK (kind IN ('prompt', 'steer')),
+                   CHECK (kind IN ('prompt', 'steer', 'background_report')),
+  source_json      TEXT,
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
@@ -815,11 +816,15 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
   promoted entries are delivered first in click order and the remaining entries
   keep their `position` order. `queueReorder` swaps two adjacent non-promoted
   `position` values and refuses a promoted entry.
-- `kind` (schema v29) selects delivery mode: `prompt` (default) starts the next
-  turn, while `steer` marks a user interjection delivered into the active turn
-  after the current tool call finishes. `session.queueSteer` sets `kind='steer'`
-  and appends the entry to the session's priority block; existing rows migrate
-  as `prompt` and restored queues remain held until a controller attaches.
+- `kind` (schema v29, extended in v31) selects delivery mode: `prompt`
+  (default) starts the next turn, while `steer` marks a user interjection
+  delivered into the active turn after the current tool call finishes.
+  `session.queueSteer` sets `kind='steer'` and appends the entry to the
+  session's priority block; existing rows migrate as `prompt` and restored
+  queues remain held until a controller attaches. Schema v31 adds
+  `background_report` with `source_json = {"agentId","title"}`; other kinds
+  reject a source, and the v30 → v31 migration rebuilds this table once so the
+  CHECK admits the new kind while preserving every existing row.
 - `user_message_id` and `voice_origin_json` (schema v20) retain the stable
   user-message identity and optional Live Voice operation provenance across
   restart. They are metadata only: queue recovery still does not replay work.
@@ -1398,6 +1403,59 @@ CREATE INDEX idx_memory_session
   `{ id, scope, kind, length }`; entry text never enters `audit_log`.
 - See [24-long-term-memory.md](24-long-term-memory.md) for injection, tool,
   and RPC semantics.
+
+### 4.16 background_agents — resident background agents (schema v31)
+
+Host-core owns resident background agents bound to one conversation. Fresh
+databases create the table from the same DDL; the v30 → v31 migration backs up
+the database, creates the table, rebuilds `turn_queue` with its new CHECK and
+`source_json`, copies every queue row, recreates queue indexes, and sets
+`user_version = 31`.
+
+```sql
+CREATE TABLE background_agents (
+  id           TEXT PRIMARY KEY,
+  session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  title        TEXT NOT NULL CHECK (
+                 length(title) > 0 AND length(title) <= 80
+                 AND instr(title, char(0)) = 0
+               ),
+  instructions TEXT NOT NULL CHECK (
+                 length(instructions) > 0 AND length(instructions) <= 4000
+                 AND instr(instructions, char(0)) = 0
+               ),
+  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('manual', 'interval', 'cron')),
+  trigger_spec TEXT,
+  status       TEXT NOT NULL DEFAULT 'idle'
+               CHECK (status IN ('idle', 'running', 'paused', 'finished')),
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL,
+  last_run_at  INTEGER,
+  next_run_at  INTEGER,
+  last_error   TEXT,
+  last_report  TEXT,
+  run_count    INTEGER NOT NULL DEFAULT 0 CHECK (run_count >= 0),
+  active_run   INTEGER NOT NULL DEFAULT 0 CHECK (active_run IN (0, 1))
+);
+CREATE INDEX idx_background_agents_session
+  ON background_agents(session_id, created_at, id);
+CREATE INDEX idx_background_agents_due
+  ON background_agents(status, next_run_at)
+  WHERE status = 'idle' AND next_run_at IS NOT NULL;
+```
+
+- The trigger CHECK requires a NULL spec for `manual` and a non-empty spec for
+  `interval`/`cron`. Each agent owns the deterministic internal session
+  `bg-<id>` with `mode='agent'` and `permission_mode='ask'`; it is hidden from
+  `session.list` but addressable through `session.get`.
+- `active_run` (0/1) is the in-flight guard independent of `paused`/`finished`,
+  incremented runs are counted in `run_count`, and completed runs update
+  `last_report` (at most 2000 characters) and `last_error`.
+- Reports are queued into the owning session's `turn_queue` as
+  `kind='background_report'` with `source_json = {agentId, title}`; delivered
+  user messages persist `meta.backgroundSource` for the transcript badge.
+- See [25-background-agents.md](25-background-agents.md) for triggers,
+  lifecycle, recovery, permission routing, and UI semantics.
 
 ### Dropped from v1
 

@@ -324,9 +324,12 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
 - `session.beginTurn`
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueSteer` / `session.queueReorder` —— Host
-  拥有的回合队列（D386 / ADR 0213 / ADR 0265，架构 v29）；push 按主体与 key 幂等，
+  拥有的回合队列（D386 / ADR 0213 / ADR 0265，架构 v31）；push 按主体与 key 幂等，
   每会话最多八条（`QUEUE_FULL` 映射为 `AGENT_BUSY`）。push 接受可选 `kind`
-  （默认 `prompt`，或 `steer`；未知值返回 `INVALID_PARAMS`），列表条目携带 `kind`。
+  （默认 `prompt`，或 `steer`、宿主写入的 `background_report`；未知值返回
+  `INVALID_PARAMS`），列表条目携带 `kind`。`background_report` 必须带
+  `source = { agentId, title }`，其他 kind 拒绝 source；`session.queueList` 会投影
+  该 `source`。
   `queuePrioritize` 把条目的 `priority` 写为其会话优先区块的 `MAX + 1`（追加到区块末尾），
   对已经带优先级的条目返回 `CONFLICT`。`queueSteer` 把未优先条目标为 `kind='steer'`
   并追加到同一优先区块，使 Agent Host 将它作为插话中断投递进活动回合；条目缺失返回
@@ -490,6 +493,35 @@ off | minimal | low | medium | high | xhigh | max
   可见条目，关闭或无条目时为 null。
 五个方法共享 `Memory` 工具的存储、校验、去重、上限与审计规则
 （[长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)）。
+
+### 后台智能体（schema v31）
+- `backgroundAgent.list { sessionId? }` → `{ agents }`；`get { id }` →
+  `{ agent }`。条目按 `created_at` 与 id 排序。
+- `backgroundAgent.create { sessionId, title, instructions, trigger }` →
+  `{ agent }`；每个会话最多八个（`LIMIT_EXCEEDED`）。`trigger` 为
+  `{ kind: "manual"|"interval"|"cron", spec? }`；interval spec 为 >= 60 的
+  整数秒，cron spec 为五字段表达式或复用 `scheduled::timing` 的
+  `{ cadence, schedule }` JSON。
+- `backgroundAgent.update { id, title?, instructions?, trigger? }`、
+  `pause { id }`、`resume { id }`、`stop { id }`、`runNow { id }` 与
+  `delete { id }` → `{ agent }` / `{ ok }`。这些变更方法接受可选的 `now`
+  时间戳用于确定性测试。运行中的智能体不能删除。
+- `backgroundAgent.due { now?, limit? }` → `{ ids }` 返回 `next_run_at` 到期的
+  idle 行。`beginRun { id, now? }` 原子地设置 `running` + `active_run`、递增
+  `run_count`、懒创建内部会话 `bg-<agentId>`，并返回
+  `{ agent, sessionId, prompt, runAt }`。
+- `backgroundAgent.finishRun { id? | sessionId?, status, errorCode?,
+  reportText?, now? }` 与 `failRun { id, errorCode?, error?, now? }` 对活动运行
+  恰好完成一次：截断报告至 2000 字符，更新
+  `last_report`/`last_error`/`next_run_at`，并把 `background_report` 入队到所属
+  会话的 `turn_queue`。当 `bg-` 会话的 turn 结束但未显式 finish 时，
+  `session.endTurn` 执行同样的兜底，并在成功入队时发出
+  `backgroundAgents.reportQueued { sessionId, agentId, entryId }`。
+- `backgroundAgent.lookupInternal { sessionId }` → `{ agent, sessionId }` 把
+  `bg-` 内部会话映射回所属会话，使权限请求和桌面通知显示在该会话上。
+- `session.list` 默认省略 `bg-` 内部会话；`session.get` 仍可读取。
+  `run_now` 或工具动作之后，`backgroundAgents.wake` 请求桌面 runner 立即轮询。
+  见[常驻后台智能体](/zh-CN/spec/03-runtime/25-background-agents)。
 
 ### 贝壳
 - `commandShells.list`
