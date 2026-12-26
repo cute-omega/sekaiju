@@ -215,6 +215,7 @@ impl Database {
             26 => {}
             27 => {}
             28 => {}
+            29 => {}
             legacy @ 1..=6 => {
                 let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
                 drop(conn);
@@ -285,6 +286,10 @@ impl Database {
         }
         if migrated_version == 28 {
             migrate_v28_to_v29(&conn, path)?;
+            migrated_version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        }
+        if migrated_version == 29 {
+            migrate_v29_to_v30(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

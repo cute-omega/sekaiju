@@ -3003,7 +3003,7 @@ pub fn builtin_tool_defs() -> Value {
     // when a tool looks like it can only do the naive thing, the model routes
     // around it through Bash, and hand-rolled shell pipelines are what blew up
     // context in the first place.
-    json!([
+    let mut definitions = json!([
         {
             "name": "Read",
             "description": format!(
@@ -3207,7 +3207,11 @@ pub fn builtin_tool_defs() -> Value {
                 "required": ["command"]
             }
         }
-    ])
+    ]);
+    if let Some(items) = definitions.as_array_mut() {
+        items.push(crate::memory::tool_definition());
+    }
+    definitions
 }
 
 #[cfg(test)]

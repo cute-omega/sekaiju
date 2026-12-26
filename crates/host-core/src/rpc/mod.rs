@@ -1,4 +1,5 @@
 mod config_sync_rpc;
+mod memory;
 mod remote_tools;
 mod scheduled_rpc;
 mod scheduled_tools;
@@ -914,6 +915,15 @@ fn normalize_settings_value(mut value: Value) -> Value {
                 );
             }
         }
+        if let Some(memory) = object.get("memory").cloned() {
+            if memory.is_object() {
+                let enabled = memory
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                object.insert("memory".into(), json!({ "enabled": enabled }));
+            }
+        }
     }
     value
 }
@@ -1000,6 +1010,21 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
     let Some(object) = value.as_object() else {
         return Ok(());
     };
+    if let Some(memory) = object.get("memory").filter(|v| !v.is_null()) {
+        let Some(memory) = memory.as_object() else {
+            return Err(rpc_err(1002, "memory must be an object", "INVALID_PARAMS"));
+        };
+        if memory
+            .get("enabled")
+            .is_some_and(|enabled| !enabled.is_boolean())
+        {
+            return Err(rpc_err(
+                1002,
+                "memory.enabled must be a boolean",
+                "INVALID_PARAMS",
+            ));
+        }
+    }
     if let Some(policy) = object.get("networkPolicy").filter(|v| !v.is_null()) {
         let Some(policy) = policy.as_object() else {
             return Err(rpc_err(
@@ -2561,6 +2586,7 @@ async fn handle_request(
                         "reserveTokens": 16384,
                         "keepRecentTokens": 20000
                     },
+                    "memory": { "enabled": true },
                     "onboardingDismissed": false
                 })
             }));
@@ -4322,6 +4348,31 @@ async fn handle_request(
             // Computer is disabled by default and validates its action before
             // any approval prompt. Both early failures still leave an audit
             // record whose text carries only the masked summary.
+            if p.tool_name == "Memory" {
+                let enabled = {
+                    let st = state.lock().await;
+                    crate::memory::is_enabled(&st.db)
+                };
+                if !enabled {
+                    let duration_ms = call_started.elapsed().as_millis() as u64;
+                    let result = memory::disabled_result(&p, call_started);
+                    let st = state.lock().await;
+                    let _ = audit::append(
+                        &st.db,
+                        "tool_execute",
+                        Some(&p.session_id),
+                        json!({
+                            "toolName": p.tool_name,
+                            "toolCallId": p.tool_call_id,
+                            "ok": false,
+                            "durationMs": duration_ms,
+                            "errorCode": "CAPABILITY_UNAVAILABLE",
+                        }),
+                    );
+                    return serde_json::to_value(result)
+                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                }
+            }
             let computer_request = if p.tool_name == "Computer" {
                 let enabled = {
                     let st = state.lock().await;
@@ -4558,6 +4609,7 @@ async fn handle_request(
                             match p.tool_name.as_str() {
                                 "Write" | "Edit" => "Modifies files in your workspace",
                                 "Bash" => "Runs a shell command in your workspace",
+                                "Memory" => "Reads or modifies long-term memory",
                                 name if name.starts_with("mcp_") => {
                                     "MCP server tool requires approval"
                                 }
@@ -4908,6 +4960,9 @@ async fn handle_request(
                     // The checklist body owns its own trusted-transport checks,
                     // the atomic write, and the after-commit notification.
                     todos::execute_write(&state, &tx, &p, call_started).await?
+                } else if p.tool_name == "Memory" {
+                    let st = state.lock().await;
+                    memory::execute_tool(&st, &p)
                 } else if tools::is_desktop_dispatched(&p.tool_name) {
                     // Plugin and MCP dispatch has its own bounded default, sized
                     // to outlast Electron's budgets; command-shell timeout
@@ -6139,6 +6194,11 @@ async fn handle_request(
                 "showChecklist": critical_incomplete && !dismissed,
                 "steps": steps
             }))
+        }
+
+        method if method.starts_with("memory.") => {
+            let st = state.lock().await;
+            memory::handle(&st, method, params)
         }
 
         "audit.append" => {
@@ -11168,6 +11228,9 @@ mod state_tree_tests;
 
 #[cfg(test)]
 mod computer_tests;
+
+#[cfg(test)]
+mod memory_tests;
 
 #[cfg(test)]
 mod update_settings_tests {

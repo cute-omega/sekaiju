@@ -26,6 +26,48 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_session_todo_active
 /// Same DDL as the fresh schema, exposed for the v20 -> v21 migration.
 pub(crate) const SESSION_TODO_DDL: &str = session_todo_ddl!();
 
+/// Long-term memory entries (schema v30). Kept in one macro so the fresh
+/// schema and the v29 -> v30 migration cannot drift; `IF NOT EXISTS` keeps the
+/// migration idempotent for a database that was downgraded in place.
+macro_rules! memory_entries_ddl {
+    () => {
+        r#"
+CREATE TABLE IF NOT EXISTS memory_entries (
+  id          TEXT PRIMARY KEY,
+  scope       TEXT NOT NULL CHECK (scope IN ('global', 'project', 'session')),
+  project_key TEXT,
+  session_id  TEXT,
+  kind        TEXT NOT NULL CHECK (kind IN ('fact', 'preference', 'convention')),
+  text        TEXT NOT NULL CHECK (
+                length(text) > 0 AND length(text) <= 2000
+                AND instr(text, char(0)) = 0
+              ),
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  last_used_at INTEGER,
+  source      TEXT CHECK (source IS NULL OR source IN ('agent', 'user')),
+  pinned      INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  CHECK (
+    (scope = 'global' AND project_key IS NULL AND session_id IS NULL)
+    OR (scope = 'project' AND project_key IS NOT NULL AND length(project_key) > 0 AND session_id IS NULL)
+    OR (scope = 'session' AND session_id IS NOT NULL AND length(session_id) > 0 AND project_key IS NULL)
+  )
+);
+CREATE INDEX IF NOT EXISTS idx_memory_scope_updated
+  ON memory_entries(scope, pinned DESC, updated_at DESC, created_at DESC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_memory_project
+  ON memory_entries(project_key, pinned DESC, updated_at DESC, created_at DESC, id ASC)
+  WHERE scope = 'project';
+CREATE INDEX IF NOT EXISTS idx_memory_session
+  ON memory_entries(session_id, pinned DESC, updated_at DESC, created_at DESC, id ASC)
+  WHERE scope = 'session';
+"#
+    };
+}
+
+/// Same DDL as the fresh schema, exposed for the v29 -> v30 migration.
+pub(crate) const MEMORY_ENTRIES_DDL: &str = memory_entries_ddl!();
+
 pub(crate) const SCHEMA_LATEST: &str = concat!(
     r#"
 CREATE TABLE kv (
@@ -299,6 +341,9 @@ CREATE TABLE audit_log (
 CREATE INDEX idx_audit_ts ON audit_log(ts);
 CREATE INDEX idx_audit_session ON audit_log(session_id, ts) WHERE session_id IS NOT NULL;
 
+"#,
+    memory_entries_ddl!(),
+    r#"
 "#,
 );
 
