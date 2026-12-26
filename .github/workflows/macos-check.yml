@@ -28,6 +28,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Ensure the Electron binary is downloaded
+        run: |
+          if [ ! -f apps/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron ]; then
+            node apps/desktop/node_modules/electron/install.js
+          fi
+
       - name: Build workspace packages
         run: pnpm build:js
 
