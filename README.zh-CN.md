@@ -2,6 +2,8 @@
 
 <img src="docs/assets/guanyuan-qianshu/wordmark.png" width="420" alt="归元千树 · Sekaiju" />
 
+# 归元千树 · Sekaiju
+
 ### 你干过的每一步，都是树上节点。
 
 **给 AI Agent 的本地优先桌面工作台——会记住的千树、能动手的身体、随时随地能打开的远程窗口，以及把「资源」当一等公民的插件平台。**

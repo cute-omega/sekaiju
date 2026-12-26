@@ -2,6 +2,8 @@
 
 <img src="docs/assets/guanyuan-qianshu/wordmark.png" width="420" alt="归元千树 · Sekaiju" />
 
+# 归元千树 · Sekaiju
+
 ### Every state of your work is a node in the tree.
 
 **A local-first desktop workspace for AI agents — a state tree that remembers, a body that can use the computer, a remote window you can open from anywhere, and a plugin platform built for resources.**
