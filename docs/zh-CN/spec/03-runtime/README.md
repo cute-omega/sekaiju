@@ -31,3 +31,4 @@
 - [归元千树（会话状态树：原始设计记录与差距分析）](/zh-CN/spec/03-runtime/23-session-state-tree)
 - [长期记忆](/zh-CN/spec/03-runtime/24-long-term-memory)
 - [常驻后台智能体](/zh-CN/spec/03-runtime/25-background-agents)
+- [共享沙盒工作区与共享浏览器](/zh-CN/spec/03-runtime/26-shared-sandbox)

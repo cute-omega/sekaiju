@@ -29,3 +29,4 @@
 - [归元千树 — Session state tree (design capture and gap analysis)](23-session-state-tree.md)
 - [Long-term memory](24-long-term-memory.md)
 - [Resident background agents](25-background-agents.md)
+- [Shared sandbox workspace and shared browser](26-shared-sandbox.md)
