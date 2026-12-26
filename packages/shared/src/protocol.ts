@@ -1,7 +1,14 @@
 export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 16 as const;
-export const APP_ID = "net.aiuo.pi-desktop";
-export const APP_NAME = "PI-Desktop";
+export const APP_ID = "io.github.cute-omega.sekaiju";
+/**
+ * Internal installation identity. Do not change: the Electron userData
+ * directory, development profile name, and remote-client identity depend on it.
+ * User-visible branding comes from the i18n catalog's `app.shellName`.
+ */
+export const APP_INSTALLATION_NAME = "PI-Desktop";
+/** User-visible English product name; localized catalogues override it. */
+export const APP_NAME = "Sekaiju";
 export const APP_VERSION = "0.20.1";
 
 export const APP_MENU_COMMANDS = [

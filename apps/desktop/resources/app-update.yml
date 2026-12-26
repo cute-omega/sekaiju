@@ -1,4 +1,4 @@
 provider: github
-owner: vastsa
-repo: PI-Desktop
+owner: cute-omega
+repo: sekaiju
 updaterCacheDirName: '@pi-desktopdesktop-updater'

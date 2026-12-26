@@ -1,12 +1,12 @@
 {
   "name": "@pi-desktop/desktop",
   "version": "0.20.1",
-  "desktopName": "pi-desktop.desktop",
+  "desktopName": "sekaiju.desktop",
   "private": true,
-  "description": "PI-Desktop Electron application",
-  "homepage": "https://github.com/vastsa/PI-Desktop",
+  "description": "归元千树 (Sekaiju) desktop workspace for AI agents",
+  "homepage": "https://github.com/cute-omega/sekaiju",
   "author": {
-    "name": "vastsa",
+    "name": "Sekaiju",
     "email": "hhxk666@gmail.com"
   },
   "main": "./out/main/index.js",
@@ -81,16 +81,16 @@
     "zustand": "^5.0.15"
   },
   "build": {
-    "appId": "net.aiuo.pi-desktop",
-    "productName": "PI-Desktop",
+    "appId": "io.github.cute-omega.sekaiju",
+    "productName": "归元千树",
     "directories": {
       "output": "release"
     },
     "publish": [
       {
         "provider": "github",
-        "owner": "vastsa",
-        "repo": "PI-Desktop"
+        "owner": "cute-omega",
+        "repo": "sekaiju"
       }
     ],
     "extraMetadata": {
@@ -151,7 +151,8 @@
       }
     ],
     "mac": {
-      "artifactName": "PI-Desktop-${version}-${arch}-mac.${ext}",
+      "executableName": "Sekaiju",
+      "artifactName": "Sekaiju-${version}-${arch}-mac.${ext}",
       "target": [
         {
           "target": "dmg"
@@ -167,8 +168,8 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSLocalNetworkUsageDescription": "PI-Desktop needs local network access so agents can reach OpenAI-compatible providers, Ollama, and other AI endpoints running on your LAN. / PI-Desktop 需要本地网络访问权限，以便助手请求同一局域网中的 OpenAI 兼容服务、Ollama 等本地 AI 端点。",
-        "NSMicrophoneUsageDescription": "PI-Desktop uses the microphone for Live voice calls and authorized plugin audio access. / PI-Desktop 使用麦克风进行实时语音通话，以及你已授权的插件音频访问。",
+        "NSLocalNetworkUsageDescription": "Sekaiju (归元千树) needs local network access so agents can reach OpenAI-compatible providers, Ollama, and other AI endpoints running on your LAN. / 归元千树（Sekaiju）需要本地网络访问权限，以便助手请求同一局域网中的 OpenAI 兼容服务、Ollama 等本地 AI 端点。",
+        "NSMicrophoneUsageDescription": "Sekaiju (归元千树) uses the microphone for Live voice calls and authorized plugin audio access. / 归元千树（Sekaiju）使用麦克风进行实时语音通话，以及你已授权的插件音频访问。",
         "NSBonjourServices": [
           "_http._tcp",
           "_https._tcp"
@@ -186,7 +187,7 @@
       ]
     },
     "dmg": {
-      "artifactName": "PI-Desktop-${version}-${arch}.${ext}",
+      "artifactName": "Sekaiju-${version}-${arch}.${ext}",
       "background": "build/dmg-background.png",
       "icon": "build/icon.icns",
       "window": {
@@ -209,8 +210,8 @@
       ]
     },
     "win": {
-      "executableName": "PI-Desktop",
-      "artifactName": "PI-Desktop-Portable-${version}.${ext}",
+      "executableName": "sekaiju",
+      "artifactName": "Sekaiju-Portable-${version}.${ext}",
       "target": [
         {
           "target": "nsis",
@@ -250,11 +251,11 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "PI-Desktop",
-      "artifactName": "PI-Desktop-Setup-${version}.${ext}"
+      "shortcutName": "归元千树",
+      "artifactName": "Sekaiju-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "PI-Desktop-Portable-${version}.${ext}"
+      "artifactName": "Sekaiju-Portable-${version}.${ext}"
     },
     "deb": {
       "packageName": "pi-desktop",
@@ -269,9 +270,9 @@
       ]
     },
     "linux": {
-      "executableName": "pi-desktop",
+      "executableName": "sekaiju",
       "syncDesktopName": true,
-      "artifactName": "PI-Desktop-${version}-linux-${arch}.${ext}",
+      "artifactName": "Sekaiju-${version}-linux-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage"
