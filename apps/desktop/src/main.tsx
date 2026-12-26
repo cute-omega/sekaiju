@@ -11,8 +11,11 @@ import { ErrorBoundary, RoutePending } from "./features/app/chrome";
 import { initLanguageSync } from "./lib/app-language";
 import { installScrollbarReveal } from "./lib/scrollbar-reveal";
 import "./styles/globals.css";
+import "./features/sandbox/sandbox.css";
 
-const rendererSurface = new URLSearchParams(window.location.search).get("surface");
+const rendererParams = new URLSearchParams(window.location.search);
+const rendererSurface = rendererParams.get("surface");
+const sandboxBrowserId = rendererParams.get("sandboxId") ?? "";
 if (rendererSurface) document.documentElement.dataset.surface = rendererSurface;
 document.documentElement.dataset.theme = "dark";
 // Window-chrome layout differs per OS (traffic lights left on macOS,
@@ -67,6 +70,11 @@ const LiveVoiceWidget = React.lazy(() =>
     default: module.LiveVoiceWidget,
   })),
 );
+const SandboxBrowserSurface = React.lazy(() =>
+  import("./features/sandbox/SandboxBrowserSurface").then((module) => ({
+    default: module.SandboxBrowserSurface,
+  })),
+);
 
 async function startRenderer(): Promise<void> {
   const root = ReactDOM.createRoot(rootContainer);
@@ -104,6 +112,10 @@ async function startRenderer(): Promise<void> {
           ) : rendererSurface === "live-voice-widget" ? (
             <ErrorBoundary>
               <LiveVoiceWidget />
+            </ErrorBoundary>
+          ) : rendererSurface === "sandbox-browser" ? (
+            <ErrorBoundary>
+              <SandboxBrowserSurface sandboxId={sandboxBrowserId} />
             </ErrorBoundary>
           ) : (
             <App />

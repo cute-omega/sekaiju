@@ -10,6 +10,7 @@ import type { FinishTurn } from "./plans";
 import { getActiveRemoteHostsBoot } from "../bootstrap/remote-hosts";
 import { createRemoteWorkspaceToolRelay, type RemoteWorkspaceToolRequest } from "../remote/remote-workspace-tools";
 import type { ComputerHostRequest, ComputerUseManager } from "../computer-use/manager";
+import type { SandboxBrowserHostRequest, SandboxBrowserManager } from "../sandbox-browser";
 
 export type HostRuntimeDependencies = {
   runtimeState: RuntimeState;
@@ -46,6 +47,7 @@ export type HostRuntimeDependencies = {
   isQuitting: () => boolean;
   ensureSystemProxyRelay: () => Promise<string>;
   computerUse?: ComputerUseManager;
+  sandboxBrowser?: SandboxBrowserManager;
 };
 
 export function createHostRuntime({
@@ -73,6 +75,7 @@ export function createHostRuntime({
   isQuitting,
   ensureSystemProxyRelay,
   computerUse,
+  sandboxBrowser,
 }: HostRuntimeDependencies): {
   wireHost: (host: HostProcess) => void;
   startHost: () => Promise<void>;
@@ -190,6 +193,41 @@ export function createHostRuntime({
         toolCallId?: string;
       };
       computerUse?.abortHostRequest(query);
+      return;
+    }
+    if (method === "browser.execute") {
+      const query = (params ?? {}) as SandboxBrowserHostRequest;
+      const requestId = typeof query.requestId === "string" ? query.requestId : "";
+      if (!requestId) return;
+      if (!sandboxBrowser) {
+        void h
+          .call("browser.resolveExecution", {
+            requestId,
+            ok: false,
+            errorCode: "CAPABILITY_UNAVAILABLE",
+            error: "sandbox browser backend is unavailable",
+          })
+          .catch((error) =>
+            logger.app("tool", "warn", "browser execution resolution failed", {
+              data: String(error),
+            }),
+          );
+        return;
+      }
+      void sandboxBrowser
+        .handleHostRequest(query, async (payload) => {
+          await h.call("browser.resolveExecution", { requestId, ...payload });
+        })
+        .catch((error) =>
+          logger.app("tool", "warn", "browser execution handling failed", {
+            data: String(error),
+          }),
+        );
+      return;
+    }
+    if (method === "browser.abort") {
+      const query = (params ?? {}) as { sessionId?: string; toolCallId?: string };
+      sandboxBrowser?.abortHostRequest(query);
       return;
     }
     // An install reports itself, so the dialog that shows it can follow the

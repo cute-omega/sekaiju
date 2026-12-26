@@ -74,6 +74,11 @@ export type SessionSummary = {
    * git worktree. Older hosts and ordinary sessions omit it.
    */
   worktree?: SessionWorktreeSummary;
+  /**
+   * Present when this session works inside a shared sandbox (schema v32).
+   * Older hosts and ordinary sessions omit it.
+   */
+  sandboxId?: string;
   updatedAt: string;
   createdAt: string;
 };

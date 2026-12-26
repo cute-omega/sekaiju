@@ -126,6 +126,8 @@ type RuntimeParams = {
   remoteWorkspace?: { hostKey: string; path: string };
   /** An isolated session's worktree root, supplied by Electron main (ADR 0329). */
   workspaceRoot?: string;
+  /** Shared sandbox binding; enables the Browser tool and snapshots. */
+  sandboxId?: string;
   customSystemPrompt?: CustomSystemPrompt;
   projectInstructions?: ProjectInstructions;
   projectMemory?: string;
@@ -249,6 +251,7 @@ async function runtimeFor(
     projectPath: params.projectPath,
     remoteWorkspace: params.remoteWorkspace,
     workspaceRoot: params.workspaceRoot,
+    sandboxId: params.sandboxId,
     commandShell: params.commandShell,
   })
     ? existing
@@ -323,6 +326,7 @@ async function runtimeFor(
     projectPath: params.projectPath,
     remoteWorkspace: params.remoteWorkspace,
     workspaceRoot: params.workspaceRoot,
+    sandboxId: params.sandboxId,
     customSystemPrompt: params.customSystemPrompt,
     projectInstructions: params.projectInstructions,
     projectMemory: params.projectMemory,

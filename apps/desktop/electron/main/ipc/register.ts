@@ -30,6 +30,8 @@ import { registerRemoteHostIpc } from "./remote-host-ipc";
 import { fetchSkillMarketDocument, searchSkillMarket } from "../skill-market-catalog";
 import { registerWindowIpc } from "./window-ipc";
 import { registerWorktreeIpc } from "./worktree-ipc";
+import { registerSandboxIpc } from "./sandbox-ipc";
+import type { SandboxBrowserManager } from "../sandbox-browser";
 import { registerStateTreeIpc } from "./state-tree-ipc";
 import type { StateTreeWindowManager } from "../state-tree-window";
 import type { WebAccessManager } from "../web-access/manager";
@@ -59,6 +61,7 @@ export type RegisterIpcDependencies = {
   stateTreeWindows: StateTreeWindowManager;
   webAccess?: WebAccessManager;
   computerUse?: ComputerUseManager;
+  sandboxBrowser?: SandboxBrowserManager;
   getSidecar: () => AgentSidecar | null;
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
@@ -180,6 +183,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     stateTreeWindows,
     webAccess,
     computerUse,
+    sandboxBrowser,
     getUpdaterLocale,
     getPluginPanelTheme,
     isDeveloperMode,
@@ -317,6 +321,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   }
   if (computerUse) {
     registerComputerUseIpc({ registrar, computerUse });
+  }
+  if (sandboxBrowser) {
+    registerSandboxIpc({ registrar, getHost, sandboxBrowser, logger });
   }
   registerMemoryIpc({ registrar, getHost });
   registerBackgroundAgentIpc({

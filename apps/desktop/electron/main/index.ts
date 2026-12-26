@@ -65,6 +65,7 @@ import { WebAccessManager } from "./web-access/manager";
 import { createNativeImageLiveEncoder } from "./web-access/live/encoder";
 import { ComputerUseManager } from "./computer-use/manager";
 import { createElectronComputerOverlay } from "./computer-use/overlay-window";
+import { SandboxBrowserManager } from "./sandbox-browser";
 import { registerApplicationActivation } from "./bootstrap/app-activation";
 import { createHostRuntime } from "./runtime/host";
 import { createSidecarRuntime } from "./runtime/sidecar";
@@ -208,6 +209,7 @@ const logger = new Logger(
   isDevelopmentBuild ? "debug" : "info",
   { mirrorConsole: isDevelopmentBuild },
 );
+const sandboxBrowser = new SandboxBrowserManager({ logger });
 installMainProcessErrorHandlers({
   emit: (record) => {
     logger.app("runtime", "error", record.message, {
@@ -865,6 +867,7 @@ const { startHost } = createHostRuntime({
   isQuitting: () => mainState.quitting,
   ensureSystemProxyRelay,
   computerUse,
+  sandboxBrowser,
 });
 
 runtimeLifecycle = createRuntimeLifecycle({
@@ -1026,6 +1029,7 @@ function registerIpc() {
     stateTreeWindows: stateTreeWindows!,
     webAccess,
     computerUse,
+    sandboxBrowser,
     getUpdaterLocale: () => mainState.updaterLocale,
     getPluginPanelTheme: () => mainState.pluginPanelTheme,
     isDeveloperMode: () => mainState.developerMode,
@@ -1081,6 +1085,7 @@ void app.whenReady().then(() => {
 app.once("will-quit", () => {
   stateTreeWindows?.closeAll();
   liveVoiceWidget.close();
+  sandboxBrowser.disposeAll();
 });
 
 registerApplicationStartup({

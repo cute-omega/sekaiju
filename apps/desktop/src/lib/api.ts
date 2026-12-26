@@ -55,6 +55,9 @@ import type {
   McpCatalogEntry,
   SkillCatalogEntry,
   ModelInfo,
+  Mode,
+  PermissionMode,
+  SessionThinkingLevel,
   McpServerInput,
   McpServerRecord,
   McpServerStatus,
@@ -94,6 +97,10 @@ import type {
   SessionSummary,
   SessionTree,
   CreatedSessionWorktree,
+  Sandbox,
+  SandboxBrowserAction,
+  SandboxBrowserState,
+  SandboxResetResult,
   WorktreeMergeOutcome,
   WorktreeMergePreview,
   WorktreePendingWork,
@@ -699,6 +706,60 @@ export const api = {
     invoke<{ command: string | null }>(IPC.invoke.worktreeSetupCommandGet, { projectPath }),
   setWorktreeSetupCommand: (projectPath: string, command: string | null) =>
     invoke<{ ok: boolean }>(IPC.invoke.worktreeSetupCommandSet, { projectPath, command }),
+  /** Shared sandbox workspaces and their persistent shared browser. */
+  listSandboxes: () =>
+    invoke<{ sandboxes: Sandbox[] }>(IPC.invoke.sandboxList),
+  createSandbox: (name?: string) =>
+    invoke<{ sandbox: Sandbox }>(
+      IPC.invoke.sandboxCreate,
+      name === undefined ? {} : { name },
+    ),
+  renameSandbox: (sandboxId: string, name: string) =>
+    invoke<{ sandbox: Sandbox }>(IPC.invoke.sandboxRename, { sandboxId, name }),
+  resetSandbox: (sandboxId: string, confirmed: boolean) =>
+    invoke<SandboxResetResult>(IPC.invoke.sandboxReset, { sandboxId, confirmed }),
+  archiveSandbox: (sandboxId: string) =>
+    invoke<{ sandbox: Sandbox }>(IPC.invoke.sandboxArchive, { sandboxId }),
+  openSandboxSession: (input: {
+    sandboxId: string;
+    title?: string;
+    providerId?: string;
+    modelId?: string;
+    mode?: Mode;
+    thinkingLevel?: SessionThinkingLevel;
+    permissionMode?: PermissionMode;
+  }) =>
+    invoke<{ session: SessionSummary }>(IPC.invoke.sandboxOpenSession, input).then(
+      (result) => ({ ...result, session: normalizeSession(result.session) }),
+    ),
+  openSandboxBrowser: (sandboxId: string, name?: string) =>
+    invoke<{ state: SandboxBrowserState }>(
+      IPC.invoke.sandboxBrowserOpen,
+      name === undefined ? { sandboxId } : { sandboxId, name },
+    ),
+  closeSandboxBrowser: (sandboxId: string) =>
+    invoke<{ ok: boolean }>(IPC.invoke.sandboxBrowserClose, { sandboxId }),
+  getSandboxBrowserState: (sandboxId: string) =>
+    invoke<{ state: SandboxBrowserState | null }>(IPC.invoke.sandboxBrowserGetState, {
+      sandboxId,
+    }),
+  navigateSandboxBrowser: (sandboxId: string, url: string, name?: string) =>
+    invoke<{ state: SandboxBrowserState }>(IPC.invoke.sandboxBrowserNavigate, {
+      sandboxId,
+      url,
+      ...(name ? { name } : {}),
+    }),
+  sandboxBrowserAction: (sandboxId: string, action: SandboxBrowserAction) =>
+    invoke<{ state: SandboxBrowserState | null }>(IPC.invoke.sandboxBrowserAction, {
+      sandboxId,
+      action,
+    }),
+  onSandboxBrowserState: (listener: (state: SandboxBrowserState) => void) => {
+    if (!window.piDesktop?.on) return () => undefined;
+    return window.piDesktop.on(IPC.event.sandboxBrowserState, (payload) =>
+      listener(payload as SandboxBrowserState),
+    );
+  },
   forkSession: (sessionId: string, title?: string, throughMessageId?: string) =>
     invoke<{ session: SessionDetail }>(IPC.invoke.sessionFork, {
       sessionId,

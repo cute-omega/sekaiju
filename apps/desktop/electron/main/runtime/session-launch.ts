@@ -292,6 +292,23 @@ export function createSessionLaunchRuntime({
     return root;
   }
 
+  /** The fixed filesystem root of a sandbox-bound session, when present. */
+  async function sandboxWorkspaceRoot(
+    sessionId: string,
+    session: { sandboxId?: unknown } | null | undefined,
+  ): Promise<{ sandboxId?: string; root?: string }> {
+    const sandboxId =
+      typeof session?.sandboxId === "string" ? session.sandboxId.trim() : "";
+    if (!sandboxId) return {};
+    if (!runtimeState.host) throw new Error("host unavailable");
+    const result = await runtimeState.host.call<{ path?: string }>("sandbox.location", {
+      sessionId,
+    });
+    const root = typeof result.path === "string" ? result.path.trim() : "";
+    if (!root) throw new Error("sandbox workspace location unavailable");
+    return { sandboxId, root };
+  }
+
   async function resolveAgentRuntimeLaunch(
     sessionId: string,
     session: any,
@@ -422,12 +439,17 @@ export function createSessionLaunchRuntime({
         : undefined;
     const localInstructionRoot = remoteWorkspace ? undefined : projectPath;
     // ADR 0329: an isolated session reads and writes files in its worktree.
-    // `projectPath` stays the project identity (memory, skills, plugins, MCP,
-    // subagents, group context); only files follow `workspaceRoot`. Remote
-    // workspaces are never isolated.
+    // A sandbox session's workspace root is its fixed sandbox directory and
+    // also registers the Browser tool. `projectPath` stays the project identity
+    // (memory, skills, plugins, MCP, subagents, group context); only files
+    // follow `workspaceRoot`. Remote workspaces are never isolated.
+    const sandbox = remoteWorkspace
+      ? {}
+      : await sandboxWorkspaceRoot(sessionId, session);
+    const sandboxId = sandbox.sandboxId;
     const workspaceRoot = remoteWorkspace
       ? undefined
-      : await isolatedWorkspaceRoot(sessionId, session);
+      : (sandbox.root ?? (await isolatedWorkspaceRoot(sessionId, session)));
     let projectInstructions = await loadInstructionChain(
       remoteWorkspace ? undefined : (workspaceRoot ?? projectPath),
     );
@@ -713,6 +735,7 @@ export function createSessionLaunchRuntime({
         projectPath,
         ...(remoteWorkspace ? { remoteWorkspace } : {}),
         ...(workspaceRoot ? { workspaceRoot } : {}),
+        ...(sandboxId ? { sandboxId } : {}),
         customSystemPrompt,
         projectInstructions,
         projectMemory,

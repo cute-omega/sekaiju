@@ -745,6 +745,7 @@ const AGENT_CORE_TOOL_NAMES = new Set([
   "Edit",
   "Bash",
   "Computer",
+  "Browser",
   ASK_TOOL_NAME,
   // The slash menu answers a user-invoked `/skill:<skill-id>` with an instruction to
   // call `Skill { id }` on the first turn (ADR 0219), and a capability the
@@ -993,6 +994,8 @@ export type AgentRuntimeOptions = {
    * and edit bookkeeping use it; `projectPath` stays the project identity.
    */
   workspaceRoot?: string;
+  /** Shared sandbox binding; enables the Browser tool for this session. */
+  sandboxId?: string;
   /** Instructions resolved from the session's workspace. */
   projectInstructions?: ProjectInstructions;
   /** Durable project context loaded from host-owned project memory. */
@@ -1065,6 +1068,7 @@ export type RuntimeMatchConfig = {
   /** Remote tool root. Model requests and runtime state remain on this machine. */
   remoteWorkspace?: { hostKey: string; path: string };
   workspaceRoot?: string;
+  sandboxId?: string;
   commandShell: CommandShellOption;
   subagents?: SubagentDefinition[];
   subagentProviders?: Record<string, RuntimeProviderConfig>;
@@ -1395,6 +1399,20 @@ function requireAliasedParams(toolName: string, params: unknown): void {
  * replaced with the same length + 3+3 mask summary host-core records.
  */
 function sanitizeComputerTranscriptArgs(args: unknown): unknown {
+  if (!isRecord(args) || args.action !== "type" || typeof args.text !== "string") {
+    return args;
+  }
+  const chars = [...args.text];
+  const mask =
+    chars.length <= 6
+      ? "***"
+      : `${chars.slice(0, 3).join("")}…${chars.slice(-3).join("")}`;
+  const { text: _text, ...rest } = args;
+  return { ...rest, textLength: chars.length, textMask: mask };
+}
+
+/** Keep raw Browser `type` text out of transcript rows and tool_start events. */
+function sanitizeBrowserTranscriptArgs(args: unknown): unknown {
   if (!isRecord(args) || args.action !== "type" || typeof args.text !== "string") {
     return args;
   }
@@ -1883,6 +1901,8 @@ export class DesktopAgentRuntime {
   private remoteWorkspace?: { hostKey: string; path: string };
   /** Set only for an isolated session; see `RuntimeConfig.workspaceRoot`. */
   private workspaceRoot?: string;
+  /** Non-empty only when the session is bound to a shared sandbox. */
+  private sandboxId?: string;
   private commandShell: CommandShellOption;
   private baseProjectInstructions?: ProjectInstructions;
   private projectInstructions?: ProjectInstructions;
@@ -2074,6 +2094,7 @@ export class DesktopAgentRuntime {
     this.projectPath = opts.remoteWorkspace?.path ?? (opts.projectPath?.trim() || undefined);
     // Remote workspaces are never isolated (ADR 0329).
     this.workspaceRoot = opts.remoteWorkspace ? undefined : opts.workspaceRoot?.trim() || undefined;
+    this.sandboxId = opts.remoteWorkspace ? undefined : opts.sandboxId?.trim() || undefined;
     this.customSystemPrompt = opts.customSystemPrompt;
     this.baseProjectInstructions = opts.projectInstructions;
     this.projectInstructions = opts.projectInstructions;
@@ -2772,6 +2793,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       (this.projectPath ?? "") === (config.remoteWorkspace?.path ?? config.projectPath?.trim() ?? "") &&
       safeJson(this.remoteWorkspace ?? null) === safeJson(config.remoteWorkspace ?? null) &&
       (this.workspaceRoot ?? "") === (config.workspaceRoot?.trim() ?? "") &&
+      (this.sandboxId ?? "") === (config.sandboxId?.trim() ?? "") &&
       // Editing `~/.agents/subagents/*.md` must reach the next prompt. Definition
       // bodies are part of the `Task` tool's behavior, so unlike skills they
       // are compared in full.
@@ -3295,6 +3317,15 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             "screenshot, list_windows, and wait run without an approval prompt; move, click, drag, scroll, type, and key require approval. Disabled by default in Settings; disabled returns CAPABILITY_UNAVAILABLE, a locked workstation returns SCREEN_LOCKED, and non-Windows hosts return NOT_SUPPORTED. " +
             "Every result includes an audit summary (action, coordinates, keys, text length plus a 3+3 character mask, outcome, duration); typed text is never written to transcripts or audit records."
           );
+        case "Browser":
+          return (
+            "Operate the shared browser window of this sandbox session. One persistent browser profile is shared with the user. " +
+            "Actions: `navigate {url}` (http/https); `back`; `forward`; `reload`; `screenshot` returns a JPEG image block; " +
+            "`click {selector}` or `click {text}`; `type {selector,text}` (at most 10000 characters); `key {combo}` such as ctrl+a, shift+tab, Enter, or F5; " +
+            "`read_page {format:\"text\"|\"links\"|\"dom\"}` returns page content cut to 20KB. " +
+            "screenshot, navigate, back, forward, reload, and read_page run without an approval prompt; click, type, and key require approval. " +
+            "Typed text is masked in transcripts and audit records, and page text is never logged."
+          );
         case "Read":
           return (
             "Read a bounded window from an existing regular text file, never a directory. " +
@@ -3400,6 +3431,28 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       BrowserPreview: {
         path: pathParam("File to preview inside the session's project folders or scratch directory."),
         file_path: aliasParam("path"),
+      },
+      Browser: {
+        action: Type.Union([
+          Type.Literal("navigate"),
+          Type.Literal("back"),
+          Type.Literal("forward"),
+          Type.Literal("reload"),
+          Type.Literal("screenshot"),
+          Type.Literal("click"),
+          Type.Literal("type"),
+          Type.Literal("key"),
+          Type.Literal("read_page"),
+        ]),
+        url: Type.Optional(Type.String({ description: "http or https URL for navigate." })),
+        selector: Type.Optional(Type.String({ description: "CSS selector for click or type." })),
+        text: Type.Optional(
+          Type.String({ description: "Visible text for click, or text to enter for type." }),
+        ),
+        combo: Type.Optional(Type.String({ description: "Key chord, e.g. ctrl+a or Enter." })),
+        format: Type.Optional(
+          Type.Union([Type.Literal("text"), Type.Literal("links"), Type.Literal("dom")]),
+        ),
       },
       Glob: {
         pattern: pathParam("Glob pattern, for example **/*.ts."),
@@ -3555,7 +3608,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             })
           : undefined;
         const abort = () => {
-          if ((!isBash && toolName !== "GenerateImages" && toolName !== "Computer") || abortRequested || settled) return;
+          if (
+            (!isBash &&
+              toolName !== "GenerateImages" &&
+              toolName !== "Computer" &&
+              toolName !== "Browser") ||
+            abortRequested ||
+            settled
+          ) {
+            return;
+          }
           abortRequested = true;
           abortPromise = this.host
             .call("tools.abort", {
@@ -3944,10 +4006,21 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             "Grep",
             "BrowserPreview",
             "Computer",
+            ...(this.sandboxId ? ["Browser"] : []),
             "PluginCheck",
             "TodoWrite",
           ]
-        : ["Read", "Glob", "Grep", "BrowserPreview", "Computer", "Bash", "Write", "Edit"];
+        : [
+            "Read",
+            "Glob",
+            "Grep",
+            "BrowserPreview",
+            "Computer",
+            ...(this.sandboxId ? ["Browser"] : []),
+            "Bash",
+            "Write",
+            "Edit",
+          ];
     if (this.mode === "agent") {
       tools.push("PluginScaffold", "PluginPack", "GenerateImages", ...Object.keys(scheduledToolParameters));
     }
@@ -4133,6 +4206,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       "Grep",
       "BrowserPreview",
       "Computer",
+      ...(this.sandboxId ? ["Browser"] : []),
       "Bash",
       ASK_TOOL_NAME,
       CONTEXT_COMPACTION_TOOL_NAME,
@@ -4162,6 +4236,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
               "Bash",
               "BrowserPreview",
               "Computer",
+              ...(this.sandboxId ? ["Browser"] : []),
               ASK_TOOL_NAME,
             ]).has(name) || this.isPlanSafePluginTool(name)
           : CHAT_CORE_TOOL_NAMES.has(name))
@@ -8524,7 +8599,9 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         const displayArgs =
           event.toolName === "Computer"
             ? sanitizeComputerTranscriptArgs(event.args)
-            : event.args;
+            : event.toolName === "Browser"
+              ? sanitizeBrowserTranscriptArgs(event.args)
+              : event.args;
         this.activeToolCalls.set(event.toolCallId, {
           toolName: event.toolName,
           args: displayArgs,
