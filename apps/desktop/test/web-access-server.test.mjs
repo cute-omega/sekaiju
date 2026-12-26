@@ -11,6 +11,7 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 
 const {
   WebAccessServer,
+  WebAccessRequestHandler,
   WEB_ACCESS_COOKIE_NAME,
   WEB_ACCESS_DEFAULT_HOST,
   MAX_WEB_ACCESS_BODY_BYTES,
@@ -660,4 +661,65 @@ test("manager stays off by default, reports occupied ports, and starts/stops on 
   assert.equal(stopped.url, null);
   assert.deepEqual(stopped.urls, []);
   assert.equal(manager.getAccessLink(), null);
+});
+
+test("share pages are public read-only GET routes with no web-access credential", async (t) => {
+  const shareToken = "A".repeat(43);
+  const html = "<!doctype html><html><body><h1>Shared</h1></body></html>";
+  const ctx = await startServer({
+    handlers: {
+      "share.page": ({ token }) => {
+        if (token !== shareToken) throw new Error("NOT_FOUND");
+        return {
+          share: { id: "sh1", scope: "transcript" },
+          title: "Shared",
+          scope: "transcript",
+          html,
+        };
+      },
+    },
+  });
+  t.after(ctx.cleanup);
+
+  const page = await fetch(`${ctx.base}/share/${shareToken}`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /text\/html/);
+  assert.match(page.headers.get("content-security-policy"), /default-src 'none'/);
+  assert.match(page.headers.get("content-security-policy"), /style-src 'unsafe-inline'/);
+  assert.equal(await page.text(), html);
+  assert.deepEqual(ctx.calls.at(-1), {
+    method: "share.page",
+    params: { token: shareToken },
+  });
+
+  const missing = await fetch(`${ctx.base}/share/${"B".repeat(43)}`);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await readJson(missing), {
+    error: "share not found or expired",
+    code: "NOT_FOUND",
+  });
+
+  const post = await fetch(`${ctx.base}/share/${shareToken}`, { method: "POST" });
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.get("allow"), "GET");
+
+  const bad = await fetch(`${ctx.base}/share/not%20a%20token`);
+  assert.equal(bad.status, 404);
+
+  const before = ctx.calls.length;
+  const traversal = await fetch(`${ctx.base}/share/..%2Fapi%2Fsessions`);
+  assert.equal(traversal.status, 404);
+  assert.equal(ctx.calls.length, before);
+
+  const handler = new WebAccessRequestHandler({
+    dataDir: ctx.dataDir,
+    call: async () => ({ html }),
+  });
+  const relayed = await handler.handle({
+    method: "GET",
+    url: `/share/${shareToken}`,
+    headers: {},
+    transport: "relay",
+  });
+  assert.equal(relayed.status, 404);
 });

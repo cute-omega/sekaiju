@@ -23,6 +23,10 @@ export const MAX_WEB_ACCESS_BODY_BYTES = 64 * 1024;
 const MAX_TITLE_CHARS = 80;
 const SHUTDOWN_CLOSE_MS = 1_000;
 
+/** Share pages are self-contained HTML with inline styles and no scripts. */
+const SHARE_PAGE_CSP =
+  "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:";
+
 const WEB_ACCESS_CSP =
   "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'";
 
@@ -67,6 +71,12 @@ export type WebAccessRequest = {
   bodyTooLarge?: boolean;
   /** Authenticated transport connection/client id for scoped live events. */
   connectionId?: string;
+  /**
+   * Which transport carried the request. Omitted for the local listener and
+   * direct LAN page traffic; `"relay"` marks frames forwarded by the relay
+   * tunnel. Share pages are local-only and refuse relayed requests.
+   */
+  transport?: "local" | "relay";
 };
 
 export type WebAccessResponse = {
@@ -371,6 +381,46 @@ export class WebAccessRequestHandler {
     );
   }
 
+  /**
+   * Public read-only share pages (`GET /share/<token>`). No web-access
+   * credential is involved: the token in the path is the capability, the host
+   * stores only its hash, and every lookup counts a view. Share pages are
+   * served only by this local listener (not relayed).
+   */
+  private async handleShare(rawToken: string): Promise<WebAccessResponse> {
+    let token: string;
+    try {
+      token = decodeURIComponent(rawToken);
+    } catch {
+      return this.errorResponse(404, "NOT_FOUND", "share not found");
+    }
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(token)) {
+      return this.errorResponse(404, "NOT_FOUND", "share not found");
+    }
+    let page: unknown;
+    try {
+      page = await this.call("share.page", { token });
+    } catch {
+      return this.errorResponse(404, "NOT_FOUND", "share not found or expired");
+    }
+    const html =
+      page && typeof page === "object"
+        ? (page as { html?: unknown }).html
+        : undefined;
+    if (typeof html !== "string" || html.length === 0) {
+      return this.errorResponse(404, "NOT_FOUND", "share not found or expired");
+    }
+    return {
+      status: 200,
+      headers: {
+        ...this.baseHeaders(),
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": SHARE_PAGE_CSP,
+      },
+      body: html,
+    };
+  }
+
   private tokenMatches(provided: string): boolean {
     const expected = this.tokenStore.getToken();
     if (!expected || !provided) return false;
@@ -451,6 +501,14 @@ export class WebAccessRequestHandler {
             }
           : {},
       );
+    }
+
+    if (pathname.startsWith("/share/")) {
+      if (request.transport === "relay") {
+        return this.errorResponse(404, "NOT_FOUND", "not found");
+      }
+      if (method !== "GET") return this.methodNotAllowed("GET");
+      return this.handleShare(pathname.slice("/share/".length));
     }
 
     if (pathname === "/api" || pathname.startsWith("/api/")) {

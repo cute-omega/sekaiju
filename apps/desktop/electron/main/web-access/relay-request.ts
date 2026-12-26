@@ -98,6 +98,7 @@ export async function handleRelayRequestFrame(
     url: frame.path,
     headers,
     body,
+    transport: "relay",
     ...(clientId ? { connectionId: clientId } : {}),
   };
   try {
