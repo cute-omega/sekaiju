@@ -792,6 +792,8 @@ CREATE TABLE turn_queue (
   position         INTEGER NOT NULL,
   priority         INTEGER,
   voice_origin_json TEXT,
+  kind             TEXT NOT NULL DEFAULT 'prompt'
+                   CHECK (kind IN ('prompt', 'steer')),
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
@@ -813,6 +815,11 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
   promoted entries are delivered first in click order and the remaining entries
   keep their `position` order. `queueReorder` swaps two adjacent non-promoted
   `position` values and refuses a promoted entry.
+- `kind` (schema v29) selects delivery mode: `prompt` (default) starts the next
+  turn, while `steer` marks a user interjection delivered into the active turn
+  after the current tool call finishes. `session.queueSteer` sets `kind='steer'`
+  and appends the entry to the session's priority block; existing rows migrate
+  as `prompt` and restored queues remain held until a controller attaches.
 - `user_message_id` and `voice_origin_json` (schema v20) retain the stable
   user-message identity and optional Live Voice operation provenance across
   restart. They are metadata only: queue recovery still does not replay work.
@@ -1581,6 +1588,10 @@ truncating at a guessed position.
   and `turn_queue.voice_origin_json`; existing queue rows remain valid and
   unset. The migration keeps a v19 backup, and queue entries remain held until
   the existing Agent Host controller attaches.
+- **Schema v29 is additive.** It adds `turn_queue.kind` with default
+  `'prompt'` and the `prompt | steer` check constraint. Existing queue rows stay
+  valid and held across the migration; a `pi.sqlite.v28.bak` copy precedes the
+  step.
 - **Schema v22 is additive.** It replaces `idx_sessions_updated` with
   `idx_sessions_updated_id(updated_at DESC, id DESC)` for session-list ordering.
   It changes no rows or persisted fields; a v21 backup precedes the migration.
@@ -1725,6 +1736,12 @@ columns for anything the host filters, joins, sums, or indexes.
 
 
 ## Active-turn steering transcript reservations
+
+A steering interjection additionally persists `UiMessage.interjection: true`
+on the user row. Tool calls blocked by that interjection persist
+`UiMessage.toolStatus = "interrupted"` so the transcript marks the interrupted
+step after reload. Both markers round-trip through host-core without changing
+normal steering rows or completed tool rows.
 
 An accepted steering input is journaled through Electron's existing message
 outbox with `meta.steering: true`, round-tripped as `UiMessage.steering`. Smart

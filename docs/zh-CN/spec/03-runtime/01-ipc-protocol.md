@@ -200,6 +200,7 @@ type AgentSteerRequest = {
  content: string;
  messageId?: string;
  attachments?: AgentPromptAttachment[];
+ interrupt?: boolean; // 队列插话：完成当前工具后中断剩余步骤
 };
 ```
 
@@ -214,7 +215,11 @@ type AgentSteerRequest = {
 已批准的执行；此通道中的斜杠文本按普通输入处理。
 
 已接收的输入以普通用户消息事件回显，携带当前 `turnId`、主进程准备的附件引用和
-`UiMessage.steering: true`。这个持久标记确保渲染器重载后，Smart Stop 仍保留该输入。
+`UiMessage.steering: true`。插话输入（`interrupt: true`）还会持久化
+`UiMessage.interjection: true`，并让运行时完成当前工具调用、阻止剩余工具批次
+（`tool_end.interrupted: true` → `toolStatus: "interrupted"`），再以带 `用户插话：`
+前缀的模型输入继续同一回合。`UiMessage.steering` 标记确保渲染器重载后，Smart Stop
+仍保留该输入。
 用户 `message_end` 还可携带 `precedingAssistant` 流式快照，在持久化输入前为回复预留
 位置。主进程通过可重放 outbox 写入两者；主机仅以终态快照替换该临时助手行，保留其
 id、顺序和所属回合。图像字节不进入持久消息。这是新增的桌面通道和事件字段，
@@ -474,13 +479,16 @@ Host 拥有每会话的 prompt 队列，renderer 只做镜像。运行中发送�
 扇出。
 
 ```ts
-type AgentQueuePushRequest = { sessionId: string; content: string; attachments?: AgentPromptAttachment[]; idempotencyKey?: string };
-type QueuedTurnSummary = { id: string; sessionId: string; content: string; attachments?: AgentPromptAttachment[]; position: number; priority?: number; createdAt: string };
-// push -> QueuedTurnSummary；list -> { entries }；remove / prioritize -> { ok: true }；reorder -> { moved: boolean }；queueChanged -> { sessionId, entries }
+type AgentQueuePushRequest = { sessionId: string; content: string; attachments?: AgentPromptAttachment[]; idempotencyKey?: string; kind?: "prompt" | "steer" };
+type QueuedTurnSummary = { id: string; sessionId: string; content: string; attachments?: AgentPromptAttachment[]; position: number; kind?: "prompt" | "steer"; priority?: number; createdAt: string };
+// push -> QueuedTurnSummary；list -> { entries }；remove / prioritize / steer -> { ok: true }；reorder -> { moved: boolean }；queueChanged -> { sessionId, entries }
 ```
 
 `push` 在会话已有八条时返回带 `queueFull` 的 `AGENT_BUSY`，同一 key 配不同输入时返回
-`IDEMPOTENCY_CONFLICT`。`entries` 按投递顺序返回：已优先的条目在前并按 `priority` 升序
+`IDEMPOTENCY_CONFLICT`；`kind` 默认为 `prompt`，未知值返回 `INVALID_PARAMS`。
+`steer` 把未优先行标为 `kind = "steer"` 并追加到优先区块，使 Agent Host 以
+`interrupt: true` 把它作为中断式插话投递进活动回合；对已优先行返回 `CONFLICT`，
+条目缺失返回 `NOT_FOUND`。`entries` 按投递顺序返回：已优先的条目在前并按 `priority` 升序
 （即点击顺序），其余条目按 `position` 排列。`prioritize` 把条目追加到优先区块末尾而不
 触碰运行中的回合，对已经带优先级的条目返回 `CONFLICT`，对已不再排队的回合同样拒绝；
 renderer 的“立即发送”随后请求优雅停止，使该条目在下一个边界启动。`reorder` 让一个未优先

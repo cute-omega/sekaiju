@@ -72,4 +72,16 @@ pi-desktop/speech/synthesize
 消费方只有插件与 `speech/*` IPC，渲染器没有任何转写或朗读控件。
 Whisper / TTS 模型不得出现在聊天模型选择器中。
 
-v1 不实现麦克风采集、Realtime 和 agent 工具。
+宿主语音 v1 不实现麦克风采集、Realtime 和 agent 工具。
+
+## 7. 本地语音输入
+
+Composer 的按下说话麦克风是独立的设备端路径，绝不调用宿主语音 provider 或任何云端语音
+API。它通过既有 `voice/*` IPC 复用 `@pi-desktop/voice-runtime` 本地转写引擎与模型缓存；
+音频留在 Electron Main，只有转写文本返回渲染器。转写结果走与打字相同的提示提交路径，
+因此运行中发送的结果会进入 `turn_queue` 排队。
+
+麦克风权限只在首次点击后检查（仅在未决定时请求）；渲染 Composer 不触发权限请求、
+媒体初始化或采集。权限被拒绝、缺少本地模型、麦克风启动失败和空识别结果会在 Composer
+旁显示可读的本地化状态。可选的旧 `AppSettings.voice` 值提供设备、语言、中文变体和模型
+id；已下载的本地模型会被复用，点击绝不下载云端模型。

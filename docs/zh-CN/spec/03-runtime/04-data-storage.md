@@ -596,6 +596,8 @@ CREATE TABLE turn_queue (
   permission_mode  TEXT NOT NULL,
   position         INTEGER NOT NULL,
   priority         INTEGER,
+  kind             TEXT NOT NULL DEFAULT 'prompt'
+                   CHECK (kind IN ('prompt', 'steer')),
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX idx_turn_queue_session ON turn_queue(session_id, position);
@@ -613,6 +615,9 @@ CREATE UNIQUE INDEX idx_turn_queue_idempotency
 - `priority`（架构 v18，ADR 0265）在被“立即发送”提升之前为 `NULL`；提升写入会话内的
   `MAX(priority) + 1`，因此已优先条目按点击顺序最先投递，其余条目保持 `position` 顺序。
   `queueReorder` 交换两个相邻的未优先条目的 `position`，并拒绝已优先条目。
+- `kind`（架构 v29）选择投递模式：`prompt`（默认）在下一回合启动，`steer` 标记用户插话，
+  在当前工具调用结束后注入活动回合。`session.queueSteer` 写入 `kind='steer'` 并把条目
+  追加到会话优先区块；既有行迁移为 `prompt`，恢复的队列仍挂起到 controller 接入。
 - `attachments_json` 保存 prompt 的附件引用；字节和其他 prompt 附件一样留在会话 scratch
   或项目根下。
 - 重启后模块列出全部条目，把每个会话的队列挂起到 controller 接入，并在活动回合终止事件
@@ -1193,6 +1198,9 @@ outbox 排空。渲染器侧的停止绝不重写已有已开始回复的转录
 - **架构 v17 是增量的。** 它增加可为空的 `providers.owner_plugin_id` 归属列及其部分索引
   （ADR 0259），从而把插件在 `contributes.providers` 中声明的 provider 行与用户创建的行区分开
   —— 所有 v17 之前的行保持 NULL 归属。该步骤之前保留 `pi.sqlite.v16.bak` 副本。
+- **架构 v29 是增量的。** 它增加 `turn_queue.kind`，默认 `'prompt'` 并带
+  `prompt | steer` 约束；既有队列行保持有效且在迁移期间继续挂起，迁移前保留
+  `pi.sqlite.v28.bak`。
 - **架构 v23 是增量的。** 它增加 `sessions.title_source`，并将现有占位标题归类为
   `default`；其余现有标题保持原样并归类为 `manual`。迁移前保留 v22 备份。
   v15→v16 会话协作步骤现在写入 `16`（它自己的版本）而不是最新的架构常量，
@@ -1362,6 +1370,10 @@ UI投影损失
     实际目标回合，持久化转录来源，不创建重复完成回调，执行权限上限和跳数限制，
     在重启后保留排队工作但不重放，并在取消时保留目标会话。
 ## 当前回合补充指令的转录位置预留
+
+插话式补充指令额外在用户行持久化 `UiMessage.interjection: true`；被该插话阻止的工具调用
+持久化为 `UiMessage.toolStatus = "interrupted"`，使转录在重载后仍标记被中断的步骤。
+两个标记都经 host-core 往返保留，不改变普通补充指令行或已完成工具行。
 
 已接收的补充输入通过 Electron 现有消息 outbox 写入，带有 `meta.steering: true`，
 并以 `UiMessage.steering` 往返传递。即使渲染器重载丢失提交状态，Smart Stop 仍保留

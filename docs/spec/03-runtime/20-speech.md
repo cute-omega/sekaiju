@@ -74,4 +74,23 @@ caller through the host settings API; plugins and the `speech/*` IPC are its
 only consumers, and the renderer has no transcription or speech control.
 Whisper / TTS models must not appear in the chat model picker.
 
-v1 does not implement microphone capture, Realtime, or agent tools.
+Host speech v1 does not implement microphone capture, Realtime, or agent
+tools.
+
+## 7. Local voice input
+
+The Composer's press-to-talk microphone is a separate on-device path and never
+calls the Host speech providers or any cloud speech API. It reuses the existing
+`@pi-desktop/voice-runtime` local transcription engine and model cache through
+the existing `voice/*` IPC; audio stays in Electron Main and only transcribed
+text returns to the renderer. The transcribed text takes the same prompt
+submission path as typed input, so a result sent during a running turn is
+queued in `turn_queue`.
+
+Microphone permission is checked (and requested only when undetermined) after
+the first click; mounting or rendering the Composer performs no permission
+request, media initialization, or capture. Permission denial, a missing local
+model, microphone startup failure, and empty recognition surface readable
+localized status next to the Composer. The optional legacy `AppSettings.voice`
+values supply device, language, Chinese variant, and model id; an already
+downloaded local model is reused and clicking never downloads a cloud model.

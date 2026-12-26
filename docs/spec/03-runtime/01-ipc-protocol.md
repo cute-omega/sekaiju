@@ -253,6 +253,7 @@ type AgentSteerRequest = {
  content: string;
  messageId?: string;
  attachments?: AgentPromptAttachment[];
+ interrupt?: boolean; // queued interjection: finish current tool, interrupt the rest
 };
 ```
 
@@ -270,8 +271,13 @@ existing runtime. They do not run launch configuration, `runtimeFor`, or
 workspace, or approved execution. Slash text is literal input on this channel.
 
 Accepted input is echoed as ordinary user message events with the current
-`turnId`, main-prepared attachment refs, and `UiMessage.steering: true`. This
-persisted marker protects accepted input from Smart Stop after renderer reload.
+`turnId`, main-prepared attachment refs, and `UiMessage.steering: true`. An
+interjection (`interrupt: true`) additionally persists
+`UiMessage.interjection: true` and causes the runtime to finish the current
+tool call, interrupt the remaining tool batch (`tool_end.interrupted: true` →
+`toolStatus: "interrupted"`), and continue the same turn with the model input
+prefixed `用户插话：`. This persisted marker protects accepted input from Smart
+Stop after renderer reload.
 A native Pi `message_end` may additionally carry the optional additive
 `replacesMessageId`: the provisional streaming row id whose durable SDK entry
 this event publishes. The renderer re-keys exactly that row (active, cache,
@@ -567,6 +573,7 @@ type AgentQueuePushRequest = {
   content: string;
   attachments?: AgentPromptAttachment[];
   idempotencyKey?: string;
+  kind?: "prompt" | "steer";
 };
 
 type QueuedTurnSummary = {
@@ -575,6 +582,7 @@ type QueuedTurnSummary = {
   content: string;
   attachments?: AgentPromptAttachment[];
   position: number;   // 1-based queue position
+  kind?: "prompt" | "steer";
   priority?: number;  // set only for a promoted entry; the click order
   createdAt: string;
 };
@@ -583,12 +591,18 @@ type QueuedTurnSummary = {
 // pi-desktop/agent/queue/list       -> { entries: QueuedTurnSummary[] }
 // pi-desktop/agent/queue/remove     -> { ok: true }   (turnId)
 // pi-desktop/agent/queue/prioritize -> { ok: true }   (turnId; "send now")
+// pi-desktop/agent/queue/steer      -> { ok: true }   (turnId; "interject")
 // pi-desktop/agent/queue/reorder    -> { moved: boolean } (turnId, direction)
 // pi-desktop/agent/event/queueChanged -> { sessionId, entries }
 ```
 
 `push` returns `AGENT_BUSY` with `queueFull` once a session holds eight
 entries and `IDEMPOTENCY_CONFLICT` when a key is reused with other input.
+`kind` defaults to `prompt`; an unknown value fails with `INVALID_PARAMS`.
+`steer` marks an unpromoted row `kind = "steer"`, appends it to the priority
+block, and lets the Agent Host deliver it as an interruptive steering
+interjection (`interrupt: true`) into the active turn; it returns `CONFLICT`
+for an already promoted row and `NOT_FOUND` for a missing one.
 `entries` arrive in delivery order: promoted entries first in ascending
 `priority` (the order they were promoted), then every remaining entry by
 `position`. `prioritize` appends an entry to the end of that priority block

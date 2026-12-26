@@ -219,7 +219,10 @@ type Session = {
   planningState: "inactive" | "planning" | "awaiting_approval"
   permissionMode: "ask" | "accept-edits" | "auto"
   activeTurnId?: string
+  running: boolean
   queuedTurnIds: string[]
+  queuedCount: number
+  interjecting: boolean
   revision: number
   createdAt: string
   updatedAt: string
@@ -229,7 +232,10 @@ type Session = {
 `status` and `planningState` mirror the local session state machine
 (`10-session-state-machine.md` §0–§1): `planningState` is the Plan/Goal
 projection and `awaiting_approval` means a pending contract approval exists
-even though no turn is running. An absolute workspace path MUST NOT be
+even though no turn is running. `running` reports whether the session holds an
+active turn, `queuedCount` is the number of `queuedTurnIds` entries, and
+`interjecting` is true while a queued steering interjection is interrupting the
+active turn. An absolute workspace path MUST NOT be
 included unless the principal has an explicit path-disclosure scope. A
 `workspaceLabel` is display-only.
 
@@ -250,6 +256,7 @@ type Turn = {
     | "canceled"
   admission: "reject_if_busy" | "queue"
   queuePosition?: number
+  kind?: "prompt" | "steer"
   effectivePermissionMode: "ask" | "accept-edits" | "auto"
   idempotencyKey?: string
   startedAt?: string
@@ -559,6 +566,7 @@ to this same catalog.
 | `turn/interrupt` | controller | Abort the turn now; cancels a queued turn; idempotent |
 | `turn/cancel` | controller | Remove a queued turn that has not started; idempotent |
 | `turn/prioritize` | controller | Move a queued turn to the head of its session's queue; idempotent |
+| `turn/steer` | controller | Promote a queued turn as a steering interjection into the active turn |
 | `approval/respond` | approver | Resolve one live approval request |
 | `input/respond` | controller | Resolve one live input request |
 | `attachment/create` | controller | Reserve a bounded attachment slot |
@@ -836,6 +844,14 @@ The three operations share this shape and each returns the current turn state.
   it never touches the running turn, so a client that wants the entry to
   start at the next boundary also calls `turn/stop`. On a started turn it
   returns `CONFLICT`.
+- `turn/steer` promotes a queued turn to the priority block with `kind: "steer"`.
+  When a turn is active the Host delivers it as a steering interjection: the
+  executing tool call finishes, the remaining tool batch is interrupted and
+  marked `interrupted`, and the input continues the same turn with the
+  `用户插话：` model prefix. While that interjection is active the Session reports
+  `interjecting: true`; `running`, `queuedCount`, and the queued
+  Turn `kind` are updated in the Session/Turn projection. On a started,
+  already-promoted, or unknown turn it returns `CONFLICT` or `NOT_FOUND`.
 
 A late call after a terminal event is a successful no-op. None of the three
 rewinds a persisted transcript.
@@ -1091,6 +1107,7 @@ with the unscheduled browser milestone.
 | Get turn | `GET /v1/turns/{turnId}` |
 | Stop / interrupt / cancel turn | `POST /v1/turns/{turnId}:stop` / `:interrupt` / `:cancel` |
 | Prioritize turn | `POST /v1/turns/{turnId}:prioritize` |
+| Steer queued turn | `POST /v1/turns/{turnId}:steer` |
 | Session event stream | `GET /v1/sessions/{sessionId}/events` |
 | Host event stream | `GET /v1/events` |
 | Resolve approval | `POST /v1/approvals/{approvalId}:respond` |

@@ -807,11 +807,14 @@ may be retained while exactly one workspace supplies the visible shell context.
   actions. Accepted follow-ups clear the composer and
   append to that session's Host-owned, persisted FIFO queue; session switching
   never moves or clears another session's queue.
-- The queue renders above the composer. Each row has an independently
-  keyboard-reachable Remove action and a Send now action once Host admission
-  returns a durable id. While admission is pending, row actions are disabled
-  with Saving tooltips and a Saving label on Send now; edit/remove leave both
-  the queue and composer draft unchanged.
+- The queue renders above the composer with its entry count and an
+  interjecting indicator when a queued interjection is active. Each row has
+  independently keyboard-reachable move up/down, Send now, Edit, and Cancel
+  actions, plus an Interject action only while a turn is running and the queue
+  is non-empty. While admission is pending, row actions are disabled with
+  Saving tooltips and a Saving label on Send now; edit/remove leave both the
+  queue and composer draft unchanged. Interject is disabled once the row is
+  promoted and reads as interjecting while its `kind` is `steer`.
 - Send now promotes its row in click order and asks the Host to deliver it as
   steering input into the active turn. It does not request a stop. An active
   `TaskWait` returns early so the parent handles the new input while its
@@ -821,10 +824,18 @@ may be retained while exactly one workspace supplies the visible shell context.
   rows retain Remove until delivery and show Waiting to send. Removal
   waits for Host acknowledgement; if delivery wins the race, report that the
   message has already started and direct the user to Stop.
-- Without Send now, the next FIFO row starts automatically after the active
-  turn completes, fails, or is aborted. A terminal event can arrive before
-  persistence releases the session; finalization must wake the queue again
-  after releasing ownership. No additional send or session switch is required.
+- Interject promotes the row as a steering interjection (`kind = "steer"`).
+  The current tool call finishes and is never killed mid-flight; the remaining
+  tool batch is then interrupted and marked `interrupted`, and the interjection
+  continues the same turn with the model seeing `用户插话：…`. Completed
+  transcript rows remain intact and the message persists `steering` plus
+  `interjection` markers. Stop/abort remains immediate and does not clear the
+  queue.
+- Without Send now or Interject, the next FIFO row starts automatically after
+  the active turn completes, fails, or is aborted. A terminal event can arrive
+  before persistence releases the session; finalization must wake the queue
+  again after releasing ownership. No additional send or session switch is
+  required.
 - Abort remains immediate and never clears the queue. Queued prompts survive
   application restart and remain held until a controller attaches (ADR 0213).
   Finalization during application shutdown must not start another queued turn.
@@ -836,9 +847,11 @@ may be retained while exactly one workspace supplies the visible shell context.
   precedence over an open autocomplete menu. An idle composer sends normally.
 - `Shift+Enter` and `Alt+Shift+Enter` insert a newline. An Enter confirming an
   IME candidate (`isComposing` or key code 229) never sends or steers.
-- Steering appears as a user message in the current transcript, clears the
-  draft immediately, and reaches the next model request after the current
-  response/tool batch. It creates no FIFO row and does not interrupt tools.
+- Ordinary Alt+Enter steering appears as a user message in the current
+  transcript, clears the draft immediately, and reaches the next model request
+  after the current response/tool batch. It creates no FIFO row and does not
+  interrupt tools; queued Interject is the interrupting variant described in
+  §3.4.
 - Submission captures the session and current turn identity. If that target
   ends, rejects input, or is awaiting approval, the draft is restored in its
   own session and a concise error is shown. New text typed after submission
@@ -854,6 +867,19 @@ may be retained while exactly one workspace supplies the visible shell context.
 - The Send tooltip identifies follow-up and uses the platform's key labels
   for the steering shortcut (`⌥+Enter` on macOS). The
   existing single Send/Stop slot and Host-owned follow-up list are retained.
+
+### 3.6 Local voice input
+
+- A narrow press-to-talk microphone button sits beside the Composer input.
+  Clicking it toggles local listening/transcribing; the status row shows
+  Listening…, Transcribing…, or a readable permission/model/microphone error.
+- No microphone permission is requested before the first click. On the first
+  click the renderer checks permission and requests it only when undetermined;
+  denied permission shows a stable error and does not start capture.
+- Local transcription stays on-device via `@pi-desktop/voice-runtime` (no cloud
+  speech API). When it completes, the text takes the same submission path as
+  typed input: idle sends a prompt, a running turn enqueues it in the
+  Host-owned queue, and the transcribed message is not left in the draft.
 
 ## 3A. Context checkpoint lifecycle
 

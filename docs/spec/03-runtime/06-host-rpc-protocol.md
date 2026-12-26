@@ -563,14 +563,21 @@ to later refresh and inference; the vendor picker does not collect them.
   new turn to its message id. A collaboration turn cannot be started from
   caller-supplied replacement text.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
-  `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
-  (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
-  key, bounded at eight entries per session. `queuePrioritize` appends an entry
-  to the end of its session's priority block (`priority = MAX + 1`) and refuses
-  an already promoted entry with `CONFLICT`; `queueReorder` swaps one
-  non-promoted entry with its adjacent non-promoted neighbour and reports
-  `{ moved }`. Listing and delivery order is `priority ASC` for promoted entries
-  followed by `position ASC` for the rest
+  `session.queuePrioritize` / `session.queueSteer` / `session.queueReorder` — the
+  Host-owned turn queue (D386 / ADR 0213 / ADR 0265, schema v29); push is
+  idempotent per principal and key, bounded at eight entries per session
+  (`QUEUE_FULL` maps to `AGENT_BUSY`). Push accepts optional `kind`
+  (`prompt` default, `steer`; an unknown value is `INVALID_PARAMS`) and entries
+  carry `kind`. `queuePrioritize` appends an entry to the end of its session's
+  priority block (`priority = MAX + 1`) and refuses an already promoted entry
+  with `CONFLICT`. `queueSteer` marks an unpromoted entry `kind='steer'` and
+  appends it to the same priority block so the Agent Host delivers it as an
+  interruption into the active turn; a missing entry is `NOT_FOUND` and an
+  already promoted entry is `CONFLICT`. `queueReorder` swaps one non-promoted
+  entry with its adjacent non-promoted neighbour and reports `{ moved }`.
+  Listing and delivery order is `priority ASC` for promoted entries followed by
+  `position ASC` for the rest. A restart restores every entry including its
+  kind and holds the queue until a controller attaches.
 - `session.endTurn` — atomically moves a running turn to its terminal state and
   conditionally returns the newly created notification for `completed`/`error`;
   returns no notification when `createNotification=false`, for `aborted`, or

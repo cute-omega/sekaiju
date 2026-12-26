@@ -344,8 +344,10 @@ combined model × reasoning selection (§11).
 
 - Every control is keyboard-reachable with Tab
 - Composer stop control has `aria-label="Stop generating"`
-- The Composer renders no transcription or speech control; the host speech
-  capability is reachable only from IPC and plugins (ADR 0291).
+- The Composer renders no Host speech (transcription/TTS provider) control;
+  that capability stays reachable only from IPC and plugins (ADR 0291). The
+  separate on-device local voice press-to-talk microphone described in §11.6 is
+  rendered beside the input and requests permission only on its first click.
 - The topbar does not render a separate running-state indicator; the Composer
   submit control and transcript working feedback remain the running-state cues.
 
@@ -3012,8 +3014,9 @@ reasoning-level control.
   different session's queue is not affected by switching sessions. Running with
   an empty draft changes this same submit slot to Stop. Clear the draft to
   expose the immediate-stop action.
-- Queued row: the text, then move up, move down, Send now, edit, and remove.
-  Move up/down swaps the row with its adjacent waiting neighbour and mirrors the
+- Queued row: the text, then move up, move down, Send now, Interject (only
+  while a turn is running), edit, and remove. A `kind = "steer"` row reads as
+  interjecting. Move up/down swaps the row with its adjacent waiting neighbour and mirrors the
   Host's durable `position`; at the waiting-block boundary it is a no-op and
   never crosses into the promoted block. Edit removes the row and returns its
   captured draft — text plus inline file-reference chips — to the composer;
@@ -3207,8 +3210,9 @@ reasoning-level control.
 - Editable text controls never enable browser spellcheck or autocorrect (D145)
 - Send button: `aria-label="Send message"`
 - Stop button: `aria-label="Stop generating"`
-- Queued prompt list: `aria-label="Queued messages"`; each row has an
-  accessible Remove button and a Send now button.
+- Queued prompt list: `aria-label="Queued messages"` plus queue count and
+  interjecting status; each row has accessible move, Send now, Interject (when
+  the turn is running), edit, and remove actions with localized labels.
 - Native file-system drag-over highlights the complete Composer shell with an
   outline that does not change layout; dropping a folder leaves its complete
   path visible in the editable draft, and dropping regular files exposes the
@@ -3254,8 +3258,13 @@ reasoning-level control.
   unknown/custom models without an explicit override, disabled image input, and
   oversized images use the existing canonical `@<path>` file-tool fallback.
   There are no visual previews in MVP.
-- No voice-to-draft input. The opt-in Live Voice path below is separate from
-  the Composer draft and does not restore the hidden Dictation entry.
+- Local voice input is a press-to-talk microphone button beside the input
+  using on-device `@pi-desktop/voice-runtime` transcription (no cloud speech
+  API). Clicking starts/stops listening and shows listening/transcribing/
+  permission/model/microphone errors readably; permission is never requested
+  before the first click. A completed transcription takes the same submission
+  path as typed input (queued while running) rather than staying in the draft.
+  The opt-in Live Voice path below remains separate from the Composer draft.
 
 ### 11.7.1 Live Voice preparation, compact call bar, and details
 

@@ -100,6 +100,29 @@ from pi's steering queue so it cannot execute independently on a later turn.
 An ordinary follow-up stays in the separate Host-owned FIFO until durable turn
 finalization. A steering failure must not terminate the active run.
 
+### 4.0a User interjection (queued steer)
+
+A queue entry promoted as a steering interjection (`turn_queue.kind = 'steer'`,
+`turn/steer` / `session.queueSteer`) uses the same identity validation and
+transcript path as steering, with interruption semantics:
+
+- The tool call already executing is never killed mid-flight; it finishes and
+  keeps its ordinary result row.
+- When that tool call finishes, the remaining calls of the current assistant
+  tool batch are blocked before execution (`terminate: true`) and persisted
+  with `UiMessage.toolStatus = "interrupted"`. The batch ends instead of
+  issuing a normal next model request.
+- The interjection is injected as the next user input in the same durable
+  turn. The model sees the text prefixed with `用户插话：`; the persisted user
+  row keeps the original content and carries `steering: true` and
+  `interjection: true`.
+- Completed transcript rows remain intact. Runtime/session status reports
+  `interjecting: true` until the queued steering input is consumed or the turn
+  ends. If no tool is executing, the interjection waits for the current
+  assistant response like ordinary steering and continues the same turn.
+- The renderer's immediate stop path is unchanged: it aborts the turn and never
+  clears the persisted queue.
+
 ### 4.1 Session title generation
 
 The core keeps new sessions readable without any model call. Sending the first
