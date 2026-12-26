@@ -231,9 +231,18 @@ MCP 市场只接受无凭据的公网 HTTPS 源和目录端点。Main 在每一�
   `https://`/`wss://`，明文 `http://`/`ws://` 仅限回环开发。
 - 中继请求在 host 上由与 LAN HTTP 相同的鉴权处理器执行，因此 LAN Bearer 令牌、
   请求体/Content-Type 限制以及状态冲突语义仍然生效。Worker 无法访问 host RPC、
-  文件系统或凭据，只能看到帧流量。传输降级顺序为 LAN 直连 → P2P（阶段 8c 预留）
+  文件系统或凭据，只能看到帧流量。传输降级顺序为 LAN 直连 → P2P WebRTC
   → 中继。参见 [23-session-state-tree](/zh-CN/spec/03-runtime/23-session-state-tree)
   §2.9。Worker 部署与测试位于 `workers/web-access-relay/`。
+- **P2P WebRTC 边界**：已配对浏览器可与 Electron main 通过中继房间内的不透明
+  `signal` 帧协商 DataChannel。信令只在 host 与仍处于配对状态的 client 之间转发，
+  单帧上限 16 KiB 且沿用现有帧速率限制，client 撤销后信令被拒绝；Worker 不记录
+  信令。SDP 与 ICE candidate 作为信令元数据对中继可见（包括本地网络候选地址），
+  页面请求/响应载荷只经过 DTLS 加密的 DataChannel，对 Worker 不可见。host 为每个
+  已配对 client id 只维护一条对等连接，并发上限为 8，并在 client 撤销或中继断开时
+  关闭；DataChannel 请求与 LAN/中继一样交给同一个已鉴权的 `WebAccessRequestHandler`。
+  STUN 地址可配置，默认使用两个公共 STUN 服务器；有意不支持 TURN，因此对称 NAT
+  或严格防火墙路径会回退到中继。
 
 ## 9. 主机进程攻击面
 

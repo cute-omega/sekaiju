@@ -581,7 +581,7 @@ switch.
    state and classifies its edge again. Any failure reports the stage and
    leaves a recoverable, observable journal state.
 
-### 2.9 Web access to the state tree (Stage 8a)
+### 2.9 Web access to the state tree (Stages 8a–8c)
 
 - **Opt-in and binding**: settings `webAccess.enabled` defaults to `false`, so
   no listener or token is created until the user enables it. `webAccess.port`
@@ -632,18 +632,55 @@ switch.
   tunnel, keep the token secret, and protect the data directory. The settings
   UI exposes enable, port, and LAN controls, live status and errors, copy-link,
   and regenerate-token actions.
-- **Cross-network relay (Stage 8b)**: transport falls back in the order LAN
-  direct → P2P WebRTC (interface reserved for Stage 8c) → Cloudflare Worker
-  relay. The web client talks to one transport interface,
-  `request(method, path, body)` plus `subscribe(status)`, with `direct`,
-  `relay`, and reserved `p2p` kinds shown by the top connection badge. Direct
-  mode keeps same-origin fetch; relay mode uses versioned WSS frames
-  `{v: 1, id, type: "req" | "res" | "err" | "event", ...}` with auto-increment
-  ids and the same `{error, code}` errors (including `STATE_CONFLICT`). The new
-  setting `webAccess.relayUrl` is optional and defaults to empty (off); remote
-  relays require `https://` or `wss://`, with plain `http://`/`ws://` allowed
-  only for loopback development. When enabled with a relay URL, Electron main
-  opens an outbound
+- **Transport fallback (Stages 8b–8c)**: the web client uses one transport
+  interface, `request(method, path, body)` plus `subscribe(status)`, and falls
+  back in the order LAN direct → P2P WebRTC → Cloudflare Worker relay. The top
+  connection badge shows the current kind: `direct` (直连), `p2p` (P2P), or
+  `relay` (中继). Direct mode keeps same-origin fetch and is selected when the
+  page is served by the desktop listener rather than the relay Worker. When a
+  paired browser has saved relay credentials, relay mode first attempts a
+  direct WebRTC DataChannel for up to 6 seconds, then automatically uses relay
+  data frames if P2P times out, is rejected, or has no WebRTC support. A P2P
+  channel that drops after opening also falls back to relay; requests already
+  in flight over the closed channel fail with `P2P_DISCONNECTED` rather than
+  being replayed. The page never uses `sessionStorage`.
+- **Signaling through the relay**: WebRTC SDP offers/answers and ICE
+  candidates travel as `{v: 1, id, type: "signal", signal, clientId?}` frames
+  over the existing relay WebSocket. The room core only forwards a signal
+  between the host and an actively paired client: client→host frames receive
+  the authenticated `clientId`, host→client frames must name an active
+  `clientId`, and frames from or to a revoked/unknown client are dropped.
+  Signals are capped at 16 KiB per frame (a client over the limit is
+  disconnected with 1009), count toward the existing per-client frame rate
+  limit, and are never logged. Pairing codes, TTL, revocation, and the normal
+  request/response frame behavior are unchanged.
+- **P2P transport and ICE policy**: Electron main owns one `werift`
+  `RTCPeerConnection` per paired client (at most 8 concurrent connections,
+  replaced on a new offer from the same client and closed on client
+  revocation or relay-tunnel disconnect). The browser uses native
+  `RTCPeerConnection` and creates the `pi-web-access-p2p` DataChannel; the host
+  answers and both sides trickle local candidates. The host reports
+  `relay.p2p = { connecting, connected }` in the existing web-access status
+  for the Settings status row. `webAccess.stunUrls` configures STUN servers,
+  defaulting to `stun:stun.cloudflare.com:3478` and
+  `stun:stun.l.google.com:19302`; an empty array uses host candidates only.
+  TURN is not supported, so symmetric NAT or restrictive firewall paths fall
+  back to relay. WebRTC data channels are DTLS-encrypted end to end; the
+  Worker sees only signaling metadata, never page data.
+- **P2P execution stays on the host**: request/response frames received on the
+  DataChannel are handled by the same `WebAccessRequestHandler` as LAN and
+  relay traffic (same bearer token from the post-pair grant, 64 KiB JSON body
+  limit, content-type checks, RPC mapping, and conflict payloads). The relay
+  tunnel remains open for signaling and fallback while P2P is connected. P2P
+  is unavailable on non-Windows hosts.
+- **Cross-network relay (Stage 8b)**: direct mode keeps same-origin fetch;
+  relay mode uses versioned WSS frames
+  `{v: 1, id, type: "req" | "res" | "err" | "event" | "signal", ...}` with
+  auto-increment request ids and the same `{error, code}` errors (including
+  `STATE_CONFLICT`). The new setting `webAccess.relayUrl` is optional and
+  defaults to empty (off); remote relays require `https://` or `wss://`, with
+  plain `http://`/`ws://` allowed only for loopback development. When enabled
+  with a relay URL, Electron main opens an outbound
   `wss://<relay>/ws?role=host&room=<roomId>&token=<deviceToken>` connection.
   `roomId` and `deviceToken` are generated persistently in
   `<data_dir>/web-access-relay.json` with owner-only permissions, separate from

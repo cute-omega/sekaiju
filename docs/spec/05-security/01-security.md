@@ -345,9 +345,23 @@ host-core. They do not change the loopback-only rule above.
   as LAN HTTP, so the LAN bearer token, body/content-type limits, and state
   conflict semantics still apply. The Worker has no host RPC, filesystem, or
   credential access; it only sees framed traffic. Transport fallback is LAN
-  direct → P2P (reserved for Stage 8c) → relay. See
+  direct → P2P WebRTC → relay. See
   [23-session-state-tree](../03-runtime/23-session-state-tree.md) §2.9.
   Worker deployment and tests live in `workers/web-access-relay/`.
+- **P2P WebRTC boundary**: paired browser peers can negotiate a DataChannel
+  with Electron main through opaque `signal` frames on the relay room.
+  Signaling is accepted only between the host and an actively paired client,
+  is capped at 16 KiB per frame under the existing frame rate limit, and is
+  dropped after client revocation; the Worker never logs it. SDP and ICE
+  candidates are visible to the relay as signaling metadata (including local
+  network candidates), while page request/response payloads travel only over
+  the DTLS-encrypted DataChannel and are not visible to the Worker. The host
+  allows one peer connection per paired client id, caps concurrent connections
+  at 8, closes them on client revocation or relay disconnect, and runs every
+  DataChannel request through the same authenticated `WebAccessRequestHandler`
+  as LAN and relay paths. STUN URLs are configurable and default to two public
+  STUN servers; TURN is deliberately unsupported, so symmetric NAT or strict
+  firewall paths fall back to the relay.
 
 ## 9. Host process attack surface
 
