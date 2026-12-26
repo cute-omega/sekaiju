@@ -27,7 +27,9 @@ function hostEmittedCodes() {
     codes.add(m[1]);
   }
   for (const m of rpc.matchAll(/plan_rpc_err\("([A-Z][A-Z0-9_]+)/g)) codes.add(m[1]);
-  const tools = read("crates/host-core/src/tools/mod.rs");
+  // Only production code: the inline test module builds fixtures like
+  // `("PHASE7_OVERLAY_SET".into(), ...)` that look like emitted codes.
+  const tools = read("crates/host-core/src/tools/mod.rs").split("\n#[cfg(test)]\nmod tests")[0];
   for (const m of tools.matchAll(/\(\s*"([A-Z][A-Z0-9_]+)"\.into\(\)\s*,/g)) codes.add(m[1]);
   for (const m of tools.matchAll(/ToolError::new\(\s*"([A-Z][A-Z0-9_]+)"/g)) codes.add(m[1]);
   const ignore = read("crates/host-core/src/tools/ignore_rules.rs");

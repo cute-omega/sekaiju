@@ -93,6 +93,8 @@ does not turn temporary thread pressure into a host process exit.
 | code | retriable | meaning |
 |---|---|---|
 | `AGENT_BUSY` | no | session already has active turn; leftover subagents after a terminal parent error do not keep the session busy (D352) |
+| `PERMISSION_DENIED` | no | session-state switch or collaboration call refused: caller lacks the required permission |
+| `STATE_INCOMPLETE` | no | a state switch could not capture or restore a complete session state |
 | `AGENT_NOT_FOUND` | no | session missing |
 | `TURN_NOT_FOUND` | no | turn id invalid |
 | `TURN_ABORTED` | no | turn aborted by user/system |

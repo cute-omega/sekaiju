@@ -92,6 +92,10 @@ export const ErrorCodes = {
   LIVE_AUDIO_BACKPRESSURE: "LIVE_AUDIO_BACKPRESSURE",
   LIVE_EXECUTION_NOT_CONNECTED: "LIVE_EXECUTION_NOT_CONNECTED",
   AGENT_BUSY: "AGENT_BUSY",
+  /** Session-state switch or collaboration call refused: caller lacks permission. */
+  PERMISSION_DENIED: "PERMISSION_DENIED",
+  /** A state switch could not capture or restore a complete session state. */
+  STATE_INCOMPLETE: "STATE_INCOMPLETE",
   AGENT_NOT_FOUND: "AGENT_NOT_FOUND",
   TURN_NOT_FOUND: "TURN_NOT_FOUND",
   TURN_ABORTED: "TURN_ABORTED",
