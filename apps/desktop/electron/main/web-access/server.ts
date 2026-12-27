@@ -382,12 +382,16 @@ export class WebAccessRequestHandler {
   }
 
   /**
-   * Public read-only share pages (`GET /share/<token>`). No web-access
-   * credential is involved: the token in the path is the capability, the host
-   * stores only its hash, and every lookup counts a view. Share pages are
-   * served only by this local listener (not relayed).
+   * Public read-only share pages and data (`GET /share/<token>` and
+   * `GET /share/<token>/api/...`). No web-access credential is involved: the
+   * token in the path is the capability, the host stores only its hash, and
+   * every page lookup counts a view. Share routes are served only by the local
+   * listener (not relayed).
    */
-  private async handleShare(rawToken: string): Promise<WebAccessResponse> {
+  private async handleShare(rawPath: string): Promise<WebAccessResponse> {
+    const slash = rawPath.indexOf("/");
+    const rawToken = slash < 0 ? rawPath : rawPath.slice(0, slash);
+    const suffix = slash < 0 ? "" : rawPath.slice(slash);
     let token: string;
     try {
       token = decodeURIComponent(rawToken);
@@ -397,28 +401,74 @@ export class WebAccessRequestHandler {
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(token)) {
       return this.errorResponse(404, "NOT_FOUND", "share not found");
     }
-    let page: unknown;
+    if (suffix === "") {
+      let page: unknown;
+      try {
+        page = await this.call("share.page", { token });
+      } catch {
+        return this.errorResponse(404, "NOT_FOUND", "share not found or expired");
+      }
+      const html =
+        page && typeof page === "object"
+          ? (page as { html?: unknown }).html
+          : undefined;
+      if (typeof html !== "string" || html.length === 0) {
+        return this.errorResponse(404, "NOT_FOUND", "share not found or expired");
+      }
+      return {
+        status: 200,
+        headers: {
+          ...this.baseHeaders(),
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy": SHARE_PAGE_CSP,
+        },
+        body: html,
+      };
+    }
+    if (suffix !== "/api" && !suffix.startsWith("/api/")) {
+      return this.errorResponse(404, "NOT_FOUND", "not found");
+    }
+    const resource = suffix === "/api" || suffix === "/api/share"
+      ? "share"
+      : suffix === "/api/transcript"
+        ? "transcript"
+        : suffix === "/api/stateTree" || suffix === "/api/states"
+          ? "stateTree"
+          : suffix === "/api/artifacts"
+            ? "artifact"
+            : null;
+    if (!resource) {
+      return this.errorResponse(404, "NOT_FOUND", "not found");
+    }
+    let view: unknown;
     try {
-      page = await this.call("share.page", { token });
+      view = await this.call("share.view", { token });
     } catch {
       return this.errorResponse(404, "NOT_FOUND", "share not found or expired");
     }
-    const html =
-      page && typeof page === "object"
-        ? (page as { html?: unknown }).html
-        : undefined;
-    if (typeof html !== "string" || html.length === 0) {
+    if (!view || typeof view !== "object" || Array.isArray(view)) {
       return this.errorResponse(404, "NOT_FOUND", "share not found or expired");
     }
-    return {
-      status: 200,
-      headers: {
-        ...this.baseHeaders(),
-        "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": SHARE_PAGE_CSP,
-      },
-      body: html,
+    const payload = view as {
+      share?: unknown;
+      title?: unknown;
+      scope?: unknown;
+      data?: unknown;
     };
+    if (
+      typeof payload.scope !== "string" ||
+      payload.data === undefined ||
+      payload.share === undefined
+    ) {
+      return this.errorResponse(404, "NOT_FOUND", "share not found or expired");
+    }
+    if (resource === "share") {
+      return this.json(200, payload);
+    }
+    if (payload.scope !== resource) {
+      return this.errorResponse(404, "NOT_FOUND", "not found");
+    }
+    return this.json(200, payload.data);
   }
 
   private tokenMatches(provided: string): boolean {

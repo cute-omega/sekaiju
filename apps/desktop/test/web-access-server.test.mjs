@@ -723,3 +723,72 @@ test("share pages are public read-only GET routes with no web-access credential"
   });
   assert.equal(relayed.status, 404);
 });
+
+test("share API routes expose only the matching read-only scope data", async (t) => {
+  const token = "C".repeat(43);
+  const transcript = {
+    sessionId: "s1",
+    title: "Shared transcript",
+    messages: [{ id: "m1", role: "user", content: "hi", createdAt: "2026-12-27T00:00:00.000Z" }],
+  };
+  const view = {
+    share: { id: "sh1", sessionId: "s1", scope: "transcript", viewCount: 0 },
+    title: "Shared transcript",
+    scope: "transcript",
+    data: transcript,
+  };
+  const ctx = await startServer({
+    handlers: {
+      "share.page": () => {
+        throw new Error("api must not count a page view");
+      },
+      "share.view": ({ token: supplied }) => {
+        if (supplied !== token) throw new Error("NOT_FOUND");
+        return view;
+      },
+    },
+  });
+  t.after(ctx.cleanup);
+
+  const api = await fetch(`${ctx.base}/share/${token}/api/transcript`);
+  assert.equal(api.status, 200);
+  assert.match(api.headers.get("content-type"), /application\/json/);
+  assert.equal(api.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await readJson(api), transcript);
+  assert.equal(ctx.calls.length, 1);
+  assert.deepEqual(ctx.calls[0], { method: "share.view", params: { token } });
+
+  const share = await fetch(`${ctx.base}/share/${token}/api/share`);
+  assert.equal(share.status, 200);
+  assert.deepEqual(await readJson(share), view);
+
+  const wrongScope = await fetch(`${ctx.base}/share/${token}/api/stateTree`);
+  assert.equal(wrongScope.status, 404);
+  const unknown = await fetch(`${ctx.base}/share/${token}/api/unknown`);
+  assert.equal(unknown.status, 404);
+  const post = await fetch(`${ctx.base}/share/${token}/api/transcript`, {
+    method: "POST",
+  });
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.get("allow"), "GET");
+  assert.equal(ctx.calls.length, 3);
+
+  const missing = await fetch(`${ctx.base}/share/${"D".repeat(43)}/api/transcript`);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await readJson(missing), {
+    error: "share not found or expired",
+    code: "NOT_FOUND",
+  });
+
+  const handler = new WebAccessRequestHandler({
+    dataDir: ctx.dataDir,
+    call: async () => view,
+  });
+  const relayed = await handler.handle({
+    method: "GET",
+    url: `/share/${token}/api/transcript`,
+    headers: {},
+    transport: "relay",
+  });
+  assert.equal(relayed.status, 404);
+});
