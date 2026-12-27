@@ -545,7 +545,7 @@ fn schema_v33_migrates_to_usage_events_without_touching_sessions() {
         db.conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     assert!(crate::db::migration_backup_path(&path, 33).exists());
     let has_table: bool = db

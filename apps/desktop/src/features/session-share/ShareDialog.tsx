@@ -299,9 +299,9 @@ export function ShareDialog({
                       </span>
                     </div>
                     <div className="share-item-meta">
-                      <span>{t("share.createdAt")}: {share.createdAt}</span>
+                      <span>{t("share.createdLabel")}: {share.createdAt}</span>
                       <span>
-                        {t("share.expiresAt")}: {share.expiresAt ?? t("share.ttlNever")}
+                        {t("share.expiresLabel")}: {share.expiresAt ?? t("share.ttlNever")}
                       </span>
                     </div>
                     {state === "active" ? (

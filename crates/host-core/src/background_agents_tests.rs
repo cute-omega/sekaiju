@@ -111,7 +111,7 @@ fn v30_fixture_migrates_turn_queue_and_creates_background_agents() {
         db.conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     assert!(migration_backup_path(&path, 30).exists());
     assert_eq!(
@@ -150,7 +150,7 @@ fn v30_fixture_migrates_turn_queue_and_creates_background_agents() {
             .conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     assert_eq!(
         reopened.kv_get("test", "keep").unwrap(),

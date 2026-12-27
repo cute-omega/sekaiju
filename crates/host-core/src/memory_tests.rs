@@ -94,7 +94,7 @@ fn v29_to_v30_migration_is_additive_and_idempotent() {
         db.conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     assert!(migration_backup_path(&path, 29).exists());
     assert_eq!(
@@ -120,7 +120,7 @@ fn v29_to_v30_migration_is_additive_and_idempotent() {
             .conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     assert_eq!(
         reopened.kv_get("test", "keep").unwrap(),

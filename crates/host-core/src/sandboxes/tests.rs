@@ -34,7 +34,7 @@ async fn schema_v31_migrates_to_sandbox_tables_without_losing_sessions() {
         db.conn()
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     let has_table: bool = db
         .conn()
