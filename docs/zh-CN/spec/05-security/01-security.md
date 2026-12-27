@@ -217,6 +217,11 @@ MCP 市场只接受无凭据的公网 HTTPS 源和目录端点。Main 在每一�
 - 端点只代理既有状态树读取、切换与 fork 的 host RPC（不增加新的 host 能力），
   JSON 请求体上限 64 KiB，校验 `Content-Type`，并返回 `Cache-Control: no-store`。
   参见 [23-session-state-tree](/zh-CN/spec/03-runtime/23-session-state-tree) §2.9。
+- 分享链接（`GET /share/<token>` 与只读 `/share/<token>/api/...`）是能力 URL：
+  仅保存 token 的 SHA-256 哈希，原始链接只显示一次，过期/撤销/未知 token 统一返回
+  `404`，只接受 `GET`（其他方法 `405`），relay 传输拒绝（`404`）。分享页面是无脚本
+  的自包含 HTML 并带严格 CSP，省略 system prompt 与工具参数，脱敏凭据形态文本，且
+  不记录访问者信息。参见 [29-share-links](/zh-CN/spec/03-runtime/29-share-links)。
 
 ### 8.2 跨网中继边界
 

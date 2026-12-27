@@ -68,24 +68,42 @@ The local web-access listener serves `GET /share/<token>` without the
 web-access credential: the token in the path is the capability. The route
 returns the rendered HTML with `Content-Type: text/html; charset=utf-8` and a
 strict CSP (`default-src 'none'; style-src 'unsafe-inline'; img-src data:`).
-Only `GET` is allowed; any other method is `405`. The route is refused on the
-relay transport (`404`) — share links work only while the app is running on
-this computer's local web-access address. No visitor information is logged.
+Only `GET` is allowed; any other method is `405`.
+
+Read-only JSON data is available on the same capability path:
+
+- `GET /share/<token>/api/share` -> `{ share, title, scope, data }` metadata
+  plus the scope payload;
+- `GET /share/<token>/api/transcript` -> sanitized transcript (transcript scope
+  only);
+- `GET /share/<token>/api/stateTree` (alias `/api/states`) -> read-only state
+  list (stateTree scope only);
+- `GET /share/<token>/api/artifacts` -> artifact metadata (artifact scope
+  only).
+
+The API routes never increment `view_count` (page visits do), reject
+mismatched scopes and unknown subpaths with `404`, and refuse non-`GET`
+methods with `405`. Missing, malformed, expired, and revoked tokens all return
+`404` with the same body. Share routes are refused on the relay transport
+(`404`) — share links work only while the app is running on this computer's
+local web-access address. No visitor information or share token is logged.
 
 ## 5. UI
 
 The conversation topbar gains a Share & export button (`data-action="open-share"`)
-that opens the Share & export dialog: choose scope and expiry (1 hour, 24 hours,
-never), create a link (shown once with a copy button), list existing links with
-status and view count, revoke an active link, and export Markdown / JSON /
-state-tree HTML through the renderer's blob download. All copy is localized in
-nine locales.
+and the sidebar session menu gains a Share & export entry
+(`data-action="share-session"`); both open the same dialog: choose scope and
+expiry (1 hour, 24 hours, never), create a link (shown once with a copy button),
+list existing links with status and view count, copy a link created in this
+dialog, revoke an active link, and export Markdown / JSON / state-tree HTML
+through the renderer's blob download. All copy is localized in nine locales.
 
 ## 6. Tests
 
 - host-core: share CRUD, token hash lookup, TTL/revocation decisions,
   `view_count`, export snapshots (Markdown, JSON, state tree), redaction and
   system-prompt omission.
-- desktop: `web-access-server` share route (valid, missing, wrong method,
-  invalid token, path traversal, relay refusal); share dialog model and copy in
-  all nine locales; IPC/RPC wiring.
+- desktop: `web-access-server` share page and API routes (valid, missing,
+  wrong method, wrong scope, invalid token, path traversal, relay refusal);
+  share dialog model and copy in all nine locales; IPC/RPC wiring and sidebar
+  menu entry.

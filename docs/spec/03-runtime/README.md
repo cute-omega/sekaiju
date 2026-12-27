@@ -32,3 +32,4 @@
 - [Shared sandbox workspace and shared browser](26-shared-sandbox.md)
 - [Replayable runtime: append-only session event log](27-session-event-log.md)
 - [Usage ledger: tokens, cost estimates, and tool timing](28-usage-ledger.md)
+- [Share links and exports: read-only sharing, Markdown/JSON/state-tree export](29-share-links.md)

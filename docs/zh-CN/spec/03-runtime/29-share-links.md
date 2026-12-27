@@ -60,19 +60,33 @@ token 为 32 字节随机数，base64url 编码（43 字符）。`share.create` 
 本机 web-access 监听器提供 `GET /share/<token>`，不需要 web-access 凭据：路径里的
 token 就是能力。路由返回渲染后的 HTML，`Content-Type: text/html; charset=utf-8`，
 并带严格 CSP（`default-src 'none'; style-src 'unsafe-inline'; img-src data:`）。
-只允许 `GET`，其他方法返回 `405`。relay 传输上该路由被拒绝（`404`）——分享链接只在
-本机应用运行、通过本机 web-access 地址访问时有效。不记录任何访问者信息。
+只允许 `GET`，其他方法返回 `405`。
+
+同一能力路径还提供只读 JSON 数据：
+
+- `GET /share/<token>/api/share` -> `{ share, title, scope, data }` 元数据与范围数据；
+- `GET /share/<token>/api/transcript` -> 脱敏对话（仅 transcript 范围）；
+- `GET /share/<token>/api/stateTree`（别名 `/api/states`）-> 只读状态列表（仅
+  stateTree 范围）；
+- `GET /share/<token>/api/artifacts` -> 产物元数据（仅 artifact 范围）。
+
+API 路由不增加 `view_count`（由页面访问计数）；范围不匹配或未知子路径返回 `404`，
+非 `GET` 方法返回 `405`。缺失、格式错误、过期、已撤销 token 均返回相同内容的
+`404`。relay 传输上分享路由被拒绝（`404`）——分享链接只在本机应用运行、通过本机
+web-access 地址访问时有效。不记录任何访问者信息或分享 token。
 
 ## 5. 界面
 
-会话顶栏新增「分享与导出」按钮（`data-action="open-share"`），打开分享与导出对话框：
-选择范围与有效期（1 小时 / 24 小时 / 永久）、生成链接（只显示一次，带复制按钮）、
-列出已有链接（状态与访问次数）、撤销有效链接，以及通过渲染器 blob 下载导出
-Markdown / JSON / 状态树 HTML。文案九套语言齐全。
+会话顶栏新增「分享与导出」按钮（`data-action="open-share"`），侧边栏会话菜单新增
+「分享与导出」入口（`data-action="share-session"`），两者打开同一对话框：选择范围与
+有效期（1 小时 / 24 小时 / 永久）、生成链接（只显示一次，带复制按钮）、列出已有链接
+（状态与访问次数）、复制本次对话框中创建的链接、撤销有效链接，以及通过渲染器 blob
+下载导出 Markdown / JSON / 状态树 HTML。文案九套语言齐全。
 
 ## 6. 测试
 
 - host-core：分享 CRUD、token 哈希查找、TTL/撤销判定、`view_count`、导出快照
   （Markdown、JSON、状态树）、脱敏与 system prompt 省略。
-- 桌面端：`web-access-server` 分享路由（有效、不存在、方法错误、非法 token、路径
-  穿越、relay 拒绝）；分享对话框模型与九套语言文案；IPC/RPC 接线。
+- 桌面端：`web-access-server` 分享页面与 API 路由（有效、不存在、方法错误、范围
+  不匹配、非法 token、路径穿越、relay 拒绝）；分享对话框模型与九套语言文案；
+  IPC/RPC 接线与侧边栏菜单入口。

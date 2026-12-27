@@ -1663,3 +1663,23 @@ prices/currency and tokens are present; otherwise `costEstimate` and `currency`
 are `null`. Missing usage leaves token fields `null` and exposes
 `usageUnavailableProviders`. No prompt or response content is stored in
 `usage_events` or returned by these methods.
+
+## Share and export RPC (schema v35)
+
+Read-only share links are stored in `shares`; only the SHA-256 hash of each
+token is persisted and the raw link is returned once by `share.create`.
+
+| Method | Params | Result |
+|---|---|---|
+| `share.create` | `sessionId`, `scope` (`transcript` / `stateTree` / `artifact`), optional `ttlSeconds` (1..31536000; omitted/null = never) | `{ share, url }`; `url` contains the one-time token |
+| `share.list` | `sessionId` | `{ shares }` metadata (`active`, `expiresAt`, `revokedAt`, `viewCount`) without token or hash |
+| `share.revoke` | `id` | `{ ok, share }`; revocation is immediate and idempotent |
+| `share.page` | `token` | `{ share, title, scope, html }`; increments `viewCount`; expired/revoked/unknown tokens return `NOT_FOUND` |
+| `share.view` | `token` | `{ share, title, scope, data }`; sanitized read-only payload without incrementing `viewCount` |
+| `session.export` | `sessionId`, `format` (`markdown` / `json`) | `{ format, filename, mimeType, text }`; system messages and secrets are omitted/redacted |
+| `stateTree.export` | `sessionId` | `{ format: "html", filename, mimeType, text }` self-contained offline read-only HTML |
+
+The local web-access listener exposes `GET /share/<token>` (HTML) and
+`GET /share/<token>/api/...` (read-only data) without the web-access token;
+relay transport refuses these routes with `404`.
+

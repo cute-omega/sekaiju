@@ -1207,3 +1207,23 @@ schedule，Manual 转 Hourly 继续使用现有默认间隔行为。
 | `usage.today` | 无 | 本地日历日的同构范围结果 |
 
 设置 `usage` 在读取时规范化、写入时校验：`retentionDays`（默认 90，1..3650）以及 `pricing` 条目 `{ providerId, modelId, inputPerMillion?, cachedPerMillion?, outputPerMillion?, currency? }`。只有存在匹配条目且所需价格/币种和 token 齐全时才计算成本；否则 `costEstimate` 与 `currency` 为 `null`。缺失用量会让 token 字段保持 `null`，并暴露 `usageUnavailableProviders`。`usage_events` 不保存 prompt 或响应内容，这些方法也不会返回它们。
+
+## 分享与导出 RPC（schema v35）
+
+只读分享链接保存在 `shares` 表中；仅持久化 token 的 SHA-256 哈希，原始链接只在
+`share.create` 时返回一次。
+
+| 方法 | 参数 | 结果 |
+|---|---|---|
+| `share.create` | `sessionId`、`scope`（`transcript` / `stateTree` / `artifact`）、可选 `ttlSeconds`（1..31536000；省略/null 表示永不过期） | `{ share, url }`；`url` 含一次性 token |
+| `share.list` | `sessionId` | `{ shares }` 元数据（`active`、`expiresAt`、`revokedAt`、`viewCount`），不含 token 或哈希 |
+| `share.revoke` | `id` | `{ ok, share }`；立即生效且幂等 |
+| `share.page` | `token` | `{ share, title, scope, html }`；`viewCount` 加一；过期/撤销/未知 token 返回 `NOT_FOUND` |
+| `share.view` | `token` | `{ share, title, scope, data }`；脱敏只读数据，不增加 `viewCount` |
+| `session.export` | `sessionId`、`format`（`markdown` / `json`） | `{ format, filename, mimeType, text }`；省略 system 消息并脱敏密钥 |
+| `stateTree.export` | `sessionId` | `{ format: "html", filename, mimeType, text }` 自包含、离线、只读 HTML |
+
+本机 web-access 监听器提供 `GET /share/<token>`（HTML）与
+`GET /share/<token>/api/...`（只读数据），不需要 web-access token；relay 传输以
+`404` 拒绝这些路由。
+

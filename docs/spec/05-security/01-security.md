@@ -324,6 +324,14 @@ host-core. They do not change the loopback-only rule above.
   RPCs (no new host capability), cap JSON bodies at 64 KiB, validate
   `Content-Type`, and return `Cache-Control: no-store`. See
   [23-session-state-tree](../03-runtime/23-session-state-tree.md) §2.9.
+- Share links (`GET /share/<token>` and read-only `/share/<token>/api/...`)
+  are capability URLs: only the SHA-256 token hash is stored, the raw link is
+  shown once, expired/revoked/unknown tokens return a uniform `404`, only
+  `GET` is accepted (`405` otherwise), and relay transport is refused (`404`).
+  Share pages are script-free self-contained HTML with a strict CSP, omit
+  system prompts and tool arguments, redact credential-shaped text, and do not
+  log visitor information. See
+  [29-share-links](../03-runtime/29-share-links.md).
 
 ### 8.2 Cross-network relay boundary
 
