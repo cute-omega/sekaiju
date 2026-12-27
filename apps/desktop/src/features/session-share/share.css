@@ -117,3 +117,9 @@
   gap: 10px;
   font-variant-numeric: tabular-nums;
 }
+
+.share-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

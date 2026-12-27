@@ -57,7 +57,8 @@ export function ShareDialog({
   const [ttl, setTtl] = useState<ShareTtlChoice>("hour");
   const [busy, setBusy] = useState(false);
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [createdUrls, setCreatedUrls] = useState<Record<string, string>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
   const [actionError, setActionError] = useState(false);
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -82,6 +83,8 @@ export function ShareDialog({
   useEffect(() => {
     setShares([]);
     setCreatedUrl(null);
+    setCreatedUrls({});
+    setCopiedId(null);
     void load();
     return () => {
       requestId.current += 1;
@@ -108,7 +111,7 @@ export function ShareDialog({
   const create = async () => {
     setBusy(true);
     setActionError(false);
-    setCopied(false);
+    setCopiedId(null);
     try {
       const result = await api.createShare({
         sessionId,
@@ -116,6 +119,10 @@ export function ShareDialog({
         ttlSeconds: SHARE_TTL_SECONDS[ttl],
       });
       setCreatedUrl(result.url);
+      setCreatedUrls((current) => ({
+        ...current,
+        [result.share.id]: result.url,
+      }));
       await load();
     } catch {
       setActionError(true);
@@ -124,11 +131,11 @@ export function ShareDialog({
     }
   };
 
-  const copy = async () => {
-    if (!createdUrl) return;
+  const copy = async (url: string | null | undefined, id: string) => {
+    if (!url) return;
     try {
-      await navigator.clipboard.writeText(createdUrl);
-      setCopied(true);
+      await navigator.clipboard.writeText(url);
+      setCopiedId(id);
     } catch {
       setActionError(true);
     }
@@ -249,9 +256,13 @@ export function ShareDialog({
                 <code className="share-link" title={createdUrl}>
                   {createdUrl}
                 </code>
-                <Button type="button" onClick={() => void copy()}>
+                <Button
+                  type="button"
+                  data-action="copy-created-share-link"
+                  onClick={() => void copy(createdUrl, "created")}
+                >
                   <IconCopy size={14} aria-hidden />
-                  {copied ? t("share.copied") : t("share.copy")}
+                  {copiedId === "created" ? t("share.copied") : t("share.copy")}
                 </Button>
               </div>
             </div>
@@ -294,9 +305,29 @@ export function ShareDialog({
                       </span>
                     </div>
                     {state === "active" ? (
-                      <Button type="button" onClick={() => void revoke(share.id)}>
-                        {t("share.revoke")}
-                      </Button>
+                      <div className="share-item-actions">
+                        {createdUrls[share.id] ? (
+                          <Button
+                            type="button"
+                            data-action="copy-share-link"
+                            onClick={() =>
+                              void copy(createdUrls[share.id], share.id)
+                            }
+                          >
+                            <IconCopy size={14} aria-hidden />
+                            {copiedId === share.id
+                              ? t("share.copied")
+                              : t("share.copy")}
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          data-action="revoke-share"
+                          onClick={() => void revoke(share.id)}
+                        >
+                          {t("share.revoke")}
+                        </Button>
+                      </div>
                     ) : null}
                   </li>
                 );

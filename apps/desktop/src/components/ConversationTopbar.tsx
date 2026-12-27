@@ -215,7 +215,9 @@ export function ConversationTopbar({
               <IconActivity size={15} />
             </TooltipButton>
           ) : null}
-          {activeSessionId && !isRemoteSession(activeSession) ? (
+          {activeSessionId &&
+          !isRemoteSession(activeSession) &&
+          activeSession?.source !== "pi-native" ? (
             <TooltipButton
               type="button"
               className="ct-icon-btn"
@@ -273,7 +275,10 @@ export function ConversationTopbar({
               onClose={() => setSessionTreeOpen(false)}
             />
           ) : null}
-          {shareOpen && activeSessionId && !isRemoteSession(activeSession) ? (
+          {shareOpen &&
+          activeSessionId &&
+          !isRemoteSession(activeSession) &&
+          activeSession?.source !== "pi-native" ? (
             <ShareDialog
               sessionId={activeSessionId}
               sessionTitle={activeSession?.title}

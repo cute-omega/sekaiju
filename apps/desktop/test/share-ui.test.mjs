@@ -74,6 +74,12 @@ test("share dialog wires share RPCs and export RPCs", async () => {
   const topbar = await read("../src/components/ConversationTopbar.tsx");
   assert.ok(topbar.includes("ShareDialog"));
   assert.ok(topbar.includes('data-action="open-share"'));
+
+  const sidebar = await read("../src/components/Sidebar.tsx");
+  assert.ok(sidebar.includes('data-action="share-session"'));
+  assert.ok(sidebar.includes("<ShareDialog"));
+  assert.ok(dialog.includes('data-action="revoke-share"'));
+  assert.ok(dialog.includes('data-action="copy-share-link"'));
 });
 
 test("all nine locales provide complete share dialog copy", async () => {

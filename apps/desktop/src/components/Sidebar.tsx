@@ -86,6 +86,7 @@ import { useArmedDelete } from "../hooks/use-armed-delete";
 import { ProjectDeleteDialog } from "./ProjectDeleteDialog";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import { EventLogDialog } from "../features/session-events/EventLogDialog";
+import { ShareDialog } from "../features/session-share/ShareDialog";
 import { useUpdateState } from "../hooks/use-update-state";
 import {
   IconArchive,
@@ -296,6 +297,7 @@ export function Sidebar({
   const [sessionMenu, setSessionMenu] = useState<string | null>(null);
   const [renameFor, setRenameFor] = useState<SessionSummary | null>(null);
   const [eventLogFor, setEventLogFor] = useState<SessionSummary | null>(null);
+  const [shareFor, setShareFor] = useState<SessionSummary | null>(null);
   const [editProjectFor, setEditProjectFor] = useState<ProjectEntry | null>(null);
   const [deleteProjectFor, setDeleteProjectFor] = useState<ProjectEntry | null>(null);
   // Which row menu item is armed for its second, confirming click.
@@ -2254,6 +2256,20 @@ export function Sidebar({
               running={Boolean(runningSessions[session.id])}
               onDone={() => closeMenus(false)}
             />
+            {session.source !== "pi-native" && !isRemoteSession(session) ? (
+              <button
+                type="button"
+                role="menuitem"
+                data-action="share-session"
+                onClick={() => {
+                  closeMenus(false);
+                  setShareFor(session);
+                }}
+              >
+                <IconGlobe size={14} />
+                {t("share.open")}
+              </button>
+            ) : null}
             <button
               type="button"
               role="menuitem"
@@ -2688,6 +2704,13 @@ export function Sidebar({
         <EventLogDialog
           session={eventLogFor}
           onClose={() => setEventLogFor(null)}
+        />
+      ) : null}
+      {shareFor ? (
+        <ShareDialog
+          sessionId={shareFor.id}
+          sessionTitle={shareFor.title}
+          onClose={() => setShareFor(null)}
         />
       ) : null}
       {editProjectFor ? (
