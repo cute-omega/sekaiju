@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const koEntries: ChangelogEntry[] = [
   {
+    version: "0.22.0",
+    date: "2026-12-28",
+    highlights: [
+      "공유 및 내보내기: 세션과 상태 트리는 읽기 전용 링크(/share/<token>)로 공유하거나 바로 내보낼 수 있으며, 사이드바 세션 메뉴에 공유 및 내보내기가 추가되었습니다.",
+      "데이터 디렉터리가 ~/.sekaiju(개발 빌드는 ~/.sekaiju-dev)로 옮겨지고 첫 실행 시 자동으로 마이그레이션됩니다. 같은 볼륨은 이름을 바꾸고, 다른 볼륨은 복사·검증 후 원본을 삭제하며, 실패하면 이전 디렉터리로 돌아갑니다.",
+      "처음 사용할 때 ~/.pi와 작업 영역의 .pi 설정(모델, 프롬프트 템플릿, 지침, 확장, 세션)을 데이터 디렉터리로 한 번만 가져와 목록을 기록하며, 이후에는 가져온 사본만 읽습니다.",
+      "UI와 문서에 남아 있던 PI-Desktop 브랜드를 归元千树 / Sekaiju로 통일했습니다.",
+      "의존성 업그레이드: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest 등과 관련 보안 권고.",
+    ],
+  },
+  {
     "version": "0.21.0",
     "date": "2026-12-27",
     "highlights": [

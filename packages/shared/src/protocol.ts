@@ -9,7 +9,7 @@ export const APP_ID = "io.github.cute-omega.sekaiju";
 export const APP_INSTALLATION_NAME = "PI-Desktop";
 /** User-visible English product name; localized catalogues override it. */
 export const APP_NAME = "Sekaiju";
-export const APP_VERSION = "0.21.0";
+export const APP_VERSION = "0.22.0";
 
 export const APP_MENU_COMMANDS = [
   "newTask",

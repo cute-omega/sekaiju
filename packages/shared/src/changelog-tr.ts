@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    "version": "0.22.0",
+    "date": "2026-12-28",
+    "highlights": [
+      "Paylaşma ve dışa aktarma: oturumlar ve durum ağaçları salt okunur bağlantılarla (/share/<token>) paylaşılabilir ya da doğrudan dışa aktarılabilir; kenar çubuğu oturum menüsünde artık Paylaş ve dışa aktar var.",
+      "Veri dizini ~/.sekaiju (~/.sekaiju-dev geliştirme için) olur ve ilk açılışta otomatik taşınır; aynı birimde adı değiştirilir, farklı birimde kopyalanıp doğrulanır ve kaynak silinir, hata olursa eski dizin korunur.",
+      "İlk kullanımda ~/.pi ve çalışma alanının .pi yapılandırması (modeller, istem şablonları, talimatlar, eklentiler, oturumlar) bir manifestle bir kez veri dizinine alınır; sonrasında yalnızca alınan kopyalar okunur.",
+      "Arayüz ve belgelerde kalan PI-Desktop markası 归元千树 / Sekaiju oldu.",
+      "Bağımlılıklar güncellendi: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest ve daha fazlası; ilgili güvenlik bildirimleri giderildi."
+    ],
+  },
+  {
     "version": "0.21.0",
     "date": "2026-12-27",
     "highlights": [

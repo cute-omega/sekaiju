@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.22.0",
+    date: "2026-12-28",
+    highlights: [
+      "Sharing and export: sessions and state trees can be shared through read-only links (/share/<token>) or exported directly; the sidebar session menu now has Share & export.",
+      "The data directory moves to ~/.sekaiju (~/.sekaiju-dev for development builds) and migrates automatically on first launch; same-volume moves rename in place, cross-volume moves copy, verify, then remove the source, and failures fall back to the old directory.",
+      "On first use the ~/.pi and workspace .pi configuration (models, prompt templates, instructions, extensions, sessions) is imported once into the data directory with a manifest; runtime reads only the imported copies afterwards.",
+      "Remaining PI-Desktop branding in the UI and documentation is now 归元千树 / Sekaiju.",
+      "Upgraded dependencies: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest and more, addressing their security advisories.",
+    ],
+  },
+  {
     version: "0.21.0",
     date: "2026-12-27",
     highlights: [

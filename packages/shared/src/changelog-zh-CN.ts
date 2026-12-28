@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.22.0",
+    date: "2026-12-28",
+    highlights: [
+      "分享与导出：会话和状态树可以生成只读分享链接（/share/<token>），也可以直接导出；侧边栏会话菜单新增「分享与导出」。",
+      "数据目录迁到 ~/.sekaiju（开发版 ~/.sekaiju-dev），首次启动自动迁移；同盘重命名，跨盘复制校验后删除旧目录，失败则退回旧目录。",
+      "首次使用时把 ~/.pi 与工作区的 .pi 配置（模型、提示词模板、指令、扩展、会话）一次性导入数据目录并记录清单，之后只读导入后的副本。",
+      "界面与文档里残留的 PI-Desktop 品牌统一为「归元千树 / Sekaiju」。",
+      "升级了一批依赖：dompurify、electron、katex、vite、ws、undici、es-toolkit、fast-uri、parse5、protobufjs、semver、tar、cross-spawn、minimatch、vitest 等，并修补对应安全公告。",
+    ],
+  },
+  {
     version: "0.21.0",
     date: "2026-12-27",
     highlights: [

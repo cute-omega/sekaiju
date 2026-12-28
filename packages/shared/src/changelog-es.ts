@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.22.0",
+    date: "2026-12-28",
+    highlights: [
+      "Compartir y exportar: las sesiones y los árboles de estado pueden compartirse mediante enlaces de solo lectura (/share/<token>) o exportarse directamente; el menú de sesión de la barra lateral incluye ahora Compartir y exportar.",
+      "El directorio de datos pasa a ~/.sekaiju (~/.sekaiju-dev en desarrollo) y se migra automáticamente en el primer inicio; en el mismo volumen se renombra, entre volúmenes se copia, se verifica y luego se elimina el origen, y si falla se vuelve al directorio antiguo.",
+      "En el primer uso se importan una sola vez al directorio de datos la configuración de ~/.pi y la del .pi del espacio de trabajo (modelos, plantillas de prompts, instrucciones, extensiones, sesiones) con un manifiesto; después solo se leen las copias importadas.",
+      "La marca PI-Desktop restante en la interfaz y la documentación pasa a ser 归元千树 / Sekaiju.",
+      "Dependencias actualizadas: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest y más, atendiendo sus avisos de seguridad.",
+    ],
+  },
+  {
     "version": "0.21.0",
     "date": "2026-12-27",
     "highlights": [
