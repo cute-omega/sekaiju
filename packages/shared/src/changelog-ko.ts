@@ -2,14 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const koEntries: ChangelogEntry[] = [
   {
-    version: "0.22.0",
-    date: "2026-12-28",
-    highlights: [
+    "version": "0.22.0",
+    "date": "2026-12-28",
+    "highlights": [
       "공유 및 내보내기: 세션과 상태 트리는 읽기 전용 링크(/share/<token>)로 공유하거나 바로 내보낼 수 있으며, 사이드바 세션 메뉴에 공유 및 내보내기가 추가되었습니다.",
-      "데이터 디렉터리가 ~/.sekaiju(개발 빌드는 ~/.sekaiju-dev)로 옮겨지고 첫 실행 시 자동으로 마이그레이션됩니다. 같은 볼륨은 이름을 바꾸고, 다른 볼륨은 복사·검증 후 원본을 삭제하며, 실패하면 이전 디렉터리로 돌아갑니다.",
-      "처음 사용할 때 ~/.pi와 작업 영역의 .pi 설정(모델, 프롬프트 템플릿, 지침, 확장, 세션)을 데이터 디렉터리로 한 번만 가져와 목록을 기록하며, 이후에는 가져온 사본만 읽습니다.",
+      "데이터 디렉터리가 ~/.sekaiju(개발 빌드는 ~/.sekaiju-dev)로 옮겨집니다. 첫 실행 시 기존 ~/.pi-desktop이나 ~/.pi가 있으면 마법사가 떠서 마이그레이션/가져올 범위(기존 데이터 디렉터리, ~/.pi 설정)를 선택하거나 건너뛸 수 있습니다. 선택은 import-decision.json에 기록되며, 설정의 가져오기 및 마이그레이션 섹션에서 언제든지 다시 가져오거나 마법사를 다시 열 수 있습니다.",
+      "기존 데이터 디렉터리 마이그레이션: 같은 볼륨에서는 이름을 바꾸고, 다른 볼륨에서는 복사·검증 후 원본을 삭제하며, 대상에 이미 사용자 데이터가 있으면 덮어쓰지 않습니다.",
+      "~/.pi 설정(모델, 프롬프트 템플릿, 지침, 확장, 세션)은 마법사를 통해 목록과 함께 데이터 디렉터리로 가져오며, 이후에는 가져온 사본만 읽습니다. 작업 영역의 .pi 설정은 작업 영역을 열 때 한 번 가져옵니다.",
       "UI와 문서에 남아 있던 PI-Desktop 브랜드를 归元千树 / Sekaiju로 통일했습니다.",
-      "의존성 업그레이드: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest 등과 관련 보안 권고.",
+      "의존성 업그레이드(Dependabot 경고 모두 해소): dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest 등.",
     ],
   },
   {

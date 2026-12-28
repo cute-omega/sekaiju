@@ -2,14 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
-    version: "0.22.0",
-    date: "2026-12-28",
-    highlights: [
+    "version": "0.22.0",
+    "date": "2026-12-28",
+    "highlights": [
       "Compartir y exportar: las sesiones y los árboles de estado pueden compartirse mediante enlaces de solo lectura (/share/<token>) o exportarse directamente; el menú de sesión de la barra lateral incluye ahora Compartir y exportar.",
-      "El directorio de datos pasa a ~/.sekaiju (~/.sekaiju-dev en desarrollo) y se migra automáticamente en el primer inicio; en el mismo volumen se renombra, entre volúmenes se copia, se verifica y luego se elimina el origen, y si falla se vuelve al directorio antiguo.",
-      "En el primer uso se importan una sola vez al directorio de datos la configuración de ~/.pi y la del .pi del espacio de trabajo (modelos, plantillas de prompts, instrucciones, extensiones, sesiones) con un manifiesto; después solo se leen las copias importadas.",
+      "El directorio de datos pasa a ~/.sekaiju (~/.sekaiju-dev en desarrollo). En el primer inicio, si se encuentra un ~/.pi-desktop o un ~/.pi antiguo, un asistente permite elegir qué migrar o importar (el directorio de datos antiguo y/o la configuración de ~/.pi) o saltar; la elección se guarda en import-decision.json y la sección Importar y migrar de los ajustes permite reimportar o reabrir el asistente en cualquier momento.",
+      "Migración del directorio de datos antiguo: en el mismo volumen se renombra, entre volúmenes se copia, se verifica y se elimina el origen; nunca se sobrescribe un destino que ya tiene datos del usuario.",
+      "La configuración de ~/.pi (modelos, plantillas de prompts, instrucciones, extensiones, sesiones) se importa con el asistente y un manifiesto; después solo se lee la copia importada, y la configuración .pi de cada espacio de trabajo se importa una vez al abrirlo.",
       "La marca PI-Desktop restante en la interfaz y la documentación pasa a ser 归元千树 / Sekaiju.",
-      "Dependencias actualizadas: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest y más, atendiendo sus avisos de seguridad.",
+      "Dependencias actualizadas (todos los avisos de Dependabot cerrados): dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest y más.",
     ],
   },
   {

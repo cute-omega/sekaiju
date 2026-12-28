@@ -6,10 +6,11 @@ export const zhCNEntries: ChangelogEntry[] = [
     date: "2026-12-28",
     highlights: [
       "分享与导出：会话和状态树可以生成只读分享链接（/share/<token>），也可以直接导出；侧边栏会话菜单新增「分享与导出」。",
-      "数据目录迁到 ~/.sekaiju（开发版 ~/.sekaiju-dev），首次启动自动迁移；同盘重命名，跨盘复制校验后删除旧目录，失败则退回旧目录。",
-      "首次使用时把 ~/.pi 与工作区的 .pi 配置（模型、提示词模板、指令、扩展、会话）一次性导入数据目录并记录清单，之后只读导入后的副本。",
+      "数据目录迁到 ~/.sekaiju（开发版 ~/.sekaiju-dev）。首次启动时如果检测到旧的 ~/.pi-desktop 或 ~/.pi，会弹出向导让用户勾选要迁移/导入的范围（旧数据目录、~/.pi 配置），也可以跳过；选择写入 import-decision.json，设置页的「导入与迁移」区块随时可以重新导入或重新打开向导。",
+      "旧数据目录迁移：同盘重命名，跨盘复制校验后删除旧目录；目标已有用户数据时不覆盖。",
+      "~/.pi 配置（模型、提示词模板、指令、扩展、会话）经向导导入数据目录并记录清单，之后只读导入后的副本；工作区的 .pi 配置在打开工作区时一次性导入。",
       "界面与文档里残留的 PI-Desktop 品牌统一为「归元千树 / Sekaiju」。",
-      "升级了一批依赖：dompurify、electron、katex、vite、ws、undici、es-toolkit、fast-uri、parse5、protobufjs、semver、tar、cross-spawn、minimatch、vitest 等，并修补对应安全公告。",
+      "升级了一批依赖（Dependabot 告警清零）：dompurify、electron、katex、vite、ws、undici、es-toolkit、fast-uri、parse5、protobufjs、semver、tar、cross-spawn、minimatch、vitest 等。",
     ],
   },
   {

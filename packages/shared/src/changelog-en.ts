@@ -6,10 +6,11 @@ export const enEntries: ChangelogEntry[] = [
     date: "2026-12-28",
     highlights: [
       "Sharing and export: sessions and state trees can be shared through read-only links (/share/<token>) or exported directly; the sidebar session menu now has Share & export.",
-      "The data directory moves to ~/.sekaiju (~/.sekaiju-dev for development builds) and migrates automatically on first launch; same-volume moves rename in place, cross-volume moves copy, verify, then remove the source, and failures fall back to the old directory.",
-      "On first use the ~/.pi and workspace .pi configuration (models, prompt templates, instructions, extensions, sessions) is imported once into the data directory with a manifest; runtime reads only the imported copies afterwards.",
-      "Remaining PI-Desktop branding in the UI and documentation is now 归元千树 / Sekaiju.",
-      "Upgraded dependencies: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest and more, addressing their security advisories.",
+      "The data directory moves to ~/.sekaiju (~/.sekaiju-dev for development builds). On first launch, if a legacy ~/.pi-desktop or ~/.pi is found, a wizard lets the user pick what to migrate or import (the legacy data directory and/or the ~/.pi configuration) or skip; the choice is stored in import-decision.json, and the Import & migration section in settings can re-import or reopen the wizard at any time.",
+      "Legacy data directory migration: renames on the same volume, copies, verifies and removes the source across volumes, and never overwrites a destination that already holds user data.",
+      "The ~/.pi configuration (models, prompt templates, instructions, extensions, sessions) is imported into the data directory through the wizard with a manifest, after which only the imported copy is read; workspace .pi configurations are imported once when the workspace is opened.",
+      "The remaining PI-Desktop branding in the UI and documentation is now 归元千树 / Sekaiju.",
+      "Dependencies upgraded (clearing all Dependabot alerts): dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest and more.",
     ],
   },
   {

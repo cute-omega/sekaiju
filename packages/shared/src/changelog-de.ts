@@ -2,14 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
-    version: "0.22.0",
-    date: "2026-12-28",
-    highlights: [
+    "version": "0.22.0",
+    "date": "2026-12-28",
+    "highlights": [
       "Teilen und Export: Sitzungen und Zustandsbäume lassen sich als schreibgeschützte Links (/share/<token>) teilen oder direkt exportieren; das Sitzungsmenü der Seitenleiste enthält jetzt „Teilen & exportieren“.",
-      "Das Datenverzeichnis wandert nach ~/.sekaiju (~/.sekaiju-dev für Entwicklungs-Builds) und wird beim ersten Start automatisch migriert; auf demselben Laufwerk wird umbenannt, über Laufwerke kopiert, geprüft und die Quelle danach entfernt, bei Fehlern bleibt das alte Verzeichnis.",
-      "Beim ersten Start werden die ~/.pi- und Workspace-.pi-Konfigurationen (Modelle, Prompt-Vorlagen, Anweisungen, Erweiterungen, Sitzungen) einmalig ins Datenverzeichnis importiert und mit einem Manifest erfasst; danach liest die Laufzeit nur noch die importierten Kopien.",
+      "Das Datenverzeichnis wandert nach ~/.sekaiju (~/.sekaiju-dev für Entwicklungs-Builds). Beim ersten Start erscheint ein Assistent, wenn ein altes ~/.pi-desktop oder ~/.pi gefunden wird: Der Nutzer wählt, was migriert bzw. importiert wird (altes Datenverzeichnis und/oder ~/.pi-Konfiguration) oder überspringt den Schritt; die Wahl steht in import-decision.json, und der Abschnitt „Importieren und migrieren“ in den Einstellungen kann jederzeit neu importieren oder den Assistenten wieder öffnen.",
+      "Migration des alten Datenverzeichnisses: auf demselben Laufwerk wird umbenannt, über Laufwerke kopiert, geprüft und die Quelle entfernt; ein Ziel mit vorhandenen Nutzerdaten wird nie überschrieben.",
+      "Die ~/.pi-Konfiguration (Modelle, Prompt-Vorlagen, Anweisungen, Erweiterungen, Sitzungen) wird über den Assistenten mit Manifest importiert; danach wird nur die importierte Kopie gelesen, Workspace-.pi-Konfigurationen werden beim Öffnen des Workspace einmalig importiert.",
       "Die letzten PI-Desktop-Brandings in Oberfläche und Dokumentation heißen jetzt 归元千树 / Sekaiju.",
-      "Abhängigkeiten aktualisiert: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest und mehr, inklusive der zugehörigen Sicherheitshinweise.",
+      "Abhängigkeiten aktualisiert (alle Dependabot-Meldungen geschlossen): dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest und mehr.",
     ],
   },
   {

@@ -2,14 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
-    version: "0.22.0",
-    date: "2026-12-28",
-    highlights: [
+    "version": "0.22.0",
+    "date": "2026-12-28",
+    "highlights": [
       "Partage et export : les sessions et les arbres d’état peuvent être partagés par des liens en lecture seule (/share/<token>) ou exportés directement ; le menu de session de la barre latérale propose désormais Partager et exporter.",
-      "Le dossier de données passe à ~/.sekaiju (~/.sekaiju-dev pour le développement) et migre automatiquement au premier lancement ; sur un même volume il est renommé, d’un volume à l’autre il est copié, vérifié puis la source est supprimée, et en cas d’échec l’ancien dossier est conservé.",
-      "Au premier usage, la configuration ~/.pi et celle .pi de l’espace de travail (modèles, modèles de prompt, instructions, extensions, sessions) sont importées une fois dans le dossier de données avec un manifeste ; l’exécution ne lit ensuite que les copies importées.",
+      "Le dossier de données passe à ~/.sekaiju (~/.sekaiju-dev pour le développement). Au premier lancement, si un ancien ~/.pi-desktop ou ~/.pi est détecté, un assistant permet de choisir quoi migrer ou importer (l’ancien dossier de données et/ou la configuration ~/.pi) ou de passer ; le choix est enregistré dans import-decision.json et la section Importer et migrer des paramètres permet de relancer l’import ou de rouvrir l’assistant à tout moment.",
+      "Migration de l’ancien dossier de données : renommage sur le même volume, copie, vérification puis suppression de la source entre volumes ; une destination contenant déjà des données utilisateur n’est jamais écrasée.",
+      "La configuration ~/.pi (modèles, modèles de prompt, instructions, extensions, sessions) est importée par l’assistant avec un manifeste ; l’exécution ne lit ensuite que la copie importée, et la configuration .pi de chaque espace de travail est importée une fois à son ouverture.",
       "La marque PI-Desktop restante dans l’interface et la documentation devient 归元千树 / Sekaiju.",
-      "Mise à jour des dépendances : dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest et d’autres, avec leurs avis de sécurité.",
+      "Mise à jour des dépendances (toutes les alertes Dependabot résolues) : dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest et d’autres.",
     ],
   },
   {

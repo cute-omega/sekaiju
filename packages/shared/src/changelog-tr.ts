@@ -6,10 +6,11 @@ export const trEntries: ChangelogEntry[] = [
     "date": "2026-12-28",
     "highlights": [
       "Paylaşma ve dışa aktarma: oturumlar ve durum ağaçları salt okunur bağlantılarla (/share/<token>) paylaşılabilir ya da doğrudan dışa aktarılabilir; kenar çubuğu oturum menüsünde artık Paylaş ve dışa aktar var.",
-      "Veri dizini ~/.sekaiju (~/.sekaiju-dev geliştirme için) olur ve ilk açılışta otomatik taşınır; aynı birimde adı değiştirilir, farklı birimde kopyalanıp doğrulanır ve kaynak silinir, hata olursa eski dizin korunur.",
-      "İlk kullanımda ~/.pi ve çalışma alanının .pi yapılandırması (modeller, istem şablonları, talimatlar, eklentiler, oturumlar) bir manifestle bir kez veri dizinine alınır; sonrasında yalnızca alınan kopyalar okunur.",
+      "Veri dizini ~/.sekaiju (~/.sekaiju-dev geliştirme için) olur. İlk açılışta eski bir ~/.pi-desktop veya ~/.pi bulunursa, bir sihirbaz hangi kapsamın taşınacağını/içe aktarılacağını (eski veri dizini ve/veya ~/.pi yapılandırması) seçmenize ya da atlamanıza izin verir; seçim import-decision.json dosyasına yazılır ve ayarlardaki İçe aktarma ve taşıma bölümünden istenildiğinde yeniden içe aktarılabilir ya da sihirbaz yeniden açılabilir.",
+      "Eski veri dizini taşıma: aynı birimde adı değiştirilir, farklı birimde kopyalanır, doğrulanır ve kaynak silinir; kullanıcı verisi içeren hedef asla üzerine yazılmaz.",
+      "~/.pi yapılandırması (modeller, istem şablonları, talimatlar, eklentiler, oturumlar) sihirbazla bir manifest üzerinden veri dizinine aktarılır; sonrasında yalnızca içe aktarılan kopya okunur, çalışma alanı .pi yapılandırmaları ise çalışma alanı açıldığında bir kez aktarılır.",
       "Arayüz ve belgelerde kalan PI-Desktop markası 归元千树 / Sekaiju oldu.",
-      "Bağımlılıklar güncellendi: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest ve daha fazlası; ilgili güvenlik bildirimleri giderildi."
+      "Bağımlılıklar güncellendi (tüm Dependabot uyarıları kapatıldı): dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest ve daha fazlası.",
     ],
   },
   {

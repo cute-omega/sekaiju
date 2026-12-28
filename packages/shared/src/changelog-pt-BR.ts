@@ -2,14 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
-    version: "0.22.0",
-    date: "2026-12-28",
-    highlights: [
+    "version": "0.22.0",
+    "date": "2026-12-28",
+    "highlights": [
       "Compartilhar e exportar: sessões e árvores de estado podem ser compartilhadas por links somente leitura (/share/<token>) ou exportadas diretamente; o menu de sessão da barra lateral agora tem Compartilhar e exportar.",
-      "O diretório de dados passa para ~/.sekaiju (~/.sekaiju-dev em desenvolvimento) e migra automaticamente no primeiro início; no mesmo volume é renomeado, entre volumes é copiado, verificado e a origem é removida, e em caso de falha o diretório antigo é mantido.",
-      "No primeiro uso, a configuração ~/.pi e a .pi do espaço de trabalho (modelos, modelos de prompt, instruções, extensões, sessões) são importadas uma vez para o diretório de dados com um manifesto; depois, o runtime lê apenas as cópias importadas.",
+      "O diretório de dados passa para ~/.sekaiju (~/.sekaiju-dev em desenvolvimento). No primeiro início, se um ~/.pi-desktop ou ~/.pi antigo for encontrado, um assistente permite escolher o que migrar ou importar (o diretório de dados antigo e/ou a configuração ~/.pi) ou pular; a escolha fica em import-decision.json e a seção Importar e migrar das configurações permite reimportar ou reabrir o assistente a qualquer momento.",
+      "Migração do diretório de dados antigo: no mesmo volume é renomeado, entre volumes é copiado, verificado e a origem é removida; um destino que já tenha dados do usuário nunca é sobrescrito.",
+      "A configuração ~/.pi (modelos, modelos de prompt, instruções, extensões, sessões) é importada pelo assistente com um manifesto; depois, apenas a cópia importada é lida, e a configuração .pi de cada espaço de trabalho é importada uma vez ao abri-lo.",
       "A marca PI-Desktop restante na interface e na documentação passa a ser 归元千树 / Sekaiju.",
-      "Dependências atualizadas: dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest e mais, atendendo aos seus avisos de segurança.",
+      "Dependências atualizadas (todos os avisos do Dependabot resolvidos): dompurify, electron, katex, vite, ws, undici, es-toolkit, fast-uri, parse5, protobufjs, semver, tar, cross-spawn, minimatch, vitest e mais.",
     ],
   },
   {
