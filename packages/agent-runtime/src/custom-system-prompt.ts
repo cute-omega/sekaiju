@@ -5,10 +5,11 @@
  * `APPEND_SYSTEM.md` (append to it) in two locations, discovered
  * independently and each picked as a single winner — project before global:
  *
- * - `<workspace>/.pi/SYSTEM.md` / `.pi/APPEND_SYSTEM.md` (project)
- * - `~/.pi/agent/SYSTEM.md` / `~/.pi/agent/APPEND_SYSTEM.md` (global)
+ * - imported `<workspace>/.pi/SYSTEM.md` / `.pi/APPEND_SYSTEM.md` (project)
+ * - imported `~/.pi/agent/SYSTEM.md` / `~/.pi/agent/APPEND_SYSTEM.md` (global)
  *
- * PI-Desktop follows the same discovery and precedence. One deliberate
+ * Sekaiju reads its one-time imported copies under the data directory instead
+ * of touching pi CLI's live directories. One deliberate
  * deviation, recorded in spec 03-runtime/02-agent-runtime.md §7: replacing
  * the default prompt here means replacing only the product persona block;
  * the runtime's operational rules (tool guidance, collaboration, scratch
@@ -20,8 +21,12 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  ensureWorkspacePiImported,
+  importedPiAgentDir,
+  importedWorkspacePiDir,
+} from "./pi-import.js";
 
 const MAX_PROMPT_BYTES = 64 * 1024;
 
@@ -39,10 +44,13 @@ export type CustomSystemPromptDirs = {
 
 export function customSystemPromptDirs(
   workspaceRoot: string | null | undefined,
+  dataDir?: string,
 ): CustomSystemPromptDirs {
   return {
-    ...(workspaceRoot?.trim() ? { project: join(workspaceRoot.trim(), ".pi") } : {}),
-    global: join(homedir(), ".pi", "agent"),
+    ...(workspaceRoot?.trim()
+      ? { project: importedWorkspacePiDir(workspaceRoot.trim(), dataDir) }
+      : {}),
+    global: importedPiAgentDir(dataDir),
   };
 }
 
@@ -79,8 +87,12 @@ async function readFirst(
 export async function loadCustomSystemPrompt(
   workspaceRoot: string | null | undefined,
   dirs?: CustomSystemPromptDirs,
+  options: { dataDir?: string } = {},
 ): Promise<CustomSystemPrompt | undefined> {
-  const resolved = dirs ?? customSystemPromptDirs(workspaceRoot);
+  if (!dirs) {
+    await ensureWorkspacePiImported(workspaceRoot, { dataDir: options.dataDir });
+  }
+  const resolved = dirs ?? customSystemPromptDirs(workspaceRoot, options.dataDir);
   const replace = await readFirst(resolved, "SYSTEM.md");
   const append = await readFirst(resolved, "APPEND_SYSTEM.md");
   return replace || append ? { ...(replace ? { replace } : {}), ...(append ? { append } : {}) } : undefined;

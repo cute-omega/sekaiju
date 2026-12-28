@@ -1,5 +1,9 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
+import {
+  importedPiAgentDir,
+  importedPiLegacyModelsPath,
+} from "@pi-desktop/agent-runtime";
 import path from "node:path";
 import {
   draftMatchesExisting,
@@ -18,6 +22,8 @@ import {
 export type ModelConfigScanOptions = {
   homeDir?: string;
   env?: ModelConfigImportEnv;
+  /** Sekaiju data directory holding the one-time imported pi configuration. */
+  dataDir?: string;
 };
 
 async function readText(filePath: string): Promise<string | null> {
@@ -39,12 +45,16 @@ export async function scanModelConfigs(
 ): Promise<ModelConfigImportDraft[]> {
   const home = options.homeDir ?? os.homedir();
   const env = options.env ?? process.env;
+  const dataDir =
+    options.dataDir?.trim() ||
+    process.env.PI_DESKTOP_DATA_DIR?.trim() ||
+    path.join(home, ".sekaiju");
   const [ccSwitch, claude, opencode, codex, pi] = await Promise.all([
     scanCcSwitch(home, env),
     scanClaude(home),
     scanOpenCode(home, env),
     scanCodex(home, env),
-    scanPi(home, env),
+    scanPi(dataDir, env),
   ]);
   const extra = [...claude, ...opencode, ...codex, ...pi].filter(
     (draft) => !ccSwitch.some((candidate) => draftMatchesExisting(draft, [candidate])),
@@ -82,12 +92,12 @@ async function scanCodex(
 }
 
 async function scanPi(
-  home: string,
+  dataDir: string,
   env: ModelConfigImportEnv,
 ): Promise<ModelConfigImportDraft[]> {
   const models =
-    (await readJson(path.join(home, ".pi", "agent", "models.json"))) ??
-    (await readJson(path.join(home, ".pi", "models.json")));
+    (await readJson(path.join(importedPiAgentDir(dataDir), "models.json"))) ??
+    (await readJson(importedPiLegacyModelsPath(dataDir)));
   return parsePiModelConfig(models, env);
 }
 

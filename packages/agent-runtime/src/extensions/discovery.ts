@@ -10,6 +10,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import type { TrustedExtensionSource, TrustedExtensionSpec } from "./types.js";
+import { importedPiAgentDir, importedWorkspacePiDir } from "../pi-import.js";
 
 const EXTENSION_FILE_EXTENSIONS = new Set([".ts", ".js", ".mjs", ".mts"]);
 
@@ -164,10 +165,12 @@ export function discoverManualPath(target: string): TrustedExtensionSpec[] {
 }
 
 export type DiscoverTrustedExtensionsInput = {
-  /** `~/.pi/agent` or a test override. */
-  agentDir: string;
-  /** Workspace root; project extensions live under `<workspace>/.pi/extensions`. */
+  /** Imported `~/.pi/agent` copy or a test override. */
+  agentDir?: string;
+  /** Workspace root; project extensions live in its imported `.pi` copy. */
   projectPath?: string;
+  /** Data directory holding imported pi configuration. */
+  dataDir?: string;
   /** Paths the user added by hand. */
   manualPaths?: string[];
 };
@@ -185,9 +188,15 @@ export function discoverTrustedExtensions(
       out.push(spec);
     }
   };
-  add(discoverExtensionsInDir(join(input.agentDir, "extensions"), "user"));
+  const agentDir = input.agentDir ?? importedPiAgentDir(input.dataDir);
+  add(discoverExtensionsInDir(join(agentDir, "extensions"), "user"));
   if (input.projectPath) {
-    add(discoverExtensionsInDir(join(input.projectPath, ".pi", "extensions"), "project"));
+    add(
+      discoverExtensionsInDir(
+        join(importedWorkspacePiDir(input.projectPath, input.dataDir), "extensions"),
+        "project",
+      ),
+    );
   }
   for (const manual of input.manualPaths ?? []) add(discoverManualPath(manual));
   return out;

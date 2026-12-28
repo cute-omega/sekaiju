@@ -1,6 +1,6 @@
 import { readFile, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { importedPiAgentDir } from "./pi-import.js";
 
 const INSTRUCTION_FILE_NAMES = [
   "AGENTS.override.md",
@@ -12,8 +12,7 @@ const INSTRUCTION_FILE_NAMES = [
 // oversized global file can never starve project instructions.
 const MAX_GLOBAL_INSTRUCTION_BYTES = 32 * 1024;
 const MAX_PROJECT_INSTRUCTION_BYTES = 32 * 1024;
-const GLOBAL_INSTRUCTION_PATH = join(homedir(), ".pi", "agent", "AGENTS.md");
-const GLOBAL_INSTRUCTION_SOURCE = "~/.pi/agent/AGENTS.md";
+const GLOBAL_INSTRUCTION_SOURCE = "~/.sekaiju/imported/pi/agent/AGENTS.md";
 
 export type ProjectInstruction = {
   source: string;
@@ -24,8 +23,8 @@ export type ProjectInstructions = {
   entries: ProjectInstruction[];
 };
 
-export function globalInstructionPath(): string {
-  return GLOBAL_INSTRUCTION_PATH;
+export function globalInstructionPath(dataDir?: string): string {
+  return join(importedPiAgentDir(dataDir), "AGENTS.md");
 }
 
 function isWithinRoot(root: string, path: string): boolean {
@@ -150,11 +149,12 @@ export async function loadProjectInstructions(
 export async function loadInstructionChain(
   workspaceRoot: string | null | undefined,
   workspacePath?: string,
-  globalPath = GLOBAL_INSTRUCTION_PATH,
+  globalPath?: string,
+  dataDir?: string,
 ): Promise<ProjectInstructions | undefined> {
   const entries: ProjectInstruction[] = [];
   try {
-    const content = (await readFile(globalPath, "utf8")).trim();
+    const content = (await readFile(globalPath ?? globalInstructionPath(dataDir), "utf8")).trim();
     if (content) {
       entries.push(
         limitInstruction(GLOBAL_INSTRUCTION_SOURCE, content, MAX_GLOBAL_INSTRUCTION_BYTES)

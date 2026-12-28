@@ -11,13 +11,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const { scanModelConfigs } = await import("../electron/main/importers/model-config.ts");
 
-test("scanModelConfigs reads Claude Code, OpenCode, Codex, and Pi stores", async () => {
+test("scanModelConfigs reads Claude Code, OpenCode, Codex, and imported Pi stores", async () => {
   const home = await mkdtemp(join(tmpdir(), "pi-model-import-"));
   await mkdir(join(home, ".claude"), { recursive: true });
   await mkdir(join(home, ".config", "opencode"), { recursive: true });
   await mkdir(join(home, ".local", "share", "opencode"), { recursive: true });
   await mkdir(join(home, ".codex"), { recursive: true });
-  await mkdir(join(home, ".pi", "agent"), { recursive: true });
+  await mkdir(join(home, ".sekaiju", "imported", "pi", "agent"), { recursive: true });
 
   await writeFile(
     join(home, ".claude", "settings.json"),
@@ -53,7 +53,7 @@ wire_api = "chat"
 `,
   );
   await writeFile(
-    join(home, ".pi", "agent", "models.json"),
+    join(home, ".sekaiju", "imported", "pi", "agent", "models.json"),
     JSON.stringify({
       providers: {
         custom: {
@@ -173,12 +173,12 @@ test("scanModelConfigs keeps same-endpoint CC Switch profiles with different key
 // the "pi" scanner so the authoritative file wins.
 test("scanModelConfigs keeps the pi native config authoritative when a cc-switch snapshot exists", async () => {
   const home = await mkdtemp(join(tmpdir(), "pi-cc-switch-pi-"));
-  await mkdir(join(home, ".pi", "agent"), { recursive: true });
+  await mkdir(join(home, ".sekaiju", "imported", "pi", "agent"), { recursive: true });
   await mkdir(join(home, ".cc-switch"), { recursive: true });
 
   // Newer, authoritative pi config with ten models.
   await writeFile(
-    join(home, ".pi", "agent", "models.json"),
+    join(home, ".sekaiju", "imported", "pi", "agent", "models.json"),
     JSON.stringify({
       providers: {
         "opencode-go": {
@@ -222,3 +222,23 @@ test("scanModelConfigs keeps the pi native config authoritative when a cc-switch
   assert.equal(piDrafts[0].modelIds.length, 10);
   assert.ok(piDrafts[0].modelIds.includes("m10"));
 });
+
+test("scanModelConfigs never reads ~/.pi when the imported copy is missing", async () => {
+  const home = await mkdtemp(join(tmpdir(), "pi-model-import-legacy-"));
+  await mkdir(join(home, ".pi", "agent"), { recursive: true });
+  await writeFile(
+    join(home, ".pi", "agent", "models.json"),
+    JSON.stringify({
+      providers: {
+        legacy: {
+          baseUrl: "https://legacy.example/v1",
+          api: "openai-completions",
+          models: [{ id: "legacy-model" }],
+        },
+      },
+    }),
+  );
+  const drafts = await scanModelConfigs({ homeDir: home, env: {} });
+  assert.equal(drafts.some((draft) => draft.source === "pi"), false);
+});
+

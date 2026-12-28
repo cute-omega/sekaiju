@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { importedPiAgentDir } from "@pi-desktop/agent-runtime";
 import type {
   ExternalSessionSummary,
   ImportedSession,
@@ -9,7 +9,9 @@ import type {
 } from "./types";
 import { importedSessionId, toIso, truncateTitle } from "./types";
 
-const SESSIONS_DIR = path.join(os.homedir(), ".pi", "agent", "sessions");
+function sessionsDir(): string {
+  return path.join(importedPiAgentDir(), "sessions");
+}
 
 interface PiEntry {
   type?: string;
@@ -76,15 +78,16 @@ export const piImporter: SessionImporter = {
   source: "pi",
 
   async scan(): Promise<ExternalSessionSummary[]> {
+    const root = sessionsDir();
     let dirs: string[] = [];
     try {
-      dirs = await fs.readdir(SESSIONS_DIR);
+      dirs = await fs.readdir(root);
     } catch {
       return [];
     }
     const summaries: ExternalSessionSummary[] = [];
     for (const dir of dirs) {
-      const dirPath = path.join(SESSIONS_DIR, dir);
+      const dirPath = path.join(root, dir);
       let files: string[] = [];
       try {
         files = (await fs.readdir(dirPath)).filter((f) => f.endsWith(".jsonl"));

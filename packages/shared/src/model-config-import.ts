@@ -3,7 +3,7 @@
  * session importer already scans. Secrets stay on the draft; the public
  * candidate sent to the renderer never includes a key.
  *
- * Explicit import only — D007 still forbids auto-import of `~/.pi`.
+ * Explicit model-config import from the one-time imported pi copy; live `~/.pi` is never read.
  */
 
 import {

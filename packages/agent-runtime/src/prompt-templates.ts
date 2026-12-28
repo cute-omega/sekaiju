@@ -4,14 +4,20 @@
  * removed pi-agent-core harness exports while preserving pi's file and argument
  * conventions.
  *
- * Discovery: `<workspace>/.pi/prompts/*.md` (project) and
+ * Discovery: imported `<workspace>/.pi/prompts/*.md` (project) and imported
  * `~/.pi/agent/prompts/*.md` (user-global); project wins name conflicts.
+ * Sekaiju reads the one-time imported copies under its data directory.
  */
 
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
+import {
+  ensureWorkspacePiImported,
+  importedPiAgentDir,
+  importedWorkspacePiDir,
+} from "./pi-import.js";
 
 export type ComposerTemplateSource = "project" | "user";
 
@@ -66,10 +72,13 @@ function normalizeTemplateName(name: string): string {
 /** Template directories for a workspace (project dir absent without one). */
 export function composerTemplateDirs(
   workspaceRoot: string | null | undefined,
+  dataDir?: string,
 ): ComposerTemplateDirs {
   return {
-    ...(workspaceRoot ? { project: join(workspaceRoot, ".pi", "prompts") } : {}),
-    user: join(homedir(), ".pi", "agent", "prompts"),
+    ...(workspaceRoot
+      ? { project: join(importedWorkspacePiDir(workspaceRoot, dataDir), "prompts") }
+      : {}),
+    user: join(importedPiAgentDir(dataDir), "prompts"),
   };
 }
 
@@ -251,8 +260,12 @@ async function loadTemplatesFromPath(
 export async function loadComposerTemplates(
   workspaceRoot: string | null | undefined,
   overrideDirs?: ComposerTemplateDirs,
+  options: { dataDir?: string } = {},
 ): Promise<{ templates: ComposerTemplate[]; diagnostics: string[] }> {
-  const dirs = overrideDirs ?? composerTemplateDirs(workspaceRoot);
+  if (!overrideDirs) {
+    await ensureWorkspacePiImported(workspaceRoot, { dataDir: options.dataDir });
+  }
+  const dirs = overrideDirs ?? composerTemplateDirs(workspaceRoot, options.dataDir);
   const cwd = workspaceRoot || homedir();
   const inputs: Array<{ path: string; source: ComposerTemplateSource }> = [
     ...(dirs.project ? [{ path: dirs.project, source: "project" as const }] : []),

@@ -7,6 +7,7 @@ import {
   expandSlashInvocation,
   loadComposerTemplates,
 } from "./prompt-templates.js";
+import { importedPiAgentDir, importedWorkspacePiDir } from "./pi-import.js";
 
 describe("expandSlashInvocation", () => {
   const templates = [
@@ -132,10 +133,11 @@ describe("loadComposerTemplates", () => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("derives the project dir from the workspace root", () => {
-    const dirs = composerTemplateDirs("/tmp/ws");
-    expect(dirs.project).toBe(join("/tmp/ws", ".pi", "prompts"));
-    expect(dirs.user.endsWith(join(".pi", "agent", "prompts"))).toBe(true);
-    expect(composerTemplateDirs(null).project).toBeUndefined();
+  it("derives the project dir from the imported workspace root", () => {
+    const dataDir = "/tmp/sekaiju-data";
+    const dirs = composerTemplateDirs("/tmp/ws", dataDir);
+    expect(dirs.project).toBe(join(importedWorkspacePiDir("/tmp/ws", dataDir), "prompts"));
+    expect(dirs.user).toBe(join(importedPiAgentDir(dataDir), "prompts"));
+    expect(composerTemplateDirs(null, dataDir).project).toBeUndefined();
   });
 });

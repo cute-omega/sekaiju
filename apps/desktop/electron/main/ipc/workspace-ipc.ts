@@ -15,6 +15,7 @@ import {
   type WorkspaceFilesRequest,
 } from "@pi-desktop/shared";
 import {
+  importWorkspacePiConfig,
   loadComposerTemplates,
   type ComposerTemplate,
 } from "@pi-desktop/agent-runtime";
@@ -60,6 +61,7 @@ type WorkspaceRecord = { path: string; name: string };
 
 export function createComposerTemplateLoader(
   logger: Pick<Logger, "app">,
+  dataDir?: string,
 ): (root: string | null) => Promise<ComposerTemplate[]> {
   let cache: { key: string; at: number; templates: ComposerTemplate[] } | null = null;
   return async (root) => {
@@ -68,7 +70,7 @@ export function createComposerTemplateLoader(
     if (cache && cache.key === key && now - cache.at < 5000) {
       return cache.templates;
     }
-    const { templates, diagnostics } = await loadComposerTemplates(root);
+    const { templates, diagnostics } = await loadComposerTemplates(root, undefined, { dataDir });
     for (const diagnostic of diagnostics) {
       logger.app("diagnostics", "warn", "composer template diagnostic", { data: diagnostic });
     }
@@ -129,6 +131,13 @@ export function registerWorkspaceIpc({
     });
   };
   const assertMainWindowSender = registrar.assertMainWindowSender;
+  const importWorkspacePi = async (path: string | null | undefined) => {
+    const workspace = path?.trim();
+    if (!workspace || workspace.startsWith("remote-project:")) return;
+    await importWorkspacePiConfig(workspace, { dataDir }).catch((error: unknown) => {
+      console.warn(`Pi workspace configuration import failed: ${String(error)}`);
+    });
+  };
   let composerPickerActive = false;
   let projectPickerActive = false;
 
@@ -217,10 +226,12 @@ export function registerWorkspaceIpc({
         res = (await host.call("workspace.set", { path: seed })) as {
           workspace: { path: string; name: string } | null;
         };
+        await importWorkspacePi(res.workspace?.path ?? seed);
       } catch {
         // ignore seed failures
       }
     }
+    if (res.workspace?.path) await importWorkspacePi(res.workspace.path);
     return { workspace: await withGitBranch(res.workspace) };
   });
   handle(IPC.invoke.projectGroupCreateRemote, async (input: { name?: unknown; hostKey?: unknown; path?: unknown } = {}) => {
@@ -445,7 +456,9 @@ export function registerWorkspaceIpc({
     const res = (await host.call("workspace.set", {
       path: result.filePaths[0],
     })) as { workspace: { path: string; name: string } | null };
-    setCurrentWorkspacePath(res.workspace?.path ?? result.filePaths[0]);
+    const workspacePath = res.workspace?.path ?? result.filePaths[0];
+    await importWorkspacePi(workspacePath);
+    setCurrentWorkspacePath(workspacePath);
     return { workspace: await withGitBranch(res.workspace), canceled: false };
   });
   handle(IPC.invoke.projectPickFolders, async () => {
@@ -505,6 +518,7 @@ export function registerWorkspaceIpc({
     const res = (await host.call("workspace.set", { path })) as {
       workspace: { path: string; name: string } | null;
     };
+    await importWorkspacePi(res.workspace?.path ?? path);
     setCurrentWorkspacePath(res.workspace?.path ?? null);
     return { workspace: await withGitBranch(res.workspace) };
   });

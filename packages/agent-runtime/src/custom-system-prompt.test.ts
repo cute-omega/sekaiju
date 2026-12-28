@@ -6,6 +6,7 @@ import {
   customSystemPromptDirs,
   loadCustomSystemPrompt,
 } from "./custom-system-prompt.js";
+import { importedPiAgentDir, importedWorkspacePiDir } from "./pi-import.js";
 
 let root: string | undefined;
 let globalDir: string | undefined;
@@ -109,7 +110,13 @@ describe("customSystemPromptDirs", () => {
     expect(customSystemPromptDirs("  ").project).toBeUndefined();
   });
 
-  it("points the project dir at <workspace>/.pi", () => {
-    expect(customSystemPromptDirs("/w").project).toBe(join("/w", ".pi"));
+  it("points at the imported pi configuration directories", () => {
+    const dataDir = "/data";
+    expect(customSystemPromptDirs("/w", dataDir).project).toBe(
+      importedWorkspacePiDir("/w", dataDir),
+    );
+    expect(customSystemPromptDirs(null, dataDir).global).toBe(
+      importedPiAgentDir(dataDir),
+    );
   });
 });

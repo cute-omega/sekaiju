@@ -23,6 +23,7 @@ import {
   loadCustomSystemPrompt,
   loadInstructionChain,
   loadSubagentDefinitions,
+  importWorkspacePiConfig,
   modelConfigWithBinding,
   optionalProviderHeaders,
   resolveSubagentProviders,
@@ -450,17 +451,35 @@ export function createSessionLaunchRuntime({
     const workspaceRoot = remoteWorkspace
       ? undefined
       : (sandbox.root ?? (await isolatedWorkspaceRoot(sessionId, session)));
+    const piWorkspaceRoot = remoteWorkspace
+      ? undefined
+      : (workspaceRoot ?? projectPath);
+    if (piWorkspaceRoot) {
+      await importWorkspacePiConfig(piWorkspaceRoot, { dataDir }).catch((error: unknown) => {
+        logger.app("runtime", "warn", "pi workspace configuration import failed", {
+          sessionId,
+          data: String(error),
+        });
+      });
+    }
     let projectInstructions = await loadInstructionChain(
-      remoteWorkspace ? undefined : (workspaceRoot ?? projectPath),
+      piWorkspaceRoot,
+      undefined,
+      undefined,
+      dataDir,
     );
     if (remoteWorkspace) {
       projectInstructions = await loadRemoteWorkspaceInstructions(
         remoteBoot!.workspaceFiles, remoteWorkspace, projectInstructions,
       );
     }
-    // pi-compatible SYSTEM.md / APPEND_SYSTEM.md (issue #542): resolved once
-    // per launch; a change retires the runtime through the reuse match.
-    const customSystemPrompt = await loadCustomSystemPrompt(localInstructionRoot);
+    // Imported pi SYSTEM.md / APPEND_SYSTEM.md: resolved once per launch; a
+    // change retires the runtime through the reuse match.
+    const customSystemPrompt = await loadCustomSystemPrompt(
+      localInstructionRoot,
+      undefined,
+      { dataDir },
+    );
     let projectMemory: string | undefined;
     if (projectPath) {
       try {

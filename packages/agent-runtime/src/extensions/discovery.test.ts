@@ -1,13 +1,13 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  discoverExtensionsInDir,
-  discoverManualPath,
-  discoverTrustedExtensions,
-  resolveExtensionEntries,
-} from "./discovery.js";
+  importWorkspacePiConfig,
+  importedPiAgentDir,
+  importedWorkspacePiDir,
+} from "../pi-import.js";
+import { discoverExtensionsInDir, discoverManualPath, discoverTrustedExtensions, resolveExtensionEntries } from "./discovery.js";
 
 let root: string;
 
@@ -58,16 +58,19 @@ describe("discovery", () => {
     expect(resolveExtensionEntries(join(root, "nowhere"))).toBeUndefined();
   });
 
-  it("orders user, project, manual and dedupes by realpath", () => {
-    const agentDir = join(root, "agent");
+  it("orders user, project, manual and dedupes by realpath from imported roots", async () => {
+    const dataDir = join(root, "data");
+    const agentDir = importedPiAgentDir(dataDir);
     const project = join(root, "proj");
     file(join(agentDir, "extensions", "a.ts"));
     file(join(project, ".pi", "extensions", "b.ts"));
+    await importWorkspacePiConfig(project, { dataDir });
     const manualFile = join(root, "manual", "c.ts");
     file(manualFile);
     const specs = discoverTrustedExtensions({
       agentDir,
       projectPath: project,
+      dataDir,
       manualPaths: [manualFile, join(agentDir, "extensions", "a.ts")],
     });
     expect(specs.map((s) => [s.label, s.source])).toEqual([
@@ -75,6 +78,17 @@ describe("discovery", () => {
       ["b", "project"],
       ["c", "manual"],
     ]);
+    expect(specs[1].root).toBe(join(importedWorkspacePiDir(project, dataDir), "extensions"));
+    expect(existsSync(join(project, ".pi", "extensions", "b.ts"))).toBe(true);
+  });
+
+  it("defaults the user extension root to the imported agent directory", () => {
+    const dataDir = join(root, "data");
+    const agentDir = importedPiAgentDir(dataDir);
+    file(join(agentDir, "extensions", "a.ts"));
+    const specs = discoverTrustedExtensions({ dataDir });
+    expect(specs.map((s) => s.label)).toEqual(["a"]);
+    expect(specs[0].source).toBe("user");
   });
 
   it("treats a manual directory as a package or a loose folder", () => {

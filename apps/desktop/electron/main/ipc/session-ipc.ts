@@ -710,7 +710,7 @@ export function registerSessionIpc({
   );
 
   handle(IPC.invoke.modelConfigImportScan, async () => {
-    const drafts = await scanModelConfigs();
+    const drafts = await scanModelConfigs({ dataDir });
     scannedModelConfigs = new Map(
       drafts.map((draft) => [modelConfigImportKey(draft.source, draft.externalId), draft]),
     );

@@ -3,6 +3,7 @@ import {
   findSubagentProviderSource,
   modelConfigWithBinding,
   loadInstructionChain,
+  importWorkspacePiConfig,
   subagentProviderLookupError,
   classifySidecarCrash,
   sidecarCrashErrorCode,
@@ -384,8 +385,16 @@ export function createSidecarRuntime({
   s.setProjectInstructionResolver(async ({ sessionId, projectPath, path }) => {
     // The root is registered by Electron main from the host-owned session
     // record. The sidecar can provide a target path, never an arbitrary root.
+    if (projectPath && !projectPath.startsWith("remote-project:")) {
+      await importWorkspacePiConfig(projectPath, { dataDir }).catch((error: unknown) => {
+        logger.app("runtime", "warn", "pi workspace configuration import failed", {
+          data: String(error),
+        });
+      });
+    }
     const instructions = projectPath?.startsWith("remote-project:")
-      ? await loadInstructionChain(undefined) : await loadInstructionChain(projectPath, path);
+      ? await loadInstructionChain(undefined, undefined, undefined, dataDir)
+      : await loadInstructionChain(projectPath, path, undefined, dataDir);
     if (!projectPath || !runtimeState.host) return instructions;
     // An isolated session registers its worktree as the root (ADR 0329); the
     // group context stays keyed by the session's project, and the group's

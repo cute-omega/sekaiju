@@ -356,7 +356,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     openPath: (path) => shell.openPath(path),
     stripWinLongPrefix,
   });
-  const loadComposerTemplatesCached = createComposerTemplateLoader(logger);
+  const loadComposerTemplatesCached = createComposerTemplateLoader(logger, dataDir);
   const composerCommandService = registerComposerIpc({
     registrar,
     userMcp,
