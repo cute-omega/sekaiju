@@ -113,11 +113,15 @@ Node 对 pi 的包装：
 
 ## 3. 运行时数据（不在 git 中）
 
-`PI_DESKTOP_DATA_DIR` 可覆盖默认位置：正式打包版为 `~/.pi-desktop`，开发构建为
-`~/.pi-desktop-dev`，`pnpm dev` 借此与正式版并行运行（D599）。
+`PI_DESKTOP_DATA_DIR` 可覆盖默认位置：正式打包版为 `~/.sekaiju`，开发构建为
+`~/.sekaiju-dev`，`pnpm dev` 借此与正式版并行运行（D599）。首次启动会一次性迁移旧的
+`~/.pi-desktop` / `~/.pi-desktop-dev` 目录（同盘重命名，否则复制、校验、重写路径后删除）；
+新目录已存在时不覆盖，迁移失败则继续使用旧目录。`imported/pi/` 保存 `~/.pi/agent`
+与各已打开工作区 `.pi` 配置的一次性副本。
 
 ```text
-~/.pi-desktop/
+~/.sekaiju/
+ ├── imported/pi/            # 一次性复制的 ~/.pi/agent 与工作区 .pi 配置
  ├── pi.sqlite               # single DB, host-core owned (03-runtime/04, D086)
  ├── sessions/               # per-session transcript files (D119)
  ├── artifacts/              # plan and goal checkpoint artifacts

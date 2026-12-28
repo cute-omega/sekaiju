@@ -1151,8 +1151,8 @@ Bash 以及会话具有临时目录时的临时目录规则
 
 ### 7. 3 项目指令链
 
-Electron主流程首先解析全局
-`~/.pi/agent/AGENTS.md`，然后将指令文件投影到
+Electron主流程首先解析导入后的全局
+`<dataDir>/imported/pi/agent/AGENTS.md`（由 `~/.pi/agent/AGENTS.md` 一次性复制），然后将指令文件投影到
 运行时启动时的会话绑定项目根。对于每个项目目录
 按以下顺序最多使用一个非空文件：`AGENTS.override.md`、`AGENTS.md`、
 `CLAUDE.md`，然后是 `.claude/CLAUDE.md`。条目由项目串联而成
@@ -1184,7 +1184,7 @@ sidecar 无法选择不同的根。在一次提示期间，路径解析
 空的、不可读的以及根目录外的指令文件仍会被跳过。全局文件与项目条目各有独立的
 32 KiB UTF-8 预算，过大的全局文件不会挤掉项目指令。超出剩余预算的文件按 UTF-8
 字符边界截断，并在末尾附加
-`[PI-Desktop truncated <source>: loaded the first <n> of <total> bytes; ...]`
+`[Sekaiju truncated <source>: loaded the first <n> of <total> bytes; ...]`
 提示；被截断文件之后的项目文件不再加载。源路径标记在 `# Project instructions` 下。
 sidecar 从不直接读取工作区指令。改变的根链
 在下一个提示时重新创建空闲运行时；嵌套指令已解决

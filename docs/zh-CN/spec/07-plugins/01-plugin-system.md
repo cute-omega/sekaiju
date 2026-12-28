@@ -102,7 +102,7 @@ my-plugin/
 ### 安装位置
 
 ```text
-~/.pi-desktop/plugins/
+~/.sekaiju/plugins/
  ├── installed/
  │ └── <plugin-id>/
  ├── disabled/

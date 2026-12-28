@@ -33,7 +33,7 @@ agent 循环上注册工具、命令和事件处理器。`ExtensionAPI` 契约�
    部分的原因。
 3. 没有授权就不运行。声明了 `contributes.agentExtensions` 却没有 `agent.extension` 的
    manifest 校验不通过；记录的授权中缺少该权限的插件照常加载但跳过其模块并记审计
-   （`plugin.agentExtensions.skipped`）。D007 继续有效：PI-Desktop 永不自动导入 `~/.pi`。
+   （`plugin.agentExtensions.skipped`）。D007 对实时储存继续有效：配置只在首次启动时复制到数据目录，插件与扩展永不从 pi CLI 自动安装。
 4. 项目范围就是插件的激活范围。限定到某些项目的插件只向这些项目的会话贡献模块。v1
    说明：没有独立的项目信任状态，插件范围即信任决定，`project_trust` 不触发。
 5. v1.1 不开放持有 `agent.extension` 的插件在市场分发：该权限只接受本地导入和开发
@@ -112,7 +112,7 @@ Agent 扩展。
 包内依赖目录。绝对 `pi.skills` 路径与后代符号链接会被拒绝；复制保留资源时也拒绝
 符号链接，复制失败会清理部分生成的目录。生成目标以原子方式创建，不能位于所选源目录内。
 
-这是显式本地导入，不是 pi CLI 包管理器：不会自动导入 `~/.pi`，不会读取 CLI
+这是显式本地导入，不是 pi CLI 包管理器：不会从 `~/.pi` 自动安装包，不会读取 CLI
 已安装包注册表，也不会执行 npm 生命周期脚本。声明依赖时，有界安装器只接受 registry
 版本说明和 registry 来源的 npm lockfile，拒绝不安全的包路径和嵌套依赖 spec，禁用 git
 解析，并隔离 npm 的配置/cache 与用户凭据和代理设置。导入包不代表其所有第三方扩展依赖都能执行。

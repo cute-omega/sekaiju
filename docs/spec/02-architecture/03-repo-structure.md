@@ -128,13 +128,19 @@ Cross-boundary contracts:
 
 ## 3. Runtime data (not in git)
 
-`PI_DESKTOP_DATA_DIR` overrides the default location: `~/.pi-desktop` for a
-packaged installation, `~/.pi-desktop-dev` for a development build, which is
-how `pnpm dev` runs beside the packaged app (D599).
+`PI_DESKTOP_DATA_DIR` overrides the default location: `~/.sekaiju` for a
+packaged installation, `~/.sekaiju-dev` for a development build, which is how
+`pnpm dev` runs beside the packaged app (D599). On first start the former
+`~/.pi-desktop` / `~/.pi-desktop-dev` directory is migrated once (same-volume
+rename, or cross-volume copy, verify, relocate, and delete); an existing new
+directory is never overwritten, and a failed migration keeps the old directory
+active. `imported/pi/` holds the one-time copies of `~/.pi/agent` and each
+opened workspace's `.pi` configuration.
 
 ```text
-~/.pi-desktop/
+~/.sekaiju/
  ├── pi.sqlite               # single DB, host-core owned (03-runtime/04, D086)
+ ├── imported/pi/            # one-time copies of ~/.pi/agent and workspace .pi configs
  ├── sessions/               # per-session transcript files (D119)
  ├── artifacts/              # plan and goal checkpoint artifacts
  ├── attachments/            # content-addressed prompt attachment blobs (main)

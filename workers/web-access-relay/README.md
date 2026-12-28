@@ -1,10 +1,10 @@
-# PI-Desktop Web Access Relay
+# Sekaiju Web Access Relay
 
-Optional Cloudflare Worker relay for accessing a PI-Desktop session state tree
+Optional Cloudflare Worker relay for accessing a Sekaiju session state tree
 from another network when direct LAN access or P2P is unavailable.
 
 The Worker serves the same static page as `apps/desktop/resources/web-access`
-and forwards framed requests to a host tunnel that PI-Desktop opens outbound.
+and forwards framed requests to a host tunnel that Sekaiju opens outbound.
 Relayed requests run on the host through the same authenticated state-tree
 handler as LAN HTTP, so the LAN access token is still required.
 
@@ -14,7 +14,7 @@ handler as LAN HTTP, so the LAN access token is still required.
 - `GET /`, `/index.html`, `/app.js`, `/app.css` serve the shared static client.
 - `POST /pair` with `{ "code": "ABCD-2345" }` exchanges a one-time pairing code
   for `{ clientToken, room }`.
-- `WS /ws?role=host&room=<room>&token=<deviceToken>` is opened by PI-Desktop.
+- `WS /ws?role=host&room=<room>&token=<deviceToken>` is opened by Sekaiju.
 - `WS /ws?role=client&room=<room>&token=<clientToken>` is opened by a paired
   browser. A `Authorization: Bearer` header with the same token is also
   accepted.
@@ -65,7 +65,7 @@ cd workers/web-access-relay
 npx wrangler dev
 ```
 
-Set the PI-Desktop setting **Web access → Relay URL** to
+Set the Sekaiju setting **Web access → Relay URL** to
 `http://127.0.0.1:8787` (plain `http`/`ws` relay URLs are only accepted for
 loopback development). Enable web access, then open the pairing code shown in
 Settings and enter it on `http://127.0.0.1:8787/` in another browser.
@@ -105,7 +105,7 @@ Or provide `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` in your shell.
 `new_sqlite_classes`). Note the deployed `https://<name>.<subdomain>.workers.dev`
 URL (or attach your own custom domain).
 
-Then in PI-Desktop **Settings → General → Web access**:
+Then in Sekaiju **Settings → General → Web access**:
 
 1. Enable web access.
 2. Fill **Relay URL** with the deployed `https://…` address and save.

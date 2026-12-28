@@ -190,7 +190,7 @@ unit/integration 测试；代码 pull request 使用有选择且高价值的 E2E
 | 要求 | 详情 |
 |---|---|
 | 平台 | macOS arm64、Intel x64、Windows x64 和 Linux x64 及 arm64 发行目标 (D126/D285、D638 / ADR 0318) |
-| 公司简介 | 干净的 `~/.pi-desktop` 配置文件（无需事先配置） |
+| 公司简介 | 干净的 `~/.sekaiju` 配置文件（无需事先配置） |
 | 固定装置 | 示例项目目录 (`examples/fixtures/sample-project/`) |
 | 示例插件 | 从本地路径加载 `examples/plugins/hello` |
 | 提供商 | 至少一个拥有有效密钥的提供商（测试帐户） |
@@ -287,7 +287,7 @@ task-candidate E2E 从请求工作树运行，但使用主工作区已经准备�
 
 #### E2E-001：应用程序启动并显示主窗口
 
-- **先决条件**：macOS arm64 或 Intel x64；没有先前的 `~/.pi-desktop` 配置文件。对于
+- **先决条件**：macOS arm64 或 Intel x64；没有先前的 `~/.sekaiju` 配置文件。对于
   开发通道、工作区包构建输出不存在或早于
   他们的 TypeScript 来源。
 - **步骤**：1) 启动 PI-Desktop。在开发通道中，使用 `pnpm dev`。
@@ -332,7 +332,7 @@ task-candidate E2E 从请求工作树运行，但使用主工作区已经准备�
 
 #### E2E-004：出现首次运行内联检查表
 
-- **先决条件**：新鲜的配置文件（无 `~/.pi-desktop`）。
+- **先决条件**：新鲜的配置文件（无 `~/.sekaiju`）。
 - **步骤**：1) 在新的配置文件上启动应用程序。 2) 遵守新手引导清单。
 - **预期**：显示内嵌清单； provider/key 项目打开设置
   → Agent，可选插件项打开app-shell Plugins
@@ -1794,7 +1794,7 @@ task-candidate E2E 从请求工作树运行，但使用主工作区已经准备�
 #### E2E-034：NDJSON 日志文件已写入并经过编辑
 
 - **先决条件**：新鲜的个人资料；提供商已配置；一轮聊天结束。
-- **步骤**：1) 通过工具调用运行提示。 2) 打开 `~/.pi-desktop/logs/`。 3) 检查 `app/`、`host/` 和 `agent/` 下的分类文件。
+- **步骤**：1) 通过工具调用运行提示。 2) 打开 `~/.sekaiju/logs/`。 3) 检查 `app/`、`host/` 和 `agent/` 下的分类文件。
 - **预期**：NDJSON 记录与 `ts/level/channel/category/event/message` 一起存在；正常工具调用只产生一条携带 `sessionId`/`toolCallId`、安全工具元数据和有界结果/时长信息的完成或失败记录；中断工具仍可由同一 ID 追踪；没有出现 API key、Authorization 值、原始命令输出或本机绝对路径；每个类别文件在 5 MB 轮换。生命周期、权限、工具、provider、plugin、持久化、更新器和错误记录仍可用，且正常运行不会创建独立的 timing 类别文件。
 - **链接规格**：`03-runtime/09-logging-and-observability.md`
 - **接受**：H（诊断）
@@ -1824,7 +1824,7 @@ task-candidate E2E 从请求工作树运行，但使用主工作区已经准备�
   `TypeError: Cannot convert argument to a ByteString`。
 - **步骤**：1) 启动，使自动更新检查或模型发现发出主进程 `net.fetch` /
   electron-updater 请求。2) 确认没有原生异常对话框。3) 无需关闭任何框；等待
-  下一次更新或发现请求。4) 打开 `~/.pi-desktop/logs/app/runtime.log`。
+  下一次更新或发现请求。4) 打开 `~/.sekaiju/logs/app/runtime.log`。
 - **预期**：不会出现 Electron “A JavaScript error occurred in the main process”
   对话框。应用保持运行、不会退出。`runtime.log` 中有
   `code: "NON_ASCII_HTTP_HEADER"` 且 `recoverable: true` 的错误记录。后续
@@ -3891,7 +3891,7 @@ IPC 请求无法关闭。
   3. 打开项目视图并使用项目的更多菜单来编辑和保存其
      显示 `AGENTS.md`。
   4. 在新会话或空闲会话中提交提示。
-- **预期**：全局编辑器仅针对 `~/.pi/agent/AGENTS.md`。的
+- **预期**：全局编辑器仅针对 `<dataDir>/imported/pi/agent/AGENTS.md`。的
   项目编辑器只能从已知项目的项目中使用 - 查看更多
   菜单并仅针对该项目的根 `AGENTS.md`。两位编辑均显示
   他们解析的路径，保留键入的文本，并通过专用的保存
@@ -6657,7 +6657,7 @@ eleven-tool-round desktop paths are verified by
   日志文件：已有窗口被恢复并聚焦，重复的进程退出，运行中实例的会话列表、进行中
   的轮次和 `pi.sqlite` 都不受影响。步骤 4 作为面向自有数据目录的独立实例正常
   启动。步骤 5 同样正常启动：开发构建使用自己的 `userData` 与
-  `~/.pi-desktop-dev`，既不等待也不打扰正在运行的正式版。步骤 6 干净地启动单个
+  `~/.sekaiju-dev`，既不等待也不打扰正在运行的正式版。步骤 6 干净地启动单个
   实例，证明锁在退出时释放，不会留下过期阻塞。
 - **链接规格**：`03-runtime/07-process-model.md`、
   `08-meta/decisions-log.md`（D236、D599、D002）、ADR 0094
@@ -6699,7 +6699,7 @@ eleven-tool-round desktop paths are verified by
 #### E2E-126：外观卡片选择全局界面字体
 
 - **前置条件**：应用在 macOS 上运行，系统装有与内置令牌栈不同的字体
-  （例如 PingFang SC）；使用干净的 `~/.pi-desktop` 配置。
+  （例如 PingFang SC）；使用干净的 `~/.sekaiju` 配置。
 - **步骤**：
   1) 打开设置 → 常规，确认外观卡片在主题与语言下方显示一个字体行，
      触发器标签为「跟随系统」。
@@ -6732,7 +6732,7 @@ eleven-tool-round desktop paths are verified by
 
 #### E2E-193：外观卡片设置全局文字缩放
 
-- **前置条件**：干净的 `~/.pi-desktop` 配置，并有一条能看到会话内容、输入框和侧栏的对话。
+- **前置条件**：干净的 `~/.sekaiju` 配置，并有一条能看到会话内容、输入框和侧栏的对话。
 - **步骤**：
   1) 打开设置 → 常规，确认外观卡片在字体行下方显示字体大小，「大杯」选中，滑杆为 100%。
   2) 选择「超大杯」。确认会话、输入框、设置标签、侧栏会话标题和 Lucide 图标无需重载即按相对阶一起变大，控件显示 115%。

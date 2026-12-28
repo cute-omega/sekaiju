@@ -51,7 +51,9 @@ so it is neither an `ExtensionAPI` member nor a row in the §5 support matrix.
    `contributes.agentExtensions` without `agent.extension` fails manifest
    validation; a plugin whose recorded grants omit the permission loads with
    its modules skipped and audited (`plugin.agentExtensions.skipped`). D007
-   stays in force: PI-Desktop never auto-imports `~/.pi`.
+   stays in force for live stores: configuration is copied once into the data
+   directory, while plugins and extensions are never auto-installed from the pi
+   CLI.
 4. Project scope is the plugin's activation scope. A plugin limited to some
    projects contributes its modules only to sessions in those projects. v1
    note: there is no separate project trust state, so the plugin scope is the
@@ -204,7 +206,7 @@ and removes a partial copy on failure. The generated destination is created
 atomically and must not be inside the selected source.
 
 This is an explicit local import, not a pi CLI package manager. It never
-automatically imports `~/.pi`, does not read the CLI's installed package
+auto-installs packages from `~/.pi`, does not read the CLI's installed package
 registry, and does not run npm lifecycle scripts. The Skills page separately
 discovers global npm skill candidates as described below. When dependencies
 are declared, the bounded installer accepts only registry version specs and

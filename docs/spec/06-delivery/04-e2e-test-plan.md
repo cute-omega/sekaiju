@@ -719,7 +719,7 @@ levels does not waive the relevant E2E gate.
 | Requirement | Detail |
 |---|---|
 | Platform | macOS arm64 and Intel x64, Windows x64, and Linux x64 and arm64 release targets (D126/D285, D638 / ADR 0318) |
-| Profile | Clean `~/.pi-desktop` profile (no prior config) |
+| Profile | Clean `~/.sekaiju` profile (no prior config) |
 | Fixtures | Sample project directory (`examples/fixtures/sample-project/`) |
 | Sample plugin | `examples/plugins/hello` loaded from local path |
 | Provider | At least one provider with a valid key (test account) |
@@ -1031,7 +1031,7 @@ identify the platform validation still needed.
 
 #### E2E-001: App launches and shows main window
 
-- **Preconditions**: macOS arm64 or Intel x64; no prior `~/.pi-desktop` profile. For the
+- **Preconditions**: macOS arm64 or Intel x64; no prior `~/.sekaiju` profile. For the
   development lane, workspace package build outputs are absent or older than
   their TypeScript sources.
 - **Steps**: 1) Launch PI-Desktop. In the development lane, use `pnpm dev`.
@@ -1089,7 +1089,7 @@ identify the platform validation still needed.
 
 #### E2E-004: First-run inline checklist appears
 
-- **Preconditions**: Fresh profile (no `~/.pi-desktop`).
+- **Preconditions**: Fresh profile (no `~/.sekaiju`).
 - **Steps**: 1) Launch app on fresh profile. 2) Observe onboarding checklist.
 - **Expected**: Inline checklist is displayed; provider/key items open Settings
   → Agent, and the optional plugin item opens the app-shell Plugins
@@ -3930,7 +3930,7 @@ window; opening a normal panel afterward must still work.
 #### E2E-034: NDJSON log files are written and redacted
 
 - **Preconditions**: Fresh profile; provider configured; one chat turn completed.
-- **Steps**: 1) Run a prompt with a tool call. 2) Open `~/.pi-desktop/logs/`. 3) Inspect the categorized files under `app/`, `host/`, and `agent/`.
+- **Steps**: 1) Run a prompt with a tool call. 2) Open `~/.sekaiju/logs/`. 3) Inspect the categorized files under `app/`, `host/`, and `agent/`.
 - **Expected**: NDJSON records exist with `ts/level/channel/category/event/message`; a normal tool call produces one completion or failure record carrying `sessionId`/`toolCallId`, safe tool metadata, and bounded result/duration information; an interrupted tool remains traceable by the same id; no API key, authorization value, raw command output, or local absolute path appears; each category file rotates at 5 MB; lifecycle, permission, tool, provider, plugin, persistence, updater, and error records remain available without creating dedicated timing category files.
 - **Specs linked**: `03-runtime/09-logging-and-observability.md`
 - **Acceptance**: H (diagnostics)
@@ -3965,7 +3965,7 @@ window; opening a normal panel afterward must still work.
 - **Steps**: 1) Launch so the auto-updater check or model discovery issues a
   main-process `net.fetch` / Electron-updater request. 2) Confirm the native
   exception dialog does not appear. 3) Dismiss nothing; wait for a later
-  updater or discovery request. 4) Open `~/.pi-desktop/logs/app/runtime.log`.
+  updater or discovery request. 4) Open `~/.sekaiju/logs/app/runtime.log`.
 - **Expected**: No Electron "A JavaScript error occurred in the main process"
   dialog. The app stays running and does not quit. `runtime.log` contains an
   error record with `code: "NON_ASCII_HTTP_HEADER"` and `recoverable: true`.
@@ -6933,7 +6933,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   3. Open the Projects view and use a project's more menu to edit and save its
      displayed `AGENTS.md`.
   4. Submit a prompt in a new or idle session.
-- **Expected**: The global editor targets only `~/.pi/agent/AGENTS.md`. The
+- **Expected**: The global editor targets only `<dataDir>/imported/pi/agent/AGENTS.md`. The
   project editor is available only from a known project's Projects-view more
   menu and targets only that project's root `AGENTS.md`. Both editors show
   their resolved paths, preserve the typed text, and save through the dedicated
@@ -11123,7 +11123,7 @@ This test plan spec is accepted when:
   duplicate process exits, and the running instance's session list, in-flight
   turn, and `pi.sqlite` are untouched. Step 4 starts normally as an independent
   instance against its own data directory. Step 5 also starts normally: the
-  development build takes its own `userData` and `~/.pi-desktop-dev`, so it
+  development build takes its own `userData` and `~/.sekaiju-dev`, so it
   neither waits for nor disturbs the running packaged app. Step 6 starts a clean
   single instance, proving the lock is released on exit and never leaves a stale
   block.
@@ -11168,7 +11168,7 @@ This test plan spec is accepted when:
 
 - **Preconditions**: App running on macOS with an installed system font
   distinct from the built-in token stack (for example PingFang SC); a clean
-  `~/.pi-desktop` profile.
+  `~/.sekaiju` profile.
 - **Steps**:
   1) Open Settings → General and confirm the Appearance card shows a Font row
      below Theme and Language with a trigger labeled "System default".
@@ -11217,7 +11217,7 @@ This test plan spec is accepted when:
 
 #### E2E-193: Appearance card sets a global type scale
 
-- **Preconditions**: App running with a clean `~/.pi-desktop` profile and an
+- **Preconditions**: App running with a clean `~/.sekaiju` profile and an
   open conversation that shows transcript text, the composer, and the sidebar.
 - **Steps**:
   1) Open Settings → General and confirm the Appearance card shows a Font

@@ -1484,13 +1484,18 @@ tool-call carriers with `model.provider` / `model.id`, not the account row id.
 ### 7.0.1 User custom system prompt files (issue #542)
 
 The `[optional user custom instructions]` layer is the pi-compatible file pair
-`SYSTEM.md` / `APPEND_SYSTEM.md`, discovered per session launch from
-`<workspace>/.pi/` (project) and `~/.pi/agent/` (global), each kind picking a
-single winner with project over global, exactly like pi CLI. A change to the
-resolved content retires the runtime through the reuse match, so the next
-prompt recomposes; the files are not re-read per tool call like the project
-instruction chain. Native-pi sessions keep resolving them through the upstream
-`DefaultResourceLoader` as before.
+`SYSTEM.md` / `APPEND_SYSTEM.md`, resolved per session launch from the
+one-time imported copies of `<workspace>/.pi/` (project) and `~/.pi/agent/`
+(global), each kind picking a single winner with project over global, exactly
+like pi CLI. On first start `~/.pi/agent` is copied into
+`<dataDir>/imported/pi/agent`; each opened workspace's `.pi` is copied once into
+`<dataDir>/imported/pi/workspaces/<hash>/pi`, with a manifest and timestamp.
+Later launches read only those copies and never read live `~/.pi` or `.pi`
+directories again. A change to the resolved content retires the runtime through
+the reuse match, so the next prompt recomposes; the files are not re-read per
+tool call like the project instruction chain. Native-pi sessions keep resolving
+them through the upstream `DefaultResourceLoader` from the imported agent
+directory.
 
 Two deliberate deviations from pi CLI's semantics:
 
@@ -1685,8 +1690,9 @@ same project rules as its session.
 
 ### 7.3 Project instruction chain
 
-The Electron main process first resolves the global
-`~/.pi/agent/AGENTS.md`, then project instruction files inside the
+The Electron main process first resolves the imported global
+`<dataDir>/imported/pi/agent/AGENTS.md` (copied once from
+`~/.pi/agent/AGENTS.md`), then project instruction files inside the
 session-bound project root when a runtime starts. For each project directory it
 uses at most one non-empty file in this order: `AGENTS.override.md`, `AGENTS.md`,
 `CLAUDE.md`, then `.claude/CLAUDE.md`. Entries are concatenated from project
@@ -1720,7 +1726,7 @@ out-of-root files are skipped. The global file and the combined project
 entries have independent 32 KiB UTF-8 budgets, so an oversized global file
 never removes project instructions. A file that exceeds its remaining budget is
 cut on a UTF-8 character boundary and followed by a
-`[PI-Desktop truncated <source>: loaded the first <n> of <total> bytes; ...]`
+`[Sekaiju truncated <source>: loaded the first <n> of <total> bytes; ...]`
 notice; project files after a truncated one are not loaded. Source paths are
 labelled under `# Project instructions`.
 The sidecar never reads workspace instructions directly. A changed root chain

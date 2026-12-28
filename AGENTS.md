@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Policy-Sync: 2026-12-26.3
+Policy-Sync: 2026-12-28.1
 
 Mandatory rules for AI coding agents working in PI-Desktop.
 
@@ -987,10 +987,12 @@ not actually executed.
   destinations use 归元千树 / Sekaiju through the localized catalog. Internal
   identifiers stay stable for data migration and protocol compatibility:
   `PI-Desktop` installation/userData names (`APP_INSTALLATION_NAME`,
-  `~/.pi-desktop`, `PI-Desktop Dev` development profile), `pi-desktop/*` IPC
-  channels, `@pi-desktop/*` package names, `pi-desktop-host-core`,
-  `PI_DESKTOP_*` environment variables, MCP client names/ids, plugin import
-  markers, and persisted storage keys. Changing an internal identifier
+  `PI-Desktop Dev` development profile), `pi-desktop/*` IPC channels,
+  `@pi-desktop/*` package names, `pi-desktop-host-core`, `PI_DESKTOP_*`
+  environment variables, MCP client names/ids, plugin import markers, and
+  persisted storage keys. The on-disk data directories are `~/.sekaiju` and
+  `~/.sekaiju-dev`; the old `~/.pi-desktop` / `~/.pi-desktop-dev` paths are
+  read once only as migration sources. Changing an internal identifier
   requires an explicit migration and compatibility plan.
 
 ---

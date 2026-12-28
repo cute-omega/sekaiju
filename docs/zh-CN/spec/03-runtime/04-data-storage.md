@@ -38,13 +38,20 @@
 
 ## 2. 文件布局
 
-正式打包版把上述目录树放在 `~/.pi-desktop`；开发构建放在 `~/.pi-desktop-dev`，
+正式打包版把上述目录树放在 `~/.sekaiju`；开发构建放在 `~/.sekaiju-dev`，
 因为正式版与 `pnpm dev` 是两个需要同时运行的安装（D599、ADR 0094）。
 `PI_DESKTOP_DATA_DIR` 会整体替换任一默认根目录，并在作为子进程环境变量传给
-host-core 之前被解析为绝对路径。
+host-core 之前被解析为绝对路径。首次启动会一次性迁移旧的
+`~/.pi-desktop` / `~/.pi-desktop-dev` 目录（同盘重命名，跨盘复制、校验、重写路径后
+删除）；新目录已存在时不覆盖，迁移失败则回退旧目录。
+
+`imported/pi/` 保存 `~/.pi/agent`（以及旧的 `~/.pi/models.json`）和各已打开工作区
+`.pi` 的一次性副本及清单与时间。运行时之后只读这些副本，不再读取实时的 `~/.pi`
+或工作区 `.pi`。
 
 ```text
-~/.pi-desktop/
+~/.sekaiju/
+ ├── imported/pi/         # 一次性复制的 ~/.pi/agent 与工作区 .pi 配置
  ├── pi.sqlite            # index database (WAL: + -wal/-shm) — host-core only
  ├── pi.sqlite.v6.bak     # archived pre-v7 database (D119 breaking reset)
  ├── pi.sqlite.v8.bak     # exact readable backup before v8→v15 destructive work

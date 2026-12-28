@@ -99,7 +99,7 @@ my-plugin/
 ### Install location
 
 ```text
-~/.pi-desktop/plugins/
+~/.sekaiju/plugins/
  ├── installed/
  │ └── <plugin-id>/
  ├── disabled/
