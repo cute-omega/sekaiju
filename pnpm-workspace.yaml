@@ -61,6 +61,7 @@ overrides:
   katex@0.16: '>=0.18.2 <0.19' # GHSA via mermaid, micromark-extension-math, rehype-katex
   minimatch@9: '>=11.0.8 <12' # GHSA via @electron/universal
   minimatch@10: '>=11.0.8 <12' # GHSA via app-builder-lib and pi-coding-agent
+  parse5@7: '>=8.1.1 <9' # GHSA via rehype-raw and rehype-katex
   semver@7: '>=7.8.6 <8' # GHSA via electron-builder, node-gyp, electron-updater
   tar@7: '>=8.0.2 <9' # GHSA via app-builder-lib, node-gyp
   undici@8: '>=8.12.2 <9' # GHSA via pi-coding-agent and the openai peer
