@@ -14,7 +14,6 @@ import {
   type NativeMenuAction,
 } from "@pi-desktop/shared";
 import { appDisplayName } from "@pi-desktop/i18n";
-import { importGlobalPiConfig } from "@pi-desktop/agent-runtime";
 import { installApplicationMenu } from "../application-menu";
 import { installPluginAssetProtocol } from "../plugin-asset-protocol";
 import { installPluginRendererProtocol } from "../plugin-renderer-protocol";
@@ -182,22 +181,6 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     // create a window, a tray, or a child process on top of the running app.
     if (!hasSingleInstanceLock) return;
     applyDevelopmentBranding();
-    try {
-      const imported = await importGlobalPiConfig({ dataDir });
-      if (imported.status === "imported" && imported.manifest?.files.length) {
-        logger.app("runtime", "info", "pi configuration imported", {
-          data: { files: imported.manifest.files.length },
-        });
-      } else if (imported.status === "failed") {
-        logger.app("runtime", "warn", "pi configuration import failed", {
-          data: String(imported.error ?? "unknown error"),
-        });
-      }
-    } catch (error) {
-      logger.app("runtime", "warn", "pi configuration import failed", {
-        data: String(error),
-      });
-    }
     // Register the default emergency-stop shortcut before host boot so the
     // hard stop is available even while settings are still loading.
     applyComputerUseSettings?.(undefined);

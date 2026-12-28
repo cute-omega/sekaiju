@@ -44,6 +44,11 @@ export type LegacyDataMigrationOptions = {
   relocate?: (oldRoot: string, newRoot: string) => Promise<void>;
   /** Test seam; production compares the source and destination device ids. */
   sameDevice?: (source: string, destination: string) => Promise<boolean>;
+  /**
+   * Explicit user-confirmed replacement of a destination that holds no user
+   * data yet (a fresh profile created before the import wizard decided).
+   */
+  replaceFreshDestination?: () => boolean | Promise<boolean>;
   now?: () => Date;
   log?: (message: string) => void;
 };
@@ -249,16 +254,23 @@ export async function migrateLegacyDataDir(
           };
         }
       }
-      log(
-        `Legacy data directory ${source} was not migrated because ${destination} already exists; the old directory is preserved.`,
-      );
-      return {
-        status: "destination-exists",
-        dataDir: destination,
-        source,
-        destination,
-        ...(await exists(markerPath) ? { markerPath } : {}),
-      };
+      const replace = sourceExists
+        && await isRealDirectory(source)
+        && options.replaceFreshDestination
+        && await options.replaceFreshDestination();
+      if (!replace) {
+        log(
+          `Legacy data directory ${source} was not migrated because ${destination} already exists; the old directory is preserved.`,
+        );
+        return {
+          status: "destination-exists",
+          dataDir: destination,
+          source,
+          destination,
+          ...(await exists(markerPath) ? { markerPath } : {}),
+        };
+      }
+      await rm(destination, { recursive: true, force: true });
     }
 
     if (!sourceExists) {

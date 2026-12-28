@@ -61,6 +61,7 @@ import { CloseBehaviorSection, DeveloperSection } from "./developer-sections";
 import { PluginScenicThemesDestination } from "../../components/settings/PluginScenicThemesDestination";
 import { ConfigSyncPage } from "../../components/settings/ConfigSyncPage";
 import { StorageSettingsSection } from "./StorageSettingsSection";
+import { LegacyImportSettingsSection } from "./LegacyImportSettingsSection";
 import { WebAccessSettingsSection } from "../../components/settings/WebAccessSettingsSection";
 import { ComputerUseSettingsSection } from "../../components/settings/ComputerUseSettingsSection";
 import { MemorySettingsSection } from "../../components/settings/MemorySettingsSection";
@@ -433,6 +434,7 @@ export function SettingsPage() {
               />
 
               <StorageSettingsSection />
+              <LegacyImportSettingsSection />
 
               <SessionEventsSettingsSection
                 settings={settings}

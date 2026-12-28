@@ -954,6 +954,7 @@ function registerIpc() {
     safeOpenExternal,
     updater,
     dataDir,
+    dataDirectoryOverridden: !storage.managed,
     activeTurns,
     isTurnDispatchable,
     sessionProjects,

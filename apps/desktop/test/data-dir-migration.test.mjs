@@ -123,6 +123,23 @@ test("an existing new directory is never overwritten or deleted and the old dire
   assert.equal(logs.length, 1);
 });
 
+test("an explicit fresh-destination replacement lets the wizard migrate over empty scaffolding", async (t) => {
+  const value = await fixture(t);
+  await put(join(value.source, "sessions/chat.jsonl"), "old session");
+  await put(join(value.destination, "logs/app.log"), "fresh boot log");
+  const result = await migrateLegacyDataDir({
+    source: value.source,
+    destination: value.destination,
+    replaceFreshDestination: async () => true,
+    sameDevice: async () => true,
+    relocate: async () => {},
+  });
+  assert.equal(result.status, "migrated");
+  assert.equal(existsSync(value.source), false);
+  assert.equal(await readFile(join(value.destination, "sessions/chat.jsonl"), "utf8"), "old session");
+  assert.equal(existsSync(join(value.destination, "logs/app.log")), false);
+});
+
 test("missing old directory creates the new directory directly", async (t) => {
   const value = await fixture(t);
   const result = await migrateLegacyDataDir({

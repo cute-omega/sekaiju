@@ -167,6 +167,11 @@ import type {
   TrustedExtensionUiPrompt,
   TrustedExtensionUiPromptResponse,
   SessionTodoSnapshot,
+  LegacyImportApplyResult,
+  LegacyImportDecision,
+  LegacyImportPiSummary,
+  LegacyImportScope,
+  LegacyImportStatus,
   StorageInfo,
   WebAccessStatus,
   MemoryEntry,
@@ -963,6 +968,18 @@ export const api = {
     invoke<ImportRunResult>(IPC.invoke.modelConfigImportRun, items),
   getSettings: () => invoke<AppSettings>(IPC.invoke.settingsGet).then(normalizeSettings),
   getStorageInfo: () => invoke<StorageInfo>(IPC.invoke.storageGet),
+  getLegacyImportStatus: () =>
+    invoke<LegacyImportStatus>(IPC.invoke.legacyImportStatus),
+  applyLegacyImport: (input: { scope: LegacyImportScope }) =>
+    invoke<LegacyImportApplyResult>(IPC.invoke.legacyImportApply, input),
+  skipLegacyImport: () =>
+    invoke<{ decision: LegacyImportDecision }>(IPC.invoke.legacyImportSkip),
+  importLegacyPiConfig: () =>
+    invoke<LegacyImportPiSummary>(IPC.invoke.legacyImportImportPi),
+  migrateLegacyDataDir: () =>
+    invoke<LegacyImportApplyResult>(IPC.invoke.legacyImportMigrate),
+  resetLegacyImportDecision: () =>
+    invoke<LegacyImportStatus>(IPC.invoke.legacyImportReset),
   chooseStorageDirectory: () => invoke<string | null>(IPC.invoke.storageChoose),
   migrateStorage: (input: { path: string; language: string }) =>
     invoke<void>(IPC.invoke.storageMigrate, input),

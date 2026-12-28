@@ -21,6 +21,7 @@ import { PortalVisibilityProvider } from "../../lib/portal-visibility";
 import { workPanelLayout } from "../../lib/work-panel-resize";
 import { LiveVoiceStatusHost } from "../voice/live/LiveVoiceStatusHost";
 import { CollapsedTitlebarActions, RoutePending } from "./chrome";
+import { LegacyImportWizard } from "../settings/LegacyImportWizard";
 import { useAppShellRuntime } from "./useAppShellRuntime";
 
 const SettingsPage = lazy(() =>
@@ -356,6 +357,7 @@ export function AppShell() {
         <LiveVoiceStatusHost />
         <PluginRendererHost />
         <ExtensionPromptHost />
+        <LegacyImportWizard />
         {page === "settings" ? <UpdateBanner /> : null}
       </>
     );

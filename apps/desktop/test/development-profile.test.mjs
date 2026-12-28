@@ -34,7 +34,7 @@ test("a development build owns a different data directory than the shipped app",
   );
 
   // The disk data directory uses the product name; legacy `.pi-desktop`
-  // profiles are migrated once by the storage bootstrap.
+  // profiles are offered by the first-start import wizard.
   assert.equal(INSTALLATION_DATA_DIR_NAME, ".sekaiju");
   assert.equal(DEVELOPMENT_DATA_DIR_NAME, ".sekaiju-dev");
   assert.equal(DEVELOPMENT_INSTALLATION_NAME, "PI-Desktop Dev");

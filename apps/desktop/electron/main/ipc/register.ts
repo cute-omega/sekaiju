@@ -23,6 +23,7 @@ import { registerScheduledIpc } from "./scheduled-ipc";
 import { registerSessionIpc } from "./session-ipc";
 import { registerSettingsIpc } from "./settings-ipc";
 import { registerStorageIpc } from "../storage/ipc";
+import { registerLegacyImportIpc } from "./legacy-import-ipc";
 import { registerConfigSyncIpc } from "./config-sync-ipc";
 import { registerSkillsIpc } from "./skills-ipc";
 import { registerAgentImportIpc } from "./agent-import-ipc";
@@ -79,6 +80,7 @@ export type RegisterIpcDependencies = {
   liveCallService?: LiveCallService;
   liveVoiceWidget?: LiveVoiceWidget;
   restartForStorage: () => void;
+  dataDirectoryOverridden?: boolean;
   mcpOAuth?: McpOAuthManager;
   [name: string]: any;
 };
@@ -111,6 +113,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     safeOpenExternal,
     updater,
     dataDir,
+    dataDirectoryOverridden,
     activeTurns,
     isTurnDispatchable,
     sessionProjects,
@@ -263,6 +266,13 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     updater,
   });
   registerStorageIpc({ registrar, getMainWindow, restart: dependencies.restartForStorage });
+  registerLegacyImportIpc({
+    registrar,
+    getMainWindow,
+    dataDir,
+    overridden: dataDirectoryOverridden === true,
+    restart: dependencies.restartForStorage,
+  });
   registerNotificationIpc({
     registrar,
     getHost,
