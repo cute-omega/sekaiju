@@ -482,7 +482,12 @@ export function useAppShellRuntime() {
   useEffect(() => {
     if (!ready) return;
     void useAppStore.getState().refreshPlugins();
-    return api.onPluginChanged(() => void useAppStore.getState().refreshPlugins());
+    return api.onPluginChanged(() => {
+      void useAppStore.getState().refreshPlugins();
+      // A plugin can declare providers, so the provider rows must be reloaded
+      // for Settings and the model picker to see them without a restart.
+      void useAppStore.getState().refreshProviders();
+    });
   }, [ready]);
 
   // Work panel views are filtered by activation scope, so opening a different

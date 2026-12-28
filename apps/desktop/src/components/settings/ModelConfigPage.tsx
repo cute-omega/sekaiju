@@ -135,6 +135,10 @@ export function ModelConfigPage() {
     })();
   }, []);
 
+  useEffect(() => {
+    void refreshProviders();
+  }, [refreshProviders]);
+
   const imageGenerationCandidates = useMemo(
     () => imageCandidates([
       ...imageCandidates(settings?.imageGenerationModels, settings?.imageGeneration),
