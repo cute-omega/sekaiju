@@ -66,6 +66,45 @@ describe("pi configuration import", () => {
     );
   });
 
+
+  it("force re-copies changed source and removes files deleted from the source", async () => {
+    const home = root();
+    const dataDir = join(root(), ".sekaiju");
+    write(join(home, ".pi", "agent", "models.json"), '{"providers":{"old":{}}}');
+    write(join(home, ".pi", "agent", "prompts", "old.md"), "old prompt");
+    const first = await importGlobalPiConfig({
+      homeDir: home,
+      dataDir,
+      now: () => new Date("2026-12-28T03:00:00.000Z"),
+    });
+    expect(first.status).toBe("imported");
+
+    write(join(home, ".pi", "agent", "models.json"), '{"providers":{"new":{}}}');
+    rmSync(join(home, ".pi", "agent", "prompts", "old.md"));
+    write(join(home, ".pi", "agent", "prompts", "new.md"), "new prompt");
+    const forced = await importGlobalPiConfig({
+      homeDir: home,
+      dataDir,
+      force: true,
+      now: () => new Date("2026-12-28T04:00:00.000Z"),
+    });
+    expect(forced.status).toBe("imported");
+    expect(forced.manifest?.importedAt).toBe("2026-12-28T04:00:00.000Z");
+    expect(forced.manifest?.files.map((item) => item.path).sort()).toEqual([
+      "agent/models.json",
+      "agent/prompts/new.md",
+    ]);
+    expect(readFileSync(join(importedPiAgentDir(dataDir), "models.json"), "utf8")).toBe(
+      '{"providers":{"new":{}}}',
+    );
+    expect(existsSync(join(importedPiAgentDir(dataDir), "prompts", "old.md"))).toBe(false);
+    expect(readFileSync(join(importedPiAgentDir(dataDir), "prompts", "new.md"), "utf8")).toBe(
+      "new prompt",
+    );
+    // The source remains untouched.
+    expect(readFileSync(join(home, ".pi", "agent", "prompts", "new.md"), "utf8")).toBe("new prompt");
+  });
+
   it("writes an empty import marker when ~/.pi does not exist", async () => {
     const home = root();
     const dataDir = join(root(), ".sekaiju");

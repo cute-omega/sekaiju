@@ -34,6 +34,8 @@ export type PiImportOptions = {
   dataDir?: string;
   homeDir?: string;
   now?: () => Date;
+  /** Replace an existing imported copy instead of reporting already-imported. */
+  force?: boolean;
 };
 
 const pendingImports = new Map<string, Promise<PiImportResult>>();
@@ -208,7 +210,7 @@ export async function importGlobalPiConfig(
   const root = importedPiRoot(options.dataDir);
   const manifestPath = join(root, "manifest.json");
   return runOnce(manifestPath, async () => {
-    if (await pathExists(manifestPath)) {
+    if (!options.force && await pathExists(manifestPath)) {
       return importedResult(
         "already-imported",
         root,
@@ -223,6 +225,10 @@ export async function importGlobalPiConfig(
     let error: string | undefined;
     try {
       await fs.mkdir(root, { recursive: true });
+      if (options.force) {
+        await fs.rm(join(root, "agent"), { recursive: true, force: true });
+        await fs.rm(join(root, "models.json"), { force: true });
+      }
       if (await isDirectory(sourceAgent)) {
         await copyTree(sourceAgent, join(root, "agent"), "agent", files);
       } else {
@@ -284,7 +290,7 @@ export async function importWorkspacePiConfig(
   const root = importedWorkspacePiRoot(workspace, options.dataDir);
   const manifestPath = join(root, "manifest.json");
   return runOnce(manifestPath, async () => {
-    if (await pathExists(manifestPath)) {
+    if (!options.force && await pathExists(manifestPath)) {
       return importedResult(
         "already-imported",
         root,
@@ -298,6 +304,9 @@ export async function importWorkspacePiConfig(
     let error: string | undefined;
     try {
       await fs.mkdir(root, { recursive: true });
+      if (options.force) {
+        await fs.rm(target, { recursive: true, force: true });
+      }
       if (await isDirectory(source)) {
         await copyTree(
           source,
