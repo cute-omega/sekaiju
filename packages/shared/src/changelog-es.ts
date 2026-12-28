@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    "version": "0.22.1",
+    "date": "2026-12-29",
+    "highlights": [
+      "Se corrigió que las casillas de verificación y las barras de estado indeterminado se mostraran como un cuadrado blanco sólido en el tema oscuro.",
+      "La migración del primer inicio desde el directorio de datos anterior ya no falla con destination-exists porque las entradas nuevas secrets/.machine-key y state-snapshots/ ya no cuentan como datos del usuario.",
+      "Los proveedores aportados por un plugin aparecen ahora en Configuración › Servicios de IA / Añadir servicio en cuanto se carga el plugin, sin reiniciar.",
+    ],
+  },
+  {
     "version": "0.22.0",
     "date": "2026-12-28",
     "highlights": [

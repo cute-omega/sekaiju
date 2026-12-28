@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhTWEntries: ChangelogEntry[] = [
   {
+    version: "0.22.1",
+    date: "2026-12-29",
+    highlights: [
+      "修復深色主題下核取方塊勾選標記與半選列顯示成實心白色方塊的問題。",
+      "修復首次啟動從舊資料目錄遷移時，因新增的 secrets/.machine-key 與 state-snapshots/ 被誤判為使用者資料而總是報 destination-exists 失敗的問題。",
+      "載入提供模型服務的外掛後，其服務會立即出現在「設定 › AI 服務 / 新增服務」中，無需重新啟動應用程式。",
+    ],
+  },
+  {
     version: "0.22.0",
     date: "2026-12-28",
     highlights: [

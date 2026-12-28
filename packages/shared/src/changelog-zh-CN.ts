@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.22.1",
+    date: "2026-12-29",
+    highlights: [
+      "修复深色主题下复选框勾选标记和半选条显示成实心白色方块的问题。",
+      "修复首次启动从旧数据目录迁移时因新增的 secrets/.machine-key 和 state-snapshots/ 被误判为用户数据而总是报 destination-exists 失败的问题。",
+      "加载提供模型服务的插件后，其服务会立即出现在「设置 › AI 服务 / 添加服务」中，无需重启应用。",
+    ],
+  },
+  {
     version: "0.22.0",
     date: "2026-12-28",
     highlights: [

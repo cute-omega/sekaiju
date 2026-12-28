@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    "version": "0.22.1",
+    "date": "2026-12-29",
+    "highlights": [
+      "Les cases à cocher et les barres d’état indéterminé ne s’affichent plus comme un carré blanc plein en thème sombre.",
+      "La migration au premier lancement depuis l’ancien dossier de données n’échoue plus avec destination-exists, car les entrées récentes secrets/.machine-key et state-snapshots/ ne sont plus comptées comme des données utilisateur.",
+      "Les fournisseurs apportés par une extension apparaissent maintenant dans Paramètres › Services d’IA / Ajouter un service dès le chargement de l’extension, sans redémarrage.",
+    ],
+  },
+  {
     "version": "0.22.0",
     "date": "2026-12-28",
     "highlights": [

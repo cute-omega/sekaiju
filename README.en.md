@@ -14,7 +14,7 @@
 
 </div>
 
-> Current release line: 0.22.x (Early Preview).
+> Current release line: 0.22.x (current 0.22.1, Early Preview).
 
 ---
 

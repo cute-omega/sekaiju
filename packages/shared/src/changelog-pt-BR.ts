@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    "version": "0.22.1",
+    "date": "2026-12-29",
+    "highlights": [
+      "Corrigido o problema em que caixas de seleção e barras de estado indeterminado apareciam como um quadrado branco sólido no tema escuro.",
+      "A migração do primeiro início a partir do diretório de dados antigo não falha mais com destination-exists, pois entradas novas como secrets/.machine-key e state-snapshots/ não são mais contadas como dados do usuário.",
+      "Provedores fornecidos por um plugin agora aparecem em Configurações › Serviços de IA / Adicionar serviço logo após o plugin ser carregado, sem reiniciar o app.",
+    ],
+  },
+  {
     "version": "0.22.0",
     "date": "2026-12-28",
     "highlights": [

@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const koEntries: ChangelogEntry[] = [
   {
+    "version": "0.22.1",
+    "date": "2026-12-29",
+    "highlights": [
+      "다크 테마에서 체크박스 체크 표시와 부분 선택 막대가 흰색 사각형으로 보이던 문제를 수정했습니다.",
+      "처음 실행 시 이전 데이터 디렉터리에서 마이그레이션할 때 새로 생성된 secrets/.machine-key와 state-snapshots/ 항목을 사용자 데이터로 세지 않아 destination-exists 오류가 발생하던 문제를 수정했습니다.",
+      "플러그인이 제공하는 공급자는 플러그인을 불러온 직후 설정 › AI 서비스 / 서비스 추가에 표시되며 앱을 다시 시작할 필요가 없습니다.",
+    ],
+  },
+  {
     "version": "0.22.0",
     "date": "2026-12-28",
     "highlights": [

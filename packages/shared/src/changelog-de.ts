@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    "version": "0.22.1",
+    "date": "2026-12-29",
+    "highlights": [
+      "Das Kontrollkästchen-Häkchen und der unbestimmte Balken erscheinen im dunklen Design nicht mehr als solides weißes Quadrat.",
+      "Die Migration beim ersten Start aus dem alten Datenverzeichnis schlägt nicht mehr mit destination-exists fehl, weil neu angelegte Einträge wie secrets/.machine-key und state-snapshots/ nicht mehr als Benutzerdaten zählen.",
+      "Von einem Plugin bereitgestellte Anbieter erscheinen nach dem Laden des Plugins sofort unter Einstellungen › KI-Dienste / Dienst hinzufügen, ohne Neustart.",
+    ],
+  },
+  {
     "version": "0.22.0",
     "date": "2026-12-28",
     "highlights": [

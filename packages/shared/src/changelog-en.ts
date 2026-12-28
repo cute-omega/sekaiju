@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.22.1",
+    date: "2026-12-29",
+    highlights: [
+      "Fixed checkboxes and indeterminate bars rendering as a solid white square in the dark theme.",
+      "First-start migration from the legacy data directory no longer fails with destination-exists because fresh secrets/.machine-key and state-snapshots/ entries are not counted as user data.",
+      "Providers contributed by a plugin now appear under Settings › AI services / Add service immediately after the plugin loads, without a restart.",
+    ],
+  },
+  {
     version: "0.22.0",
     date: "2026-12-28",
     highlights: [

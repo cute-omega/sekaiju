@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    "version": "0.22.1",
+    "date": "2026-12-29",
+    "highlights": [
+      "Koyu temada onay kutularının ve yarı seçili çubukların düz beyaz kare olarak görünmesi düzeltildi.",
+      "İlk açılışta eski veri dizininden taşıma, yeni oluşturulan secrets/.machine-key ve state-snapshots/ girdileri kullanıcı verisi sayılmadığı için artık destination-exists hatasıyla başarısız olmuyor.",
+      "Eklentiyle gelen sağlayıcılar, eklenti yüklendikten hemen sonra Ayarlar › AI hizmetleri / Hizmet ekle altında görünür; yeniden başlatma gerekmez."
+    ],
+  },
+  {
     "version": "0.22.0",
     "date": "2026-12-28",
     "highlights": [
