@@ -692,12 +692,17 @@ test("share pages are public read-only GET routes with no web-access credential"
     params: { token: shareToken },
   });
 
-  const missing = await fetch(`${ctx.base}/share/${"B".repeat(43)}`);
-  assert.equal(missing.status, 404);
-  assert.deepEqual(await readJson(missing), {
-    error: "share not found or expired",
-    code: "NOT_FOUND",
-  });
+  const missingToken = "B".repeat(43);
+  const expiredToken = "E".repeat(43);
+  const revokedToken = "R".repeat(43);
+  for (const token of [missingToken, expiredToken, revokedToken]) {
+    const missing = await fetch(`${ctx.base}/share/${token}`);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await readJson(missing), {
+      error: "share not found or expired",
+      code: "NOT_FOUND",
+    });
+  }
 
   const post = await fetch(`${ctx.base}/share/${shareToken}`, { method: "POST" });
   assert.equal(post.status, 405);
