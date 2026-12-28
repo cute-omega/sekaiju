@@ -55,6 +55,16 @@ overrides:
   # a major its parent has not declared. Verified against `docs:build` and
   # `docs:dev` (serves 200); drop it for vitepress 2 once that ships stable.
   vite@5: '>=6.4.3 <7'
+  # Advisory fixes for transitives whose parents still resolve the vulnerable
+  # version.
+  cross-spawn@7: '>=7.1.2 <8' # GHSA via pi-coding-agent, pi-mcp, builder-util
+  katex@0.16: '>=0.18.2 <0.19' # GHSA via mermaid, micromark-extension-math, rehype-katex
+  minimatch@9: '>=11.0.8 <12' # GHSA via @electron/universal
+  minimatch@10: '>=11.0.8 <12' # GHSA via app-builder-lib and pi-coding-agent
+  semver@7: '>=7.8.6 <8' # GHSA via electron-builder, node-gyp, electron-updater
+  tar@7: '>=8.0.2 <9' # GHSA via app-builder-lib, node-gyp
+  undici@8: '>=8.12.2 <9' # GHSA via pi-coding-agent and the openai peer
+  vitest@4: '>=4.1.12 <5' # GHSA via @vitest/mocker
 # pnpm defaults to `lowest-direct`, which makes a plain `pnpm update` resolve
 # every range to its floor — silently downgrading dependencies instead of
 # refreshing them. Pin the intent: `pnpm update` means "newest within range".
