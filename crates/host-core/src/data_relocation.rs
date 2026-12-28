@@ -13,14 +13,24 @@ mod tests;
 
 pub fn run_cli() -> Result<bool> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.first().is_none_or(|arg| arg != "--relocate-data") {
-        return Ok(false);
+    let mode = args.first().and_then(|arg| arg.to_str());
+    match mode {
+        Some("--relocate-data") => {
+            if args.len() != 3 {
+                bail!("usage: pi-desktop-host-core --relocate-data <old-root> <copied-root>");
+            }
+            relocate(Path::new(&args[1]), Path::new(&args[2]))?;
+            Ok(true)
+        }
+        Some("--rewrite-data-root") => {
+            if args.len() != 3 {
+                bail!("usage: pi-desktop-host-core --rewrite-data-root <old-root> <new-root>");
+            }
+            rewrite_moved(Path::new(&args[1]), Path::new(&args[2]))?;
+            Ok(true)
+        }
+        _ => Ok(false),
     }
-    if args.len() != 3 {
-        bail!("usage: pi-desktop-host-core --relocate-data <old-root> <copied-root>");
-    }
-    relocate(Path::new(&args[1]), Path::new(&args[2]))?;
-    Ok(true)
 }
 
 struct Roots {
@@ -262,6 +272,38 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
         canonical_source,
         destination: destination.to_path_buf(),
     };
+    rewrite_profile(&roots)
+}
+
+/// Rewrite host-owned paths after a same-volume rename moved the old root to
+/// `destination`. The source path no longer exists, so only the destination
+/// tree is rewritten; failure is reported so the caller can roll the rename
+/// back and keep the old directory active.
+pub fn rewrite_moved(source: &Path, destination: &Path) -> Result<()> {
+    if !source.is_absolute() || !destination.is_absolute() {
+        bail!("relocation roots must be absolute");
+    }
+    if !regular_directory(destination)? {
+        bail!("relocation destination must exist");
+    }
+    let canonical_source = source
+        .canonicalize()
+        .unwrap_or_else(|_| source.to_path_buf());
+    let canonical_destination = destination.canonicalize()?;
+    if canonical_source.starts_with(&canonical_destination)
+        || canonical_destination.starts_with(&canonical_source)
+    {
+        bail!("relocation roots must be disjoint");
+    }
+    let roots = Roots {
+        source: source.to_path_buf(),
+        canonical_source,
+        destination: destination.to_path_buf(),
+    };
+    rewrite_profile(&roots)
+}
+
+fn rewrite_profile(roots: &Roots) -> Result<()> {
     let sessions = roots.destination.join("sessions");
     if regular_directory(&sessions)? {
         for entry in fs::read_dir(sessions)? {

@@ -389,3 +389,32 @@ fn refuses_colliding_project_capability_keys_without_losing_an_override() {
     assert!(relocate(&source, &destination).is_err());
     assert_eq!(fs::read(file).unwrap(), before);
 }
+
+#[test]
+fn rewrites_paths_after_a_same_volume_rename_without_the_source_directory() {
+    let temporary = tempfile::tempdir().unwrap();
+    let old = temporary.path().join("old");
+    let new = temporary.path().join("new");
+    let attachment = old.join("scratch/chat/pasted/input.txt");
+    fs::create_dir_all(attachment.parent().unwrap()).unwrap();
+    fs::write(&attachment, "bytes").unwrap();
+    let database = Database::open_in_dir(&old).unwrap();
+    let session =
+        sessions::create_session(&database, Some("Moved".into()), None, None, None, None).unwrap();
+    database
+        .conn()
+        .execute(
+            "INSERT INTO artifacts(session_id,path,op,updated_at) VALUES (?1,?2,'write',0)",
+            params![session.id, attachment.to_string_lossy()],
+        )
+        .unwrap();
+    drop(database);
+    fs::rename(&old, &new).unwrap();
+    rewrite_moved(&old, &new).unwrap();
+    let moved = new.join("scratch/chat/pasted/input.txt");
+    let connection = Connection::open(new.join("pi.sqlite")).unwrap();
+    let path: String = connection
+        .query_row("SELECT path FROM artifacts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(path, moved.to_string_lossy());
+}

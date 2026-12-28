@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { catalogs, resolveLocale } from "@pi-desktop/i18n";
 import type { StorageProgress } from "@pi-desktop/shared";
 import { resolveHostBinary } from "../host-process";
+import { legacyDataDirFor, migrateLegacyDataDir } from "../data-dir-migration";
 import { clearCaches, migrateFiles, removeBackups } from "./files";
 import { readStoragePreferences, STORAGE_PREFERENCE_FILE, writeStoragePreferences, type StoragePreferences } from "./preferences";
 
@@ -28,6 +29,26 @@ export async function prepareStorage(defaultData: string, overridden: boolean): 
   try {
     preferences = overridden ? { version: 1, roots: defaults, backups: [] }
       : readStoragePreferences(file, defaults);
+    if (!overridden && preferences.roots.data === defaults.data) {
+      const legacy = legacyDataDirFor(defaults.data);
+      if (legacy) {
+        const result = await migrateLegacyDataDir({
+          source: legacy,
+          destination: defaults.data,
+          relocate: async (oldRoot, newRoot) => {
+            await promisify(execFile)(resolveHostBinary(), ["--rewrite-data-root", oldRoot, newRoot], { timeout: 30 * 60_000, maxBuffer: 1024 * 1024 });
+          },
+        });
+        if (result.status === "failed") {
+          // Keep using the old directory when the move or path rewrite fails.
+          defaults.data = result.dataDir;
+          preferences.roots = { ...preferences.roots, data: result.dataDir };
+          console.warn(`Legacy data directory migration failed; using ${result.dataDir}: ${result.error ?? "unknown error"}`);
+        } else if (result.status === "destination-exists") {
+          console.warn(`Legacy data directory ${result.source} was preserved because ${result.destination} already exists.`);
+        }
+      }
+    }
     if (!overridden && preferences.roots.data !== defaults.data
       && (!existsSync(preferences.roots.data) || !existsSync(preferences.roots.browser))) {
       throw new Error("The selected storage directory is unavailable. Reconnect its drive before starting Sekaiju.");

@@ -33,10 +33,10 @@ test("a development build owns a different data directory than the shipped app",
     join(home, DEVELOPMENT_DATA_DIR_NAME),
   );
 
-  // A shipped installation must keep the directory its users already have, so
-  // the split can only have moved the development side.
-  assert.equal(INSTALLATION_DATA_DIR_NAME, ".pi-desktop");
-  assert.equal(DEVELOPMENT_DATA_DIR_NAME, ".pi-desktop-dev");
+  // The disk data directory uses the product name; legacy `.pi-desktop`
+  // profiles are migrated once by the storage bootstrap.
+  assert.equal(INSTALLATION_DATA_DIR_NAME, ".sekaiju");
+  assert.equal(DEVELOPMENT_DATA_DIR_NAME, ".sekaiju-dev");
   assert.equal(DEVELOPMENT_INSTALLATION_NAME, "PI-Desktop Dev");
 });
 
