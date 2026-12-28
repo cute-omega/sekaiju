@@ -192,6 +192,40 @@ test("selecting both migrates a fresh profile and then imports pi into it", asyn
   assert.equal(await readFile(join(legacyImportDecisionPath(value.dataDir)), "utf8").then((raw) => JSON.parse(raw).choice), "imported");
 });
 
+test("fresh host-core scaffolding does not count as user data", async (t) => {
+  const value = await fixture(t);
+  await put(join(value.dataDir, "cache", "entry.bin"), "cache");
+  await put(join(value.dataDir, "crash-dumps", "dump.log"), "dump");
+  await put(join(value.dataDir, "logs", "app", "runtime.log"), "log");
+  await put(join(value.dataDir, "scratch", "tmp.txt"), "scratch");
+  await put(join(value.dataDir, "window-state.json"), "{}");
+  await writeFile(join(value.dataDir, "pi.sqlite"), "");
+  await put(join(value.dataDir, "secrets", ".machine-key"), "k".repeat(32));
+  await mkdir(join(value.dataDir, "state-snapshots", "contexts"), { recursive: true });
+  await mkdir(join(value.dataDir, "state-snapshots", "objects"), { recursive: true });
+  await put(join(value.dataDir, "plugins", "registry.json"), "[]");
+  assert.equal(await profileHasUserData(value.dataDir), false);
+  const status = await legacyImportStatus({
+    dataDir: value.dataDir,
+    homeDir: value.home,
+    overridden: false,
+  });
+  assert.equal(status.canMigrateLegacy, true);
+});
+
+test("secrets beyond the machine key count as user data", async (t) => {
+  const value = await fixture(t);
+  await put(join(value.dataDir, "secrets", ".machine-key"), "k".repeat(32));
+  await put(join(value.dataDir, "secrets", "provider-key"), "secret");
+  assert.equal(await profileHasUserData(value.dataDir), true);
+  const status = await legacyImportStatus({
+    dataDir: value.dataDir,
+    homeDir: value.home,
+    overridden: false,
+  });
+  assert.equal(status.canMigrateLegacy, false);
+});
+
 test("migration refuses to overwrite a new profile that has user data", async (t) => {
   const value = await fixture(t);
   await put(join(value.dataDir, "existing.txt"), "keep me");

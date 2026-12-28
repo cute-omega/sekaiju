@@ -35,6 +35,7 @@ const IGNORED_TOP_LEVEL = new Set([
   "window-state.json",
   "close-behavior.json",
   "plugins",
+  "state-snapshots",
   "pi.sqlite",
   "pi.sqlite-wal",
   "pi.sqlite-shm",
@@ -141,6 +142,18 @@ async function nonEmptyDirectory(path: string): Promise<boolean> {
   }
 }
 
+async function secretsHaveUserData(dataDir: string): Promise<boolean> {
+  let entries: string[];
+  try {
+    entries = await readdir(join(dataDir, "secrets"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    // An unreadable or unexpected secrets entry is not proven fresh.
+    return true;
+  }
+  return entries.some((name) => name !== ".machine-key");
+}
+
 async function pluginsHaveUserData(dataDir: string): Promise<boolean> {
   const root = join(dataDir, "plugins");
   for (const name of ["installed", "data", "imported", "logs"]) {
@@ -200,6 +213,10 @@ export async function profileHasUserData(dataDir: string): Promise<boolean> {
     // SQLite database files and their WAL/SHM/archive siblings are inspected
     // below through the main database instead of as standalone user data.
     if (name === "pi.sqlite" || name.startsWith("pi.sqlite-") || name.startsWith("pi.sqlite.")) {
+      continue;
+    }
+    if (name === "secrets") {
+      if (await secretsHaveUserData(root)) return true;
       continue;
     }
     if (IGNORED_TOP_LEVEL.has(name)) continue;
