@@ -147,11 +147,13 @@
 16. Agent tools: **Read / Glob / Grep / Write / Edit / Bash**
 17. Local permission approvals: **no automatic deadline; explicit decision or cancellation required**
 18. Session grant scope: **by toolName**
-19. `~/.pi` live auto-import: **not in MVP**. Configuration (`~/.pi/agent` and
-    each opened workspace's `.pi`) is copied once into the data directory with
-    a manifest; live stores are never read afterwards. ADR 0254 adds read-only
-    native-session discovery and explicit continuation against the canonical Pi
-    v3 JSONL from the imported copy.
+19. `~/.pi` live auto-import: **not in MVP**. The first-start wizard lets the
+    user choose whether to copy `~/.pi/agent` config (and whether to migrate
+    the legacy data directory) into the data directory with a manifest; each
+    opened workspace's `.pi` is copied once, and live stores are never read
+    afterwards. Skipping the wizard records the decision and can be reopened
+    from Settings. ADR 0254 adds read-only native-session discovery and explicit
+    continuation against the canonical Pi v3 JSONL from the imported copy.
 20. Not in MVP: **Gateway / remote WebUI control**; local loopback MCP control
     is the post-baseline, opt-in exception recorded by D370
 21. Extension model: **user-installable plugin system**

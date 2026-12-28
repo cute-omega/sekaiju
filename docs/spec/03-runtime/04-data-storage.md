@@ -123,15 +123,21 @@ keeps the same tree in `~/.sekaiju-dev`, because a shipped app and a `pnpm dev`
 host are two installations that have to run at the same time (D599, ADR 0094).
 `PI_DESKTOP_DATA_DIR` replaces either root outright and is resolved to an
 absolute path before it reaches host-core as a child-process variable.
-On first start the former `~/.pi-desktop` / `~/.pi-desktop-dev` directory is
-migrated once: same-volume rename (or cross-volume copy, verify, relocate, and
-delete) with host-owned paths rewritten; an existing new directory is never
-overwritten, and a failed migration falls back to the old directory.
+On first start a user-facing wizard detects the former `~/.pi-desktop` /
+`~/.pi-desktop-dev` directory and `~/.pi` configuration, lets the user choose
+which to import (or skip for later), and records the decision in
+`<dataDir>/import-decision.json`. Nothing is migrated or copied until the user
+confirms. A legacy profile move uses same-volume rename (or cross-volume copy,
+verify, relocate, and delete) with host-owned paths rewritten; a new directory
+that already holds user data is never overwritten, and a failed migration keeps
+the old directory. The wizard can be reopened from Settings.
 
 `imported/pi/` contains one-time copies of `~/.pi/agent` (plus the legacy
 `~/.pi/models.json`) and each opened workspace's `.pi` tree, with a manifest and
-timestamp. Runtime readers use only these copies and never read live `~/.pi` or
-workspace `.pi` files after first import.
+timestamp. The global copy is created only by an explicit wizard or Settings
+choice; workspace copies happen once when a workspace opens. Runtime readers
+use only these copies and never read live `~/.pi` or workspace `.pi` files
+after import.
 
 ```text
 ~/.sekaiju/

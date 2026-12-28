@@ -130,12 +130,15 @@ Cross-boundary contracts:
 
 `PI_DESKTOP_DATA_DIR` overrides the default location: `~/.sekaiju` for a
 packaged installation, `~/.sekaiju-dev` for a development build, which is how
-`pnpm dev` runs beside the packaged app (D599). On first start the former
-`~/.pi-desktop` / `~/.pi-desktop-dev` directory is migrated once (same-volume
-rename, or cross-volume copy, verify, relocate, and delete); an existing new
-directory is never overwritten, and a failed migration keeps the old directory
-active. `imported/pi/` holds the one-time copies of `~/.pi/agent` and each
-opened workspace's `.pi` configuration.
+`pnpm dev` runs beside the packaged app (D599). On first start a user-facing
+wizard offers the former `~/.pi-desktop` / `~/.pi-desktop-dev` directory and
+`~/.pi` configuration; nothing is migrated or copied until the user chooses,
+and the decision is saved in `import-decision.json`. A migration uses
+same-volume rename (or cross-volume copy, verify, relocate, and delete); an
+existing new directory with user data is never overwritten, and a failed
+migration keeps the old directory. `imported/pi/` holds the one-time copies of
+`~/.pi/agent` and each opened workspace's `.pi` configuration, and the wizard
+can be reopened from Settings.
 
 ```text
 ~/.sekaiju/

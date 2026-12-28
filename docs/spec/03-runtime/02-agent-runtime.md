@@ -1487,11 +1487,13 @@ The `[optional user custom instructions]` layer is the pi-compatible file pair
 `SYSTEM.md` / `APPEND_SYSTEM.md`, resolved per session launch from the
 one-time imported copies of `<workspace>/.pi/` (project) and `~/.pi/agent/`
 (global), each kind picking a single winner with project over global, exactly
-like pi CLI. On first start `~/.pi/agent` is copied into
-`<dataDir>/imported/pi/agent`; each opened workspace's `.pi` is copied once into
+like pi CLI. When the user chooses the import in the first-start wizard or
+Settings, `~/.pi/agent` is copied into `<dataDir>/imported/pi/agent`; each
+opened workspace's `.pi` is copied once into
 `<dataDir>/imported/pi/workspaces/<hash>/pi`, with a manifest and timestamp.
 Later launches read only those copies and never read live `~/.pi` or `.pi`
-directories again. A change to the resolved content retires the runtime through
+directories again. Skipping the wizard leaves the new profile without imported
+pi configuration until the user imports it from Settings. A change to the resolved content retires the runtime through
 the reuse match, so the next prompt recomposes; the files are not re-read per
 tool call like the project instruction chain. Native-pi sessions keep resolving
 them through the upstream `DefaultResourceLoader` from the imported agent

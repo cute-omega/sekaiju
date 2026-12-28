@@ -33,7 +33,7 @@ agent 循环上注册工具、命令和事件处理器。`ExtensionAPI` 契约�
    部分的原因。
 3. 没有授权就不运行。声明了 `contributes.agentExtensions` 却没有 `agent.extension` 的
    manifest 校验不通过；记录的授权中缺少该权限的插件照常加载但跳过其模块并记审计
-   （`plugin.agentExtensions.skipped`）。D007 对实时储存继续有效：配置只在首次启动时复制到数据目录，插件与扩展永不从 pi CLI 自动安装。
+   （`plugin.agentExtensions.skipped`）。D007 对实时储存继续有效：配置只在用户在首次启动向导或设置中选择导入时复制到数据目录，插件与扩展永不从 pi CLI 自动安装。
 4. 项目范围就是插件的激活范围。限定到某些项目的插件只向这些项目的会话贡献模块。v1
    说明：没有独立的项目信任状态，插件范围即信任决定，`project_trust` 不触发。
 5. v1.1 不开放持有 `agent.extension` 的插件在市场分发：该权限只接受本地导入和开发

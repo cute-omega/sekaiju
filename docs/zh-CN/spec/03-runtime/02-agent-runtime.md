@@ -1152,7 +1152,7 @@ Bash 以及会话具有临时目录时的临时目录规则
 ### 7. 3 项目指令链
 
 Electron主流程首先解析导入后的全局
-`<dataDir>/imported/pi/agent/AGENTS.md`（由 `~/.pi/agent/AGENTS.md` 一次性复制），然后将指令文件投影到
+`<dataDir>/imported/pi/agent/AGENTS.md`（用户在首次启动向导或设置中选择导入后由 `~/.pi/agent/AGENTS.md` 复制），然后将指令文件投影到
 运行时启动时的会话绑定项目根。对于每个项目目录
 按以下顺序最多使用一个非空文件：`AGENTS.override.md`、`AGENTS.md`、
 `CLAUDE.md`，然后是 `.claude/CLAUDE.md`。条目由项目串联而成

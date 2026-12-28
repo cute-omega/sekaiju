@@ -114,10 +114,11 @@ Node 对 pi 的包装：
 ## 3. 运行时数据（不在 git 中）
 
 `PI_DESKTOP_DATA_DIR` 可覆盖默认位置：正式打包版为 `~/.sekaiju`，开发构建为
-`~/.sekaiju-dev`，`pnpm dev` 借此与正式版并行运行（D599）。首次启动会一次性迁移旧的
-`~/.pi-desktop` / `~/.pi-desktop-dev` 目录（同盘重命名，否则复制、校验、重写路径后删除）；
-新目录已存在时不覆盖，迁移失败则继续使用旧目录。`imported/pi/` 保存 `~/.pi/agent`
-与各已打开工作区 `.pi` 配置的一次性副本。
+`~/.sekaiju-dev`，`pnpm dev` 借此与正式版并行运行（D599）。首次启动时界面会显示向导，
+提供旧的 `~/.pi-desktop` / `~/.pi-desktop-dev` 目录与 `~/.pi` 配置供用户选择；用户确认前
+不会迁移或复制任何内容，决定保存在 `import-decision.json`。迁移使用同盘重命名（否则复制、
+校验、重写路径后删除）；新目录已有用户数据时不覆盖，迁移失败则保留旧目录。`imported/pi/`
+保存 `~/.pi/agent` 与各已打开工作区 `.pi` 配置的一次性副本，并可从设置中重新打开向导。
 
 ```text
 ~/.sekaiju/

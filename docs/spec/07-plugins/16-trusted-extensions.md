@@ -51,8 +51,9 @@ so it is neither an `ExtensionAPI` member nor a row in the §5 support matrix.
    `contributes.agentExtensions` without `agent.extension` fails manifest
    validation; a plugin whose recorded grants omit the permission loads with
    its modules skipped and audited (`plugin.agentExtensions.skipped`). D007
-   stays in force for live stores: configuration is copied once into the data
-   directory, while plugins and extensions are never auto-installed from the pi
+   stays in force for live stores: configuration is copied into the data
+   directory only when the user chooses the import in the first-start wizard or
+   Settings, while plugins and extensions are never auto-installed from the pi
    CLI.
 4. Project scope is the plugin's activation scope. A plugin limited to some
    projects contributes its modules only to sessions in those projects. v1

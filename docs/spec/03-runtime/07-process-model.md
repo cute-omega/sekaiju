@@ -39,8 +39,8 @@ installation and stays launchable while one is running (D236, ADR 0094).
 
 A development build is its own installation rather than a second process of
 the same one: it runs under `PI-Desktop Dev` in the OS application-data root
-and reads `~/.sekaiju-dev` (migrating `~/.pi-desktop-dev` once when present).
-`pnpm dev` therefore starts while a packaged app
+and reads `~/.sekaiju-dev`; the first-start wizard offers migrating
+`~/.pi-desktop-dev` when present. `pnpm dev` therefore starts while a packaged app
 holds its lock, and the two never share a database, an outbox, or a log tree
 (D599, ADR 0094). An explicit `--user-data-dir` is honored instead, because the
 E2E harnesses point a build at a throwaway profile with it.
