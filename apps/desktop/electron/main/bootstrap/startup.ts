@@ -181,6 +181,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     // A launch that lost the single-instance lock is already quitting. Never
     // create a window, a tray, or a child process on top of the running app.
     if (!hasSingleInstanceLock) return;
+    applyDevelopmentBranding();
     try {
       const imported = await importGlobalPiConfig({ dataDir });
       if (imported.status === "imported" && imported.manifest?.files.length) {
@@ -197,7 +198,6 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         data: String(error),
       });
     }
-    applyDevelopmentBranding();
     // Register the default emergency-stop shortcut before host boot so the
     // hard stop is available even while settings are still loading.
     applyComputerUseSettings?.(undefined);
