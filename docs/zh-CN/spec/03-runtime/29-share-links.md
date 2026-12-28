@@ -53,7 +53,9 @@ token 为 32 字节随机数，base64url 编码（43 字符）。`share.create` 
 - JSON 导出：`schema: 1`、`format: "sekaiju.session.export"`、会话元数据
   （provider/model 为空时回退到第一条带该字段的消息）、脱敏后的消息，以及
   `messageRevisions` 指针。
-- 状态树导出：单文件 HTML，内联样式、无脚本、无网络请求。
+- 状态树导出：单文件 HTML，内联样式、无脚本、无网络请求。尚未捕获状态的旧会话会
+  先懒导入根状态（与 `session.states.list` 一致）；`stateTree` 分享页和 API 视图也
+  同样处理。
 
 ## 4. web-access 路由
 

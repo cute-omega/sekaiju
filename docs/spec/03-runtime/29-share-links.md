@@ -60,7 +60,9 @@ metadata, the hash never leaves the host.
   metadata (provider/model fall back to the first message that carries them),
   the sanitized messages, and `messageRevisions` pointers.
 - State-tree export: a single HTML file with inline styles, no scripts, no
-  network requests.
+  network requests. Legacy sessions with no captured states lazily import their
+  root state first, matching `session.states.list`; `stateTree` share pages and
+  API views do the same.
 
 ## 4. Web-access route
 

@@ -4121,6 +4121,11 @@ async fn handle_request(
                 .and_then(Value::as_str)
                 .filter(|id| !id.trim().is_empty())
                 .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+            if let Err(error) =
+                crate::session_states::ensure_initial_state(&state, session_id).await
+            {
+                tracing::warn!(%session_id, %error, "state tree export lazy import failed");
+            }
             let st = state.lock().await;
             let file = crate::share_page::export_state_tree(&st.db, session_id)
                 .map_err(share_rpc_err)?
@@ -4178,9 +4183,26 @@ async fn handle_request(
                 .and_then(Value::as_str)
                 .filter(|token| !token.trim().is_empty())
                 .ok_or_else(|| rpc_err(1002, "token required", "INVALID_PARAMS"))?;
-            let sum = crate::db::now_ms();
+            let current = crate::db::now_ms();
+            let resolved = {
+                let st = state.lock().await;
+                crate::shares::resolve(&st.db, token, current)
+                    .map_err(share_rpc_err)?
+                    .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?
+            };
+            if resolved.scope == "stateTree" {
+                if let Err(error) =
+                    crate::session_states::ensure_initial_state(&state, &resolved.session_id).await
+                {
+                    tracing::warn!(
+                        session_id = %resolved.session_id,
+                        %error,
+                        "shared state tree lazy import failed"
+                    );
+                }
+            }
             let st = state.lock().await;
-            let share = crate::shares::visit(&st.db, token, sum)
+            let share = crate::shares::visit(&st.db, token, crate::db::now_ms())
                 .map_err(share_rpc_err)?
                 .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
             let page = crate::share_page::render_share_page(&st.db, &share)
@@ -4200,10 +4222,24 @@ async fn handle_request(
                 .filter(|token| !token.trim().is_empty())
                 .ok_or_else(|| rpc_err(1002, "token required", "INVALID_PARAMS"))?;
             let current = crate::db::now_ms();
+            let share = {
+                let guard = state.lock().await;
+                crate::shares::resolve(&guard.db, token, current)
+                    .map_err(share_rpc_err)?
+                    .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?
+            };
+            if share.scope == "stateTree" {
+                if let Err(error) =
+                    crate::session_states::ensure_initial_state(&state, &share.session_id).await
+                {
+                    tracing::warn!(
+                        session_id = %share.session_id,
+                        %error,
+                        "shared state tree lazy import failed"
+                    );
+                }
+            }
             let guard = state.lock().await;
-            let share = crate::shares::resolve(&guard.db, token, current)
-                .map_err(share_rpc_err)?
-                .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
             let payload = crate::share_page::share_view_payload(&guard.db, &share)
                 .map_err(share_rpc_err)?
                 .ok_or_else(|| rpc_err(1007, "share not found", "NOT_FOUND"))?;
