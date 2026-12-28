@@ -22,7 +22,7 @@
     "@pi-desktop/host-runtime": "workspace:*",
     "@pi-desktop/racp": "workspace:*",
     "@pi-desktop/shared": "workspace:*",
-    "ws": "8.21.1"
+    "ws": "8.23.0"
   },
   "optionalDependencies": {
     "node-pty": "1.1.0"
